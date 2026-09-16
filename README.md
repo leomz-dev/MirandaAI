@@ -5,3 +5,10 @@ Cotizador de proyectos de remodelación para trabajar con el cliente durante una
 La interfaz está construida con Next.js y TypeScript. El backend utiliza servicios de Node.js y funciones de PostgreSQL en Supabase.
 
 > Cronología retrospectiva preparada el 13 de diciembre de 2026 a partir de versiones del proyecto y cambios locales. Las fechas organizan los avances por funcionalidad y no representan un registro diario de horas trabajadas.
+
+## Recorrido de una visita
+
+1. En **Proyectos**, crea el proyecto con cliente, ciudad y fecha prevista de ejecución.
+2. Añade un ambiente y registra ancho, largo y altura del muro.
+3. Revisa las superficies antes de elegir los acabados. En **Foto y materiales**, selecciona productos y comprueba las cantidades.
+4. En **Cotización**, revisa las partidas y los importes antes de emitir la propuesta. Las propuestas emitidas se consultan desde **Cotizaciones**.
