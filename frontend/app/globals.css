@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+/* Fills del frame Dashboard verificados por Men en Figma. */
+@theme {
+  --color-miranda-canvas: #F7F4EE;
+  --color-miranda-sidebar: #F0EBE2;
+}
+
+/* Slate/amber son la aproximaci?n Tailwind; no son tokens extra?dos de Figma. */
+
 :root {
   color-scheme: light;
   font-family: Arial, Helvetica, sans-serif;
@@ -11,3 +19,8 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 button, input, select { font: inherit; }
+
+:where(button, input, select, a):focus-visible {
+  outline: 2px solid var(--color-slate-900);
+  outline-offset: 3px;
+}
