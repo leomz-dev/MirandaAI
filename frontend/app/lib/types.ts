@@ -1,4 +1,7 @@
 export type Visit = {
+  revision?: number;
+  dirty?: boolean;
+  creation?: Record<string, unknown>;
   id: string;
   name: string;
   space: string;
@@ -12,6 +15,9 @@ export type Visit = {
 };
 
 export type Project = {
+  revision?: number;
+  dirty?: boolean;
+  creation?: Record<string, unknown>;
   id: string;
   name: string;
   client: string;
