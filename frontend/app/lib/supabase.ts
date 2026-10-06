@@ -1,0 +1,53 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { DraftError, type DraftApi, type Row } from './drafts';
+
+let client: SupabaseClient | undefined;
+export function getSupabase() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) return null;
+  // Only Miranda development or loopback. Reject privileged and legacy JWT keys.
+  const parsed = new URL(url);
+  if (!(parsed.origin === 'https://development.example.test' || (['localhost', '127.0.0.1'].includes(parsed.hostname) && parsed.protocol === 'http:')) || !key.startsWith('sb_publishable_')) throw new Error('Configuración de desarrollo inválida. Usa una clave publicable.');
+  client ??= createClient(url, key);
+  return client;
+}
+export function draftApi(authClient: SupabaseClient, userId: string): DraftApi {
+  // Capture identity for every request, including checkpoints after an Auth change.
+  const client = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
+    accessToken: async () => {
+      const { data } = await authClient.auth.getSession();
+      if (data.session?.user.id !== userId) throw new DraftError('unauthenticated');
+      return data.session.access_token;
+    },
+  });
+  const check = (error: { code?: string } | null, status?: number) => {
+    if (error) throw new DraftError(status === 401 || error.code === 'PGRST301' ? 'unauthenticated' : error.code === '42501' ? 'not_found' : error.code?.startsWith('22') || error.code?.startsWith('23') ? 'validation_error' : 'network_or_schema_error');
+  };
+  return {
+    async list(table, projectId) {
+      const all: Row[] = [];
+      for (let from = 0; ; from += 500) {
+        let query = client.from(table).select('*').order(table === 'projects' ? 'updated_at' : 'created_at', { ascending: table !== 'projects' }).order('id').range(from, from + 499);
+        if (projectId) query = query.eq('project_id', projectId);
+        const { data, error, status } = await query;
+        check(error, status);
+        all.push(...(data ?? []));
+        if (!data || data.length < 500) return all;
+      }
+    },
+    async create(table, row) {
+      const { error, status } = await client.from(table).upsert(row, { onConflict: 'id', ignoreDuplicates: true });
+      check(error, status);
+      const result = await client.from(table).select('*').eq('id', row.id).maybeSingle();
+      check(result.error, result.status);
+      if (!result.data) throw new DraftError('not_found', String(row.id));
+      return result.data;
+    },
+    async save(rpc, args) {
+      const { data, error, status } = await client.rpc(rpc, args);
+      check(error, status);
+      return data;
+    },
+  };
+}
