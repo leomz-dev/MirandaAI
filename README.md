@@ -12,3 +12,7 @@ La interfaz está construida con Next.js y TypeScript. El backend utiliza servic
 2. Añade un ambiente y registra ancho, largo y altura del muro.
 3. Revisa las superficies antes de elegir los acabados. En **Foto y materiales**, selecciona productos y comprueba las cantidades.
 4. En **Cotización**, revisa las partidas y los importes antes de emitir la propuesta. Las propuestas emitidas se consultan desde **Cotizaciones**.
+
+## Visualización
+
+La foto de un ambiente es privada. Adjunta únicamente imágenes que puedas utilizar con autorización del cliente. La búsqueda visual y la generación de imágenes dependen de servicios configurados por separado. El panel de Ajustes muestra la disponibilidad que informa el servidor.
