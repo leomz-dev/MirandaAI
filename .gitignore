@@ -6,4 +6,7 @@ out/
 !.env.example
 playwright-report/
 test-results/
+
+.next-e2e/
+backend/supabase/.temp/
 backend/.image-import/
