@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Project } from './types';
-import { DraftError, listDrafts, reconcile, saveDrafts } from './drafts';
+import { DraftError, listDrafts, reconcile, mergePage, PROJECT_PAGE_SIZE, parseDrafts, saveDrafts } from './drafts';
 import { draftApi } from './supabase';
 
 export const errorMessage = (error: unknown) => {
@@ -20,6 +20,8 @@ export function useDrafts(client: SupabaseClient, userId: string) {
   const [conflict, setConflict] = useState<{ id: string; remote: Project[] } | null>(null);
   const [recoveries, setRecoveries] = useState<string[]>([]);
   const alive = useRef(true);
+  const [hasMore, setHasMore] = useState(false);
+  const offset = useRef(0);
   const api = draftApi(client, userId);
   function store(next: Project[]) {
     // Fail closed before sending data if the durable checkpoint cannot be written.
@@ -41,7 +43,7 @@ export function useDrafts(client: SupabaseClient, userId: string) {
       const prefix = `miranda-drafts-v2:${userId}:`;
       key.current = prefix + tabId;
       const raw = localStorage.getItem(key.current);
-      state.current = raw ? JSON.parse(raw) : [];
+      state.current = raw ? parseDrafts(raw) : [];
       setState(state.current);
       setRecoveries(Object.keys(localStorage).filter(k => k.startsWith(prefix) && k !== key.current));
       setReady(true);
@@ -54,19 +56,33 @@ export function useDrafts(client: SupabaseClient, userId: string) {
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
   }, []);
-  async function run(save: boolean) {
+  async function run(save: boolean, more = false) {
     if (running.current || !ready) return;
     running.current = true; setBusy(true); setMessage(save ? 'Guardando en el servidor…' : 'Cargando proyectos…');
     try {
       const { data, error } = await client.auth.getUser();
       if (error || data.user?.id !== userId) throw new DraftError('unauthenticated');
       if (save) { await saveDrafts(api, state.current, store); setConflict(null); }
-      else store(reconcile(state.current, await listDrafts(api)));
+      else {
+        const start = more ? offset.current : 0;
+        const page = await listDrafts(api, start);
+        store(mergePage(state.current, page));
+        offset.current = start + page.length;
+        setHasMore(page.length === PROJECT_PAGE_SIZE);
+      }
       if (alive.current) setMessage(save ? 'Guardado confirmado por el servidor.' : 'Listado actualizado; las ediciones locales se conservaron.');
     } catch (e) {
       if (alive.current) setMessage(errorMessage(e));
       if (e instanceof DraftError && e.status === 'revision_conflict' && e.id) {
-        try { const remote = await listDrafts(api); if (alive.current) setConflict({ id: e.id, remote }); }
+        try {
+          // Fetch only the conflicting project's rows, including projects beyond page 1.
+          const localProject = state.current.find(p => p.id === e.id || p.visits.some(v => v.id === e.id));
+          const { data: row, error } = await client.from('projects').select('*').eq('id', localProject?.id).single();
+          if (error || !row) throw new Error('unavailable');
+          const { readProject, readVisit } = await import('./drafts');
+          const remote = [readProject(row, (await api.list('project_visits', row.id)).map(readVisit))];
+          if (alive.current) setConflict({ id: e.id, remote });
+        }
         catch { if (alive.current) setMessage('Conflicto confirmado. No se pudo cargar la comparación; reintenta guardar cuando vuelva la conexión.'); }
       }
     } finally { running.current = false; if (alive.current) setBusy(false); }
@@ -80,8 +96,8 @@ export function useDrafts(client: SupabaseClient, userId: string) {
     setConflict(null);
   }
   function recover(source: string) {
-    try { const recovered = JSON.parse(localStorage.getItem(source) ?? '[]') as Project[]; edit(old => reconcile(recovered, old)); }
+    try { const recovered = parseDrafts(localStorage.getItem(source) ?? '[]'); edit(old => reconcile(recovered, old)); }
     catch { setMessage('No se pudo leer ese respaldo. Se conserva sin cambios.'); }
   }
-  return { projects, edit, ready, busy, message, conflict, resolve, recoveries, recover, refresh: () => run(false), save: () => run(true) };
+  return { projects, edit, ready, busy, message, hasMore, loadMore: () => run(false, true), conflict, resolve, recoveries, recover, refresh: () => run(false), save: () => run(true) };
 }

@@ -23,6 +23,7 @@ export type Project = {
   client: string;
   city: string;
   date: string;
+  executionDate?: string;
   visits: Visit[];
   updatedAt: string;
 };

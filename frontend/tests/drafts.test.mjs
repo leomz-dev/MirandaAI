@@ -9,7 +9,7 @@ function fake() {
   const rows = { projects: new Map(), project_visits: new Map() };
   const calls = [];
   return { rows, calls,
-    async list(table, projectId) { return [...rows[table].values()].filter(r => !projectId || r.project_id === projectId); },
+    async list(table, projectId) { return [...rows[table].values()].filter(r => !projectId || (Array.isArray(projectId) ? projectId.includes(r.project_id) : r.project_id === projectId)); },
     async create(table, row) { calls.push({ table, row: structuredClone(row) }); if (!rows[table].has(row.id)) rows[table].set(row.id, { ...row, revision: 1 }); return rows[table].get(row.id); },
     async save(rpc, args) {
       calls.push({ rpc, args });

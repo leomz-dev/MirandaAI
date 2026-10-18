@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { DraftError, type DraftApi, type Row } from './drafts';
+import { DraftError, type DraftApi, type Row, PROJECT_PAGE_SIZE } from './drafts';
 
 let client: SupabaseClient | undefined;
 export function getSupabase() {
@@ -25,15 +25,16 @@ export function draftApi(authClient: SupabaseClient, userId: string): DraftApi {
     if (error) throw new DraftError(status === 401 || error.code === 'PGRST301' ? 'unauthenticated' : error.code === '42501' ? 'not_found' : error.code?.startsWith('22') || error.code?.startsWith('23') ? 'validation_error' : 'network_or_schema_error');
   };
   return {
-    async list(table, projectId) {
+    async list(table, projectId, offset = 0) {
       const all: Row[] = [];
-      for (let from = 0; ; from += 500) {
-        let query = client.from(table).select('*').order(table === 'projects' ? 'updated_at' : 'created_at', { ascending: table !== 'projects' }).order('id').range(from, from + 499);
-        if (projectId) query = query.eq('project_id', projectId);
+      for (let from = offset; ; from += 500) {
+        let query = client.from(table).select('*').order(table === 'projects' ? 'updated_at' : 'created_at', { ascending: table !== 'projects' }).order('id').range(from, from + (table === 'projects' ? PROJECT_PAGE_SIZE : 500) - 1);
+        if (Array.isArray(projectId)) query = query.in('project_id', projectId);
+        else if (projectId) query = query.eq('project_id', projectId);
         const { data, error, status } = await query;
         check(error, status);
         all.push(...(data ?? []));
-        if (!data || data.length < 500) return all;
+        if (table === 'projects' || !data || data.length < 500) return all;
       }
     },
     async create(table, row) {

@@ -2,7 +2,7 @@ import type { Project, Visit } from './types.ts';
 
 export type Row = Record<string, unknown>;
 export interface DraftApi {
-  list(table: string, projectId?: string): Promise<Row[]>;
+  list(table: string, projectId?: string | string[], offset?: number): Promise<Row[]>;
   create(table: string, row: Row): Promise<Row>;
   save(rpc: string, args: Row): Promise<{ status: string; record?: Row }>;
 }
@@ -11,17 +11,24 @@ export class DraftError extends Error {
   id?: string;
   constructor(status: string, id?: string) { super(status); this.status = status; this.id = id; }
 }
-export const projectPayload = (p: Project): Row => ({ name: p.name, client: p.client, city: p.city, base_date: p.date });
+export const projectPayload = (p: Project): Row => ({ name: p.name, client: p.client, city: p.city, base_date: p.date, execution_date: p.executionDate || null });
 export const visitPayload = (v: Visit): Row => ({ name: v.name, space: v.space, width: v.width, length: v.length, wall_height: v.wallHeight, plumbing: v.plumbing, floor: v.floor, lighting: v.lighting, photo_name: v.photoName });
 export const samePayload = (a: Row, b: Row) => Object.keys(a).every(k => (a[k] ?? '') === (b[k] ?? ''));
 export const validPhotoName = (name: string) => !(/[\\/\u0000-\u001f\u007f]/u.test(name) || ['.', '..'].includes(name) || new TextEncoder().encode(name).length > 255);
 export const localDate = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const str = (r: Row, k: string) => String(r[k] ?? '');
 export const readVisit = (r: Row): Visit => ({ id: str(r, 'id'), revision: Number(r.revision), name: str(r, 'name'), space: str(r, 'space'), width: str(r, 'width'), length: str(r, 'length'), wallHeight: str(r, 'wall_height'), plumbing: str(r, 'plumbing'), floor: str(r, 'floor'), lighting: str(r, 'lighting'), photoName: str(r, 'photo_name'), dirty: false });
-export const readProject = (r: Row, visits: Visit[] = []): Project => ({ id: str(r, 'id'), revision: Number(r.revision), name: str(r, 'name'), client: str(r, 'client'), city: str(r, 'city'), date: str(r, 'base_date'), updatedAt: str(r, 'updated_at'), visits, dirty: false });
-export async function listDrafts(api: DraftApi): Promise<Project[]> {
-  const rows = await api.list('projects');
-  return Promise.all(rows.map(async r => readProject(r, (await api.list('project_visits', String(r.id))).map(readVisit))));
+export const readProject = (r: Row, visits: Visit[] = []): Project => ({ id: str(r, 'id'), revision: Number(r.revision), name: str(r, 'name'), client: str(r, 'client'), city: str(r, 'city'), date: str(r, 'base_date'), executionDate: str(r, 'execution_date'), updatedAt: str(r, 'updated_at'), visits, dirty: false });
+export const PROJECT_PAGE_SIZE = 25;
+export async function listDrafts(api: DraftApi, offset = 0): Promise<Project[]> {
+  const rows = await api.list('projects', undefined, offset);
+  if (!rows.length) return [];
+  const visits = await api.list('project_visits', rows.map(r => String(r.id)));
+  return rows.map(r => readProject(r, visits.filter(v => v.project_id === r.id).map(readVisit)));
+}
+export function mergePage(local: Project[], page: Project[]) {
+  const ids = new Set(page.map(p => p.id));
+  return [...reconcile(local.filter(p => ids.has(p.id)), page), ...local.filter(p => !ids.has(p.id))];
 }
 // Preserve pending edits, including their original expected revision, during refresh.
 export function reconcile(local: Project[], remote: Project[]): Project[] {
@@ -68,4 +75,11 @@ export async function saveDrafts(api: DraftApi, input: Project[], checkpoint: (p
     }
   }
   return projects;
+}
+
+export function parseDrafts(raw: string): Project[] {
+  const value: unknown = JSON.parse(raw);
+  const strings = (v: Record<string, unknown>, keys: string[]) => keys.every(k => typeof v[k] === 'string');
+  if (!Array.isArray(value) || !value.every(p => p && typeof p === 'object' && strings(p, ['id','name','client','city','date','updatedAt']) && Array.isArray(p.visits) && p.visits.every((v: Record<string, unknown>) => v && typeof v === 'object' && strings(v, ['id','name','space','width','length','wallHeight','plumbing','floor','lighting','photoName'])))) throw new Error('INVALID_LOCAL_BACKUP');
+  return value as Project[];
 }
