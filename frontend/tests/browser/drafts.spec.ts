@@ -33,7 +33,7 @@ test('Auth, create, partial retry, refresh, conflict resolution and logout (mock
     }
     const id = url.searchParams.get('id')?.replace('eq.', '');
     if (id) return send(rows[table][id]);
-    const projectId = url.searchParams.get('project_id')?.replace('eq.', '');
+    const projectId = url.searchParams.get('project_id')?.replace('eq.', '').replace(/^in\.\(/, '').replace(/\)$/, '');
     return send(Object.values(rows[table]).filter(r => !projectId || r.project_id === projectId));
   });
   await page.goto('/');
@@ -45,8 +45,11 @@ test('Auth, create, partial retry, refresh, conflict resolution and logout (mock
   await dialog.getByLabel('Nombre del proyecto').fill('Prueba local');
   await dialog.getByLabel('Cliente', { exact: true }).fill('Cliente ficticio');
   await dialog.getByLabel('Ciudad', { exact: true }).fill('Bogotá');
+  await dialog.getByLabel('Fecha prevista de ejecución').fill('2028-06-01');
   await dialog.getByRole('button', { name: 'Crear proyecto' }).click();
   await page.getByLabel('Altura del muro del espacio en metros').fill('2.4');
+  await expect(page.getByRole('heading', {name:'Prepara las imágenes para IA'})).toBeVisible();
+  await page.screenshot({path:'test-results/workspace.png',fullPage:true});
   await page.getByRole('button', { name: 'Guardar cambios en servidor' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'No se pudo completar' })).toBeVisible();
   expect(Object.keys(rows.projects)).toHaveLength(1);
@@ -74,4 +77,12 @@ test('Auth, create, partial retry, refresh, conflict resolution and logout (mock
   await page.getByRole('button', { name: 'Cerrar sesión' }).click();
   await expect(page.getByRole('button', { name: 'Iniciar sesión' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Prueba local' })).toHaveCount(0);
+});
+
+test('HTTP capabilities and unauthenticated endpoint isolation', async ({ request }) => {
+ const capabilities = await request.get('/api/v1/capabilities');
+ expect(capabilities.status()).toBe(200);
+ expect((await capabilities.json()).pricing_basis).toBe('execution_date');
+ const calls = await Promise.all(Array.from({length:15},()=>request.get('/api/v1/catalog/products')));
+ expect(calls.every(r=>r.status()===401)).toBeTruthy();
 });
