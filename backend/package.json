@@ -1,1 +1,10 @@
-{"name":"miranda-ai-backend","private":true,"type":"module","scripts":{"test":"node --test tests/*.test.mjs","test:sql":"powershell -ExecutionPolicy Bypass -File tests/run-sql.ps1"}}
+{
+  "name": "miranda-ai-backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:sql": "powershell -ExecutionPolicy Bypass -File tests/run-sql.ps1",
+    "check:connection": "node scripts/check-dev-connection.mjs"
+  }
+}
