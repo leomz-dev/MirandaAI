@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { DraftError, type DraftApi, type Row, PROJECT_PAGE_SIZE } from './drafts';
+import { DraftError, dataErrorStatus, type DraftApi, type Row, PROJECT_PAGE_SIZE } from './drafts';
 
 let client: SupabaseClient | undefined;
 export function getSupabase() {
@@ -22,7 +22,7 @@ export function draftApi(authClient: SupabaseClient, userId: string): DraftApi {
     },
   });
   const check = (error: { code?: string } | null, status?: number) => {
-    if (error) throw new DraftError(status === 401 || error.code === 'PGRST301' ? 'unauthenticated' : error.code === '42501' ? 'not_found' : error.code?.startsWith('22') || error.code?.startsWith('23') ? 'validation_error' : 'network_or_schema_error');
+    if (error) throw new DraftError(dataErrorStatus(error.code, status));
   };
   return {
     async list(table, projectId, offset = 0) {

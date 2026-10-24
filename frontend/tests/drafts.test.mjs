@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { saveDrafts, listDrafts, reconcile, DraftError, validPhotoName, localDate, projectPayload, visitPayload } from '../app/lib/drafts.ts';
+import { saveDrafts, dataErrorStatus, listDrafts, reconcile, DraftError, validPhotoName, localDate, projectPayload, visitPayload } from '../app/lib/drafts.ts';
 
 function fixture() {
   return [{ id: 'project-1', name: 'Proyecto', client: 'Cliente de prueba', city: 'Bogotá', date: '2026-11-18', updatedAt: '', dirty: true, visits: [{ id: 'visit-1', name: 'Ambiente 1', space: '', width: '3.20', length: '', wallHeight: '2.40', plumbing: '', floor: '', lighting: '', photoName: '' }] }];
@@ -89,4 +89,11 @@ test('photo basename byte limits and calendar date', () => {
   for (const value of ['a'.repeat(256), 'é'.repeat(128), '.', '..', 'a/b', 'a\\b', 'a\n']) assert.equal(validPhotoName(value), false);
   assert.equal(localDate(new Date(2026, 10, 18, 23, 59)), '2026-11-18');
   assert.equal(visitPayload(fixture()[0].visits[0]).wall_height, '2.40');
+});
+
+test('missing schema is distinct from network, validation and permission errors', () => {
+ for (const code of ['PGRST205','PGRST202','PGRST204','42703']) assert.equal(dataErrorStatus(code,404),'schema_not_ready');
+ assert.equal(dataErrorStatus('42501',403),'not_found');
+ assert.equal(dataErrorStatus('23514',400),'validation_error');
+ assert.equal(dataErrorStatus(undefined,503),'network_or_schema_error');
 });

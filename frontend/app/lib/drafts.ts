@@ -83,3 +83,11 @@ export function parseDrafts(raw: string): Project[] {
   if (!Array.isArray(value) || !value.every(p => p && typeof p === 'object' && strings(p, ['id','name','client','city','date','updatedAt']) && Array.isArray(p.visits) && p.visits.every((v: Record<string, unknown>) => v && typeof v === 'object' && strings(v, ['id','name','space','width','length','wallHeight','plumbing','floor','lighting','photoName'])))) throw new Error('INVALID_LOCAL_BACKUP');
   return value as Project[];
 }
+
+export function dataErrorStatus(code?: string, httpStatus?: number): string {
+  if (httpStatus === 401 || code === 'PGRST301') return 'unauthenticated';
+  if (['PGRST205','PGRST202','PGRST204','42703'].includes(code ?? '')) return 'schema_not_ready';
+  if (code === '42501') return 'not_found';
+  if (code?.startsWith('22') || code?.startsWith('23')) return 'validation_error';
+  return 'network_or_schema_error';
+}
