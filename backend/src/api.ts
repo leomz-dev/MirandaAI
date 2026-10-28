@@ -1,6 +1,6 @@
 import { resolvePrice, uuid, validateRender, renderFingerprint, type PriceVersion, type RenderQueue } from './domain.ts';
 export type ApiConfig = { url?: string; key?: string; catalogEnabled?: boolean };
-export type ApiDependencies = { fetcher?: typeof fetch; queue?: RenderQueue };
+export type ApiDependencies = { fetcher?: typeof fetch; queue?: RenderQueue; catalogPreview?: (query:string,offset:number)=>Promise<unknown> };
 class ApiError extends Error { status: number; code: string; constructor(status:number, code:string) { super(code); this.status=status; this.code=code; } }
 const response = (data: unknown, status = 200, requestId = crypto.randomUUID()) => Response.json(data, { status, headers: { 'Cache-Control':'private, no-store', 'X-Request-Id': requestId, 'X-Content-Type-Options':'nosniff', ...(status === 503 || status === 429 ? { 'Retry-After':'30' } : {}) } });
 async function readBody(request: Request) {
@@ -38,6 +38,7 @@ export async function handleApi(request: Request, path: string[], config: ApiCon
     if (request.method === 'GET' && name === 'catalog/products') {
       const q = search.get('q')?.trim() ?? ''; const offset = Number(search.get('offset') ?? 0);
       if (q.length > 120 || !Number.isSafeInteger(offset) || offset < 0 || offset > 10000) throw new ApiError(400,'INVALID_SEARCH');
+      if(deps.catalogPreview)return response(await deps.catalogPreview(q,offset),200,requestId);
       if (!config.catalogEnabled) throw new ApiError(503,'CATALOG_NOT_APPROVED');
       const params = new URLSearchParams({ select:'id,sku,name,category,description', status:'eq.published', order:'id.asc', limit:'25', offset:String(offset) });
       if (q) params.set('search_document', `wfts(spanish).${q}`);
