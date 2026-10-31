@@ -1,5 +1,5 @@
 // Server-only development review. Never import this module in client components.
-export async function catalogPreview(origin: string, secret: string, query: string, offset: number) {
+export async function catalogPreview(origin: string, secret: string, query: string, offset: number, edits:Record<string,import('./catalog-editor.ts').CatalogEdit>={}) {
   if(origin!=='https://development.example.test'||!secret.startsWith('sb_secret_'))throw new Error('Invalid preview configuration');
   async function request(path:string, body?:unknown) {
     const r=await fetch(origin+path,{method:body?'POST':'GET',headers:{apikey:secret,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -10,6 +10,7 @@ export async function catalogPreview(origin: string, secret: string, query: stri
     request('/rest/v1/catalog_import_staging?select=batch_id,source_row,product_data&order=source_row.asc&limit=1000'),
     request('/rest/v1/catalog_image_import_staging?select=source_filename,storage_key,match_status,duplicate_content&limit=1000'),
   ]);
+  for(const p of products){const e=edits[`${p.batch_id}:${p.source_row}`];if(e)p.product_data={...p.product_data,Nombre_Comercial:e.name,Categoria:e.category,Material:e.material,Acabado_Color:e.finish,Medidas_cm:e.dimensions};}
   const q=query.toLocaleLowerCase('es');
   const filtered=products.filter((p:any)=>[p.product_data.ID_Producto,p.product_data.Nombre_Comercial,p.product_data.Categoria,p.product_data.Material,p.product_data.Acabado_Color].join(' ').toLocaleLowerCase('es').includes(q));
   const page=filtered.slice(offset,offset+25);
@@ -18,6 +19,7 @@ export async function catalogPreview(origin: string, secret: string, query: stri
   const urls=new Map<string,string>(signed.filter((s:any)=>s.signedURL).map((s:any)=>[s.path,`${origin}/storage/v1${s.signedURL}`]));
   return {mode:'staging_review',total:filtered.length,next_offset:offset+page.length<filtered.length?offset+page.length:null,items:page.map((p:any)=>{
     const d=p.product_data;const refs=images.filter((i:any)=>i.source_filename===d.Archivo_Foto);
-    return {id:`${p.batch_id}:${p.source_row}`,sku:d.ID_Producto,name:d.Nombre_Comercial,category:d.Categoria,description:[d.Material,d.Acabado_Color,d.Medidas_cm].filter(Boolean).join(' · '),review_required:refs.some((i:any)=>i.match_status==='ambiguous'||i.duplicate_content),images:refs.map((i:any)=>({url:urls.get(i.storage_key)??null,ambiguous:i.match_status==='ambiguous'}))};
+    const id=`${p.batch_id}:${p.source_row}`;
+    return {id,sku:d.ID_Producto,name:d.Nombre_Comercial,category:d.Categoria,material:d.Material??'',finish:d.Acabado_Color??'',dimensions:d.Medidas_cm??'',revision:edits[id]?.revision??0,prices:edits[id]?.prices??[],description:[d.Material,d.Acabado_Color,d.Medidas_cm].filter(Boolean).join(' · '),review_required:refs.some((i:any)=>i.match_status==='ambiguous'||i.duplicate_content),images:refs.map((i:any)=>({url:urls.get(i.storage_key)??null,ambiguous:i.match_status==='ambiguous'}))};
   })};
 }

@@ -1,6 +1,6 @@
 import { resolvePrice, uuid, validateRender, renderFingerprint, type PriceVersion, type RenderQueue } from './domain.ts';
 export type ApiConfig = { url?: string; key?: string; catalogEnabled?: boolean };
-export type ApiDependencies = { fetcher?: typeof fetch; queue?: RenderQueue; catalogPreview?: (query:string,offset:number)=>Promise<unknown> };
+export type ApiDependencies = { fetcher?: typeof fetch; queue?: RenderQueue; catalogPreview?: (query:string,offset:number,owner:string)=>Promise<unknown>;catalogSave?:(id:string,input:unknown,owner:string)=>Promise<unknown> };
 class ApiError extends Error { status: number; code: string; constructor(status:number, code:string) { super(code); this.status=status; this.code=code; } }
 const response = (data: unknown, status = 200, requestId = crypto.randomUUID()) => Response.json(data, { status, headers: { 'Cache-Control':'private, no-store', 'X-Request-Id': requestId, 'X-Content-Type-Options':'nosniff', ...(status === 503 || status === 429 ? { 'Retry-After':'30' } : {}) } });
 async function readBody(request: Request) {
@@ -29,6 +29,15 @@ export async function handleApi(request: Request, path: string[], config: ApiCon
     }
     const user = await upstream('/auth/v1/user');
     if (!uuid(user.id)) throw new ApiError(401,'UNAUTHENTICATED');
+    if(request.method==='POST'&&name==='catalog/product-drafts'){
+      if(!deps.catalogSave)throw new ApiError(503,'CATALOG_EDITOR_NOT_CONFIGURED');
+      const input=await readBody(request);
+      if(!input||typeof input.id!=='string')throw new ApiError(400,'INVALID_CATALOG_EDIT');
+      try{return response(await deps.catalogSave(input.id,input.draft,user.id),200,requestId);}catch(e){
+        const error=e as {status?:number;code?:string};
+        if(error.status===400||error.status===409)throw new ApiError(error.status,error.code??'INVALID_CATALOG_EDIT');throw e;
+      }
+    }
     const ownedRow = async (table: string, id: string) => {
       if (!uuid(id)) throw new ApiError(400,'INVALID_ID');
       const rows = await upstream(`/rest/v1/${table}?id=eq.${id}&select=*&limit=1`);
@@ -38,7 +47,7 @@ export async function handleApi(request: Request, path: string[], config: ApiCon
     if (request.method === 'GET' && name === 'catalog/products') {
       const q = search.get('q')?.trim() ?? ''; const offset = Number(search.get('offset') ?? 0);
       if (q.length > 120 || !Number.isSafeInteger(offset) || offset < 0 || offset > 10000) throw new ApiError(400,'INVALID_SEARCH');
-      if(deps.catalogPreview)return response(await deps.catalogPreview(q,offset),200,requestId);
+      if(deps.catalogPreview)return response(await deps.catalogPreview(q,offset,user.id),200,requestId);
       if (!config.catalogEnabled) throw new ApiError(503,'CATALOG_NOT_APPROVED');
       const params = new URLSearchParams({ select:'id,sku,name,category,description', status:'eq.published', order:'id.asc', limit:'25', offset:String(offset) });
       if (q) params.set('search_document', `wfts(spanish).${q}`);
