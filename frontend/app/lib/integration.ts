@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 export const integrationMessages: Record<string,string> = {
+ INVALID_CATALOG_EDIT:'Revisa la ficha y las tarifas: importe en pesos enteros, ciudad, fechas válidas y vigencias sin solaparse para la misma ciudad.',
+ CATALOG_REVISION_CONFLICT:'Esta ficha fue modificada en otra pestaña. Conserva tus cambios y vuelve a consultar la ficha antes de guardarla.',
  CATALOG_NOT_APPROVED:'El catálogo sigue en staging. Todavía no hay referencias publicadas.',
  PRICES_NOT_APPROVED:'No hay tarifas aprobadas para consultar. No se usarán valores estimados.',
  EXECUTION_DATE_REQUIRED:'Guarda una fecha prevista de ejecución en el proyecto.',
