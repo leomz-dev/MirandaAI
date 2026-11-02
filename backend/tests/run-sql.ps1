@@ -8,6 +8,7 @@ if ($LASTEXITCODE -ne 0) { throw 'initdb failed' }
 try {
   $startArgs = @('-D', $cluster, '-l', (Join-Path $testRoot 'postgres.log'), '-o', "-h 127.0.0.1 -p $Port", '-w', 'start') | ForEach-Object { '"' + $_ + '"' }
   $serverProcess = Start-Process -FilePath (Join-Path $PgBin 'pg_ctl.exe') -ArgumentList $startArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $testRoot 'start.out') -RedirectStandardError (Join-Path $testRoot 'start.err')
+  $null = $serverProcess.Handle
   $serverProcess.WaitForExit()
   if ($serverProcess.ExitCode -ne 0) { throw 'local server failed' }
   $psql = Join-Path $PgBin 'psql.exe'
@@ -22,12 +23,15 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'contract tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'price-contract.sql')
   if ($LASTEXITCODE -ne 0) { throw 'price tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'room-configuration.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'room configuration tests failed' }
   $clients = @()
   $loadClock = [Diagnostics.Stopwatch]::StartNew()
   for ($i=1; $i -le 15; $i++) {
     $actor = '40000000-0000-4000-8000-' + $i.ToString('D12')
     $clientArgs = ($arguments + @('-v', "actor=$actor", '-f', (Join-Path $PSScriptRoot 'concurrency.sql'))) | ForEach-Object { '"' + $_ + '"' }
     $process = Start-Process -FilePath $psql -ArgumentList $clientArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $testRoot "client-$i.out") -RedirectStandardError (Join-Path $testRoot "client-$i.err")
+    $null = $process.Handle
     $clients += $process
   }
   foreach ($process in $clients) { $process.WaitForExit(); if ($process.ExitCode -ne 0) { throw 'Concurrent client failed; inspect retained logs' } }
