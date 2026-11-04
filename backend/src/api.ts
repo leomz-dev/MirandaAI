@@ -1,6 +1,6 @@
 import { resolvePrice, uuid, validateRender, renderFingerprint, type PriceVersion, type RenderQueue } from './domain.ts';
 export type ApiConfig = { url?: string; key?: string; catalogEnabled?: boolean };
-export type ApiDependencies = { fetcher?: typeof fetch; queue?: RenderQueue; catalogPreview?: (query:string,offset:number,owner:string)=>Promise<unknown>;catalogSave?:(id:string,input:unknown,owner:string)=>Promise<unknown> };
+export type ApiDependencies = { fetcher?: typeof fetch; queue?: RenderQueue; catalogPreview?: (query:string,offset:number,owner:string)=>Promise<unknown>;catalogSave?:(id:string,input:unknown,owner:string)=>Promise<unknown>; rooms?:{get:(owner:string,room:string)=>Promise<unknown>;save:(owner:string,room:string,input:unknown)=>Promise<unknown>;upload:(owner:string,room:string,input:unknown)=>Promise<unknown>} };
 class ApiError extends Error { status: number; code: string; constructor(status:number, code:string) { super(code); this.status=status; this.code=code; } }
 const response = (data: unknown, status = 200, requestId = crypto.randomUUID()) => Response.json(data, { status, headers: { 'Cache-Control':'private, no-store', 'X-Request-Id': requestId, 'X-Content-Type-Options':'nosniff', ...(status === 503 || status === 429 ? { 'Retry-After':'30' } : {}) } });
 async function readBody(request: Request) {
@@ -44,6 +44,15 @@ export async function handleApi(request: Request, path: string[], config: ApiCon
       if (!rows[0] || rows[0].owner_id !== user.id) throw new ApiError(404,'NOT_FOUND');
       return rows[0];
     };
+    if(path.length===3&&path[0]==='rooms'&&['configuration','photo-upload'].includes(path[2])){
+      await ownedRow('project_visits',path[1]);
+      if(!deps.rooms)throw new ApiError(503,'ROOM_STORAGE_NOT_CONFIGURED');
+      try{
+        if(path[2]==='configuration')return response(request.method==='GET'?await deps.rooms.get(user.id,path[1]):await deps.rooms.save(user.id,path[1],await readBody(request)),200,requestId);
+        if(request.method!=='POST')throw new ApiError(405,'METHOD_NOT_ALLOWED');
+        return response(await deps.rooms.upload(user.id,path[1],await readBody(request)),200,requestId);
+      }catch(e){const error=e as {status?:number;code?:string};if(error.status&&[400,404,405,409,503].includes(error.status))throw new ApiError(error.status,error.code??'ROOM_STORAGE_NOT_CONFIGURED');throw e;}
+    }
     if (request.method === 'GET' && name === 'catalog/products') {
       const q = search.get('q')?.trim() ?? ''; const offset = Number(search.get('offset') ?? 0);
       if (q.length > 120 || !Number.isSafeInteger(offset) || offset < 0 || offset > 10000) throw new ApiError(400,'INVALID_SEARCH');

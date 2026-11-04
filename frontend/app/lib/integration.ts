@@ -1,5 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 export const integrationMessages: Record<string,string> = {
+ ROOM_STORAGE_NOT_CONFIGURED:'La configuración persistente del ambiente espera habilitación de su esquema y almacenamiento. Tu preparación se conserva.',
+ INVALID_ROOM_CONFIGURATION:'Revisa productos, cantidades y zona de aplicación. Las unidades requieren cantidades enteras.',
+ INVALID_ROOM_PHOTO:'La foto debe ser JPG o PNG, hasta 12 MB, y corresponder a este ambiente.',
+ ROOM_REVISION_CONFLICT:'La configuración cambió en otra sesión. Conserva tu preparación y compara la versión guardada antes de reintentar.',
  INVALID_CATALOG_EDIT:'Revisa la ficha y las tarifas: importe en pesos enteros, ciudad, fechas válidas y vigencias sin solaparse para la misma ciudad.',
  CATALOG_REVISION_CONFLICT:'Esta ficha fue modificada en otra pestaña. Conserva tus cambios y vuelve a consultar la ficha antes de guardarla.',
  CATALOG_NOT_APPROVED:'El catálogo sigue en staging. Todavía no hay referencias publicadas.',

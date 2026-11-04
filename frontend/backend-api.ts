@@ -2,3 +2,4 @@
 export { handleApi } from '../backend/src/api';
 export { catalogPreview } from '../backend/src/catalog-preview';
 export { catalogEditor } from '../backend/src/catalog-editor';
+export { roomService } from '../backend/src/room-configuration';
