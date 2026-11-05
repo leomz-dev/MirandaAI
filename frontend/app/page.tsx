@@ -6,6 +6,7 @@ import { CreateProjectModal } from "./components/CreateProjectModal";
 import { DashboardPage } from "./pages/DashboardPage";
 import { CatalogPage } from './pages/CatalogPage';
 import { AccountPage, QuotesPage } from './pages/AccountPage';
+import { RoomConfigurator } from './components/RoomConfigurator';
 import { ImageStudio } from './components/ImageStudio';
 import { ProjectDetailPage } from "./pages/ProjectDetailPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
@@ -89,6 +90,7 @@ function Workspace({ client, user }: { client: SupabaseClient; user: User }) {
     <fieldset disabled={drafts.busy || !drafts.ready}>
     {project && <section className="grid gap-3 px-8 pt-4 sm:grid-cols-4" aria-label="Editar proyecto">{(['name', 'client', 'city', 'date', 'executionDate'] as const).map((field, index) => <label key={field} className="text-sm">{['Nombre', 'Cliente', 'Ciudad', 'Fecha de cotización', 'Fecha prevista de ejecución'][index]}<input className="mt-1 block w-full rounded border p-2" type={(field === 'date' || field === 'executionDate') ? 'date' : 'text'} value={project[field] ?? ""} onChange={e => setProjects(old => old.map(p => p.id === project.id ? { ...p, [field]: e.target.value, dirty: true } : p))}/></label>)}</section>}
     {project && activeProject ? <ProjectDetailPage project={project} visit={visit} photoPreview={photoPreview} onBack={() => { setActiveProject(null); }} onAddVisit={addVisit} onSelectVisit={id => { setActiveVisit(id); }} onUpdateVisit={updateVisit} onPhoto={handlePhoto} onRemovePhoto={() => { setPhotoPreview(""); updateVisit({ photoName: "" }); }} onNotice={setNotice}/> : activeView === "Inicio" ? <DashboardPage projects={projects} onCreate={() => setShowCreate(true)} onOpen={openProject} onProjects={() => setActiveView("Proyectos")}/> : activeView === "Proyectos" ? <ProjectsPage projects={filteredProjects} query={query} setQuery={setQuery} onCreate={() => setShowCreate(true)} onOpen={openProject}/> : activeView === 'Catálogo' ? <CatalogPage client={client} projects={projects}/> : activeView === 'Cotizaciones' ? <QuotesPage projects={projects} onOpen={openProject}/> : <AccountPage user={user} settings={activeView === 'Ajustes'}/>}
+    {project && visit && <RoomConfigurator key={`config-${visit.id}`} client={client} userId={user.id} project={project} visit={visit}/>}
     {project && visit && <ImageStudio key={visit.id} client={client} project={project} visit={visit} photoPreview={photoPreview}/>}
     {showCreate && <CreateProjectModal onClose={() => setShowCreate(false)} onSubmit={addProject}/>}
     </fieldset>

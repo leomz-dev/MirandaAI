@@ -5,6 +5,16 @@ test('Auth, create, partial retry, refresh, conflict resolution and logout (mock
   const rows: Record<string, Record<string, any>> = { projects: {}, project_visits: {} };
   let failVisit = true;
   const methods: string[] = [];
+  let configuration: any = null;
+  await page.route('**/api/v1/catalog/products*', route => route.fulfill({contentType:'application/json',body:JSON.stringify({items:[{id:'90000000-0000-4000-8000-000000000001:2',sku:'PIS-TEST',name:'Piso de prueba',images:[]}],next_offset:null})}));
+  await page.route('**/api/v1/rooms/**', route => {
+    if(route.request().method()==='POST'){
+      const d=route.request().postDataJSON();
+      configuration={revision:1,source_revision:d.source_revision,snapshot:{photo_key:d.photo_key,selection:d.selection}};
+      return route.fulfill({contentType:'application/json',body:JSON.stringify({record:configuration,photo_url:null})});
+    }
+    return route.fulfill({contentType:'application/json',body:JSON.stringify({record:configuration,photo_url:null})});
+  });
   await page.route('http://127.0.0.1:54321/**', async route => {
     const request = route.request(); const url = new URL(request.url());
     const send = (data: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
@@ -58,11 +68,20 @@ test('Auth, create, partial retry, refresh, conflict resolution and logout (mock
   await expect(page.getByRole('status').filter({ hasText: 'Guardado confirmado' })).toBeVisible();
   const visitId = Object.keys(rows.project_visits)[0];
   expect(rows.project_visits[visitId].wall_height).toBe('2.4');
+  const configurator=page.getByRole('region',{name:'Configuración persistente del ambiente'});
+  await configurator.getByRole('button',{name:'Buscar referencias',exact:true}).click();
+  await configurator.getByRole('button',{name:'Añadir al ambiente'}).click();
+  await configurator.getByLabel('Zona de aplicación',{exact:true}).fill('piso');
+  await configurator.getByLabel('Cantidad',{exact:true}).fill('3');
+  await configurator.getByRole('button',{name:'Guardar configuración',exact:true}).click();
+  await expect(configurator.getByRole('status')).toContainText('Configuración confirmada');
+  expect(configuration.snapshot.selection[0].quantity).toBe('3');
   await page.reload();
   await page.getByRole('button', { name: 'Cargar listado del servidor' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Listado actualizado' })).toBeVisible();
   await page.getByRole('button').filter({ hasText: 'Prueba local' }).first().click();
   await expect(page.getByLabel('Altura del muro del espacio en metros')).toHaveValue('2.4');
+  await expect(page.getByRole('region',{name:'Configuración persistente del ambiente'}).getByLabel('Cantidad',{exact:true})).toHaveValue('3');
   await page.getByLabel('Altura del muro del espacio en metros').fill('2.8');
   rows.project_visits[visitId].revision += 1;
   rows.project_visits[visitId].wall_height = '3.0';
