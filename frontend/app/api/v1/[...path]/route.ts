@@ -17,9 +17,9 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
     get:async(owner,room)=>(await service()).get(owner,room),
     save:async(owner,room,input)=>(await service()).save(owner,room,input),
     upload:async(owner,room,input)=>(await service()).upload(owner,room,input),
-  }:undefined,catalogPreview: process.env.NODE_ENV==='development' ? async (query,offset,owner)=>{
+  }:undefined,catalogPreview: process.env.NODE_ENV==='development' ? async (query,offset,owner,filters)=>{
     const env=parseEnv(await readFile(new URL('../backend/.env.local',`file:///${process.cwd().replaceAll('\\','/')}/`),'utf8'));
-    return catalogPreview(process.env.NEXT_PUBLIC_SUPABASE_URL??'',env.SUPABASE_SECRET_KEY??'',query,offset,catalogEditor(resolve(process.cwd(),'../backend/.catalog-drafts'),owner).read());
+    return catalogPreview(process.env.NEXT_PUBLIC_SUPABASE_URL??'',env.SUPABASE_SECRET_KEY??'',query,offset,catalogEditor(resolve(process.cwd(),'../backend/.catalog-drafts'),owner).read(),filters);
   }:undefined,catalogSave:process.env.NODE_ENV==='development'?async(id,input,owner)=>catalogEditor(resolve(process.cwd(),'../backend/.catalog-drafts'),owner).save(id,input):undefined });
 }
 export const POST = GET;

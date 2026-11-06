@@ -1,6 +1,6 @@
 import { resolvePrice, uuid, validateRender, renderFingerprint, type PriceVersion, type RenderQueue } from './domain.ts';
 export type ApiConfig = { url?: string; key?: string; catalogEnabled?: boolean };
-export type ApiDependencies = { fetcher?: typeof fetch; queue?: RenderQueue; catalogPreview?: (query:string,offset:number,owner:string)=>Promise<unknown>;catalogSave?:(id:string,input:unknown,owner:string)=>Promise<unknown>; rooms?:{get:(owner:string,room:string)=>Promise<unknown>;save:(owner:string,room:string,input:unknown)=>Promise<unknown>;upload:(owner:string,room:string,input:unknown)=>Promise<unknown>} };
+export type ApiDependencies = { fetcher?: typeof fetch; queue?: RenderQueue; catalogPreview?: (query:string,offset:number,owner:string,filters?:Record<string,string>)=>Promise<unknown>;catalogSave?:(id:string,input:unknown,owner:string)=>Promise<unknown>; rooms?:{get:(owner:string,room:string)=>Promise<unknown>;save:(owner:string,room:string,input:unknown)=>Promise<unknown>;upload:(owner:string,room:string,input:unknown)=>Promise<unknown>} };
 class ApiError extends Error { status: number; code: string; constructor(status:number, code:string) { super(code); this.status=status; this.code=code; } }
 const response = (data: unknown, status = 200, requestId = crypto.randomUUID()) => Response.json(data, { status, headers: { 'Cache-Control':'private, no-store', 'X-Request-Id': requestId, 'X-Content-Type-Options':'nosniff', ...(status === 503 || status === 429 ? { 'Retry-After':'30' } : {}) } });
 async function readBody(request: Request) {
@@ -14,7 +14,7 @@ export async function handleApi(request: Request, path: string[], config: ApiCon
   const requestId = crypto.randomUUID();
   try {
     const name = path.join('/'); const search = new URL(request.url).searchParams;
-    if (request.method === 'GET' && name === 'capabilities') return response({ drafts:true, pricing_basis:'execution_date', target_concurrent_users:15, catalog:!!config.catalogEnabled, image_uploads:false, visual_search:false, render_jobs:!!deps.queue, quotations:false },200,requestId);
+    if (request.method === 'GET' && name === 'capabilities') return response({ drafts:true, pricing_basis:'execution_date', target_concurrent_users:15, catalog:!!config.catalogEnabled, image_uploads:false,room_photos:!!deps.rooms,room_configuration:!!deps.rooms,catalog_review:!!deps.catalogPreview, visual_search:false, render_jobs:!!deps.queue, quotations:false },200,requestId);
     if (!['GET','POST'].includes(request.method)) throw new ApiError(405,'METHOD_NOT_ALLOWED');
     const token = request.headers.get('authorization');
     if (!token?.startsWith('Bearer ') || token.length > 12000) throw new ApiError(401,'UNAUTHENTICATED');
@@ -56,7 +56,7 @@ export async function handleApi(request: Request, path: string[], config: ApiCon
     if (request.method === 'GET' && name === 'catalog/products') {
       const q = search.get('q')?.trim() ?? ''; const offset = Number(search.get('offset') ?? 0);
       if (q.length > 120 || !Number.isSafeInteger(offset) || offset < 0 || offset > 10000) throw new ApiError(400,'INVALID_SEARCH');
-      if(deps.catalogPreview)return response(await deps.catalogPreview(q,offset,user.id),200,requestId);
+      if(deps.catalogPreview){const filters=Object.fromEntries(['category','material','finish','review','sort'].map(key=>[key,search.get(key)??'']));if(Object.values(filters).some(v=>v.length>120))throw new ApiError(400,'INVALID_SEARCH');return response(await deps.catalogPreview(q,offset,user.id,filters),200,requestId);}
       if (!config.catalogEnabled) throw new ApiError(503,'CATALOG_NOT_APPROVED');
       const params = new URLSearchParams({ select:'id,sku,name,category,description', status:'eq.published', order:'id.asc', limit:'25', offset:String(offset) });
       if (q) params.set('search_document', `wfts(spanish).${q}`);
