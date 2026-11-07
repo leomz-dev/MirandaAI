@@ -1,0 +1,81 @@
+"use client";
+import { useEffect, useRef, type ReactNode } from "react";
+
+/** Native modal supplies inert background, focus containment, Escape and focus restoration. */
+export function Dialog({
+  titleId,
+  onClose,
+  children,
+  wide = false,
+}: {
+  titleId: string;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const dialog = ref.current!;
+    const previous = document.activeElement as HTMLElement | null;
+    dialog.showModal();
+    (
+      dialog.querySelector<HTMLElement>(
+        "input:not([type=hidden]),select,textarea",
+      ) ?? dialog.querySelector<HTMLElement>("button")
+    )?.focus();
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      dialog.close();
+      document.body.style.overflow = overflow;
+      previous?.focus();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onKeyDown={(e) => {
+        if (e.key !== "Tab") return;
+        const nodes = Array.from(
+          e.currentTarget.querySelectorAll<HTMLElement>(
+            'button,input,select,textarea,a[href],[tabindex="0"]',
+          ),
+        ).filter(
+          (el) =>
+            !el.matches(":disabled,[hidden]") && el.getClientRects().length > 0,
+        );
+        const first = nodes[0],
+          last = nodes[nodes.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last?.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first?.focus();
+        }
+      }}
+      onCancel={(e) => {
+        e.preventDefault();
+        close.current();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          const r = e.currentTarget.getBoundingClientRect();
+          if (
+            e.clientX < r.left ||
+            e.clientX > r.right ||
+            e.clientY < r.top ||
+            e.clientY > r.bottom
+          )
+            close.current();
+        }
+      }}
+      className={`miranda-dialog ${wide ? "miranda-dialog-wide" : ""}`}
+    >
+      {children}
+    </dialog>
+  );
+}
