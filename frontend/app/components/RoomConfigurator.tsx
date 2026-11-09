@@ -1,54 +1,535 @@
-'use client';
-import {useEffect,useState} from 'react';
-import type {SupabaseClient} from '@supabase/supabase-js';
-import type {Project,Visit} from '../lib/types';
-import {integrationRequest} from '../lib/integration';
-type Selection={product_id:string;quantity:string;unit:'unit'|'m2';target:string;sku?:string;name?:string};
-type Draft={expected_revision:number;source_revision:number;selection:Selection[];photo_key:string|null};
-type Product={id:string;sku:string;name:string;review_required?:boolean;images?:{url:string|null}[]};
-type Remote={record:null|{revision:number;source_revision:number;snapshot:{selection:Selection[];photo_key:string|null}};photo_url:string|null};
-export function RoomConfigurator({client,userId,project,visit}:{client:SupabaseClient;userId:string;project:Project;visit:Visit}){
- const key=`miranda-room:${userId}:${visit.id}`;
- const [draft,setDraft]=useState<Draft>({expected_revision:0,source_revision:visit.revision??0,selection:[],photo_key:null});
- const [dirty,setDirty]=useState(false);const [loading,setLoading]=useState(true);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('Cargando configuración…');const [photo,setPhoto]=useState<string|null>(null);
- const [query,setQuery]=useState('');const [items,setItems]=useState<Product[]>([]);const [next,setNext]=useState<number|null>(null);
- const disabled=!visit.revision||!!visit.dirty||!!project.dirty||busy||loading;
- function change(patch:Partial<Draft>){setDirty(true);setDraft(d=>({...d,...patch}));}
- async function load(replace=false){
-  setLoading(true);
-  try{
-   const result=await integrationRequest<Remote>(client,`rooms/${visit.id}/configuration`);
-   let saved:Draft|null=null;
-   if(!replace){try{const parsed=JSON.parse(localStorage.getItem(key)??'null');if(parsed&&Array.isArray(parsed.selection)&&typeof parsed.expected_revision==='number')saved=parsed;}catch{}}
-   setDraft(saved??{expected_revision:result.record?.revision??0,source_revision:result.record?.source_revision??visit.revision??0,selection:result.record?.snapshot.selection??[],photo_key:result.record?.snapshot.photo_key??null});
-   setDirty(!!saved);setPhoto(result.photo_url);
-   if(replace)localStorage.removeItem(key);
-   setMessage(saved?'Preparación recuperada de este navegador. Comprueba la versión guardada antes de reintentar.':result.record?'Configuración recuperada del servidor.':'Puedes preparar productos y foto para este ambiente.');
-  }catch(e){try{const saved=JSON.parse(localStorage.getItem(key)??'null');if(saved&&Array.isArray(saved.selection)&&typeof saved.expected_revision==='number'){setDraft(saved);setDirty(true);}}catch{}setMessage(e instanceof Error?e.message:'No se pudo cargar.');}
-  finally{setLoading(false);}
- }
- useEffect(()=>{if(visit.revision)void load();else{setLoading(false);setMessage('Guarda primero el proyecto y el ambiente en el servidor.');}},[visit.id]);
- useEffect(()=>{if(!dirty||loading)return;try{localStorage.setItem(key,JSON.stringify(draft));}catch{setMessage('No se pudo crear respaldo en este navegador. Exporta tu preparación antes de salir.');}},[draft,dirty,loading,key]);
- async function search(offset=0){if(busy)return;setBusy(true);try{const r=await integrationRequest<{items:Product[];next_offset:number|null}>(client,`catalog/products?q=${encodeURIComponent(query)}&offset=${offset}`);setItems(old=>offset?[...old,...r.items]:r.items);setNext(r.next_offset);}catch(e){setMessage(e instanceof Error?e.message:'No se pudo buscar.');}finally{setBusy(false);}}
- async function upload(file:File){if(disabled)return;setBusy(true);try{
-  if(!['image/jpeg','image/png'].includes(file.type)||file.size>12582912||!file.size)throw new Error('Usa JPG o PNG de hasta 12 MB.');
-  const intent=await integrationRequest<{photo_key:string;upload_url:string}>(client,`rooms/${visit.id}/photo-upload`,{mime_type:file.type,size_bytes:file.size});
-  const r=await fetch(intent.upload_url,{method:'PUT',headers:{'Content-Type':file.type},body:file,signal:AbortSignal.timeout(60000)});
-  if(!r.ok)throw new Error('La carga no terminó. Selecciona el archivo para reintentar.');
-  change({photo_key:intent.photo_key});setMessage('Foto cargada de forma privada. Guarda la configuración para asociarla al ambiente.');
- }catch(e){setMessage(e instanceof Error?e.message:'No se pudo subir.');}finally{setBusy(false);}}
- function exportDraft(){const url=URL.createObjectURL(new Blob([JSON.stringify({room_id:visit.id,...draft},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`ambiente-${visit.id}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
- return <section aria-label="Configuración persistente del ambiente" className="mx-5 mb-6 rounded-2xl border bg-white p-5 md:mx-8"><h2 className="text-xl font-bold">Productos y fotografía guardada</h2><p className="mt-2 text-sm text-slate-600">Prepara referencias y cantidades. Las referencias de staging esperan revisión y todavía no generan renders ni cotizaciones.</p>
- <p role="status" className="my-4 rounded-lg bg-amber-50 p-3 text-sm">{message}</p>
- {(project.dirty||visit.dirty)&&<p className="text-sm text-amber-800">Guarda los datos de la visita antes de guardar esta configuración.</p>}
- {draft.source_revision!==visit.revision&&draft.expected_revision>0&&<p className="text-sm text-amber-800">La visita cambió desde esta configuración. Revisa foto y productos antes de guardar la nueva revisión.</p>}
- {photo&&<img src={photo} alt="Foto del ambiente recuperada del servidor" className="my-3 max-h-64 w-full rounded-lg object-contain"/>}
- <label className="my-4 block text-sm font-semibold">Subir foto privada del ambiente<input type="file" accept="image/jpeg,image/png" disabled={disabled} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void upload(f);}} className="mt-2 block"/></label>
- {draft.photo_key&&<p className="text-xs">{dirty?'Foto pendiente de confirmar con el guardado.':'Foto asociada a la configuración.'}</p>}
- <div className="mt-4 flex gap-2"><label className="flex-1 text-sm">Buscar productos<input value={query} maxLength={120} onChange={e=>setQuery(e.target.value)} className="mt-1 block w-full rounded border p-2"/></label><button disabled={disabled} onClick={()=>void search()} className="self-end rounded border p-2">Buscar referencias</button></div>
- <div className="mt-3 grid gap-2 md:grid-cols-3">{items.map(p=><article key={p.id} className="rounded-lg border p-3">{p.images?.[0]?.url&&<img src={p.images[0].url} loading="lazy" alt={p.name} className="h-24 w-full object-contain"/>}<small>{p.sku}</small><p className="text-sm font-semibold">{p.name}</p><p className="text-xs text-amber-800">Pendiente de aprobación comercial</p><button disabled={disabled||draft.selection.length>=20||draft.selection.some(s=>s.product_id===p.id)} onClick={()=>change({selection:[...draft.selection,{product_id:p.id,quantity:'1',unit:'unit',target:'',sku:p.sku,name:p.name}]})} className="mt-2 rounded border p-2 text-sm">Añadir al ambiente</button></article>)}</div>
- {next!==null&&<button disabled={disabled} onClick={()=>void search(next)} className="mt-2 rounded border p-2">Más referencias</button>}
- <div className="mt-4 space-y-3">{draft.selection.map((s,i)=><fieldset disabled={disabled} key={s.product_id} className="grid gap-2 rounded-lg border p-3 md:grid-cols-4"><legend className="px-1 text-sm font-semibold">{s.sku} · {s.name}</legend><label className="text-xs">Cantidad<input inputMode="decimal" value={s.quantity} onChange={e=>change({selection:draft.selection.map((v,j)=>i===j?{...v,quantity:e.target.value}:v)})} className="mt-1 block w-full rounded border p-2"/></label><label className="text-xs">Unidad<select value={s.unit} onChange={e=>change({selection:draft.selection.map((v,j)=>i===j?{...v,unit:e.target.value as 'unit'|'m2'}:v)})} className="mt-1 block w-full rounded border p-2"><option value="unit">Unidad</option><option value="m2">m²</option></select></label><label className="text-xs">Zona de aplicación<input maxLength={80} placeholder="Ej. piso, mesón" value={s.target} onChange={e=>change({selection:draft.selection.map((v,j)=>i===j?{...v,target:e.target.value}:v)})} className="mt-1 block w-full rounded border p-2"/></label><button className="text-sm underline" onClick={()=>change({selection:draft.selection.filter((_,j)=>j!==i)})}>Quitar</button></fieldset>)}</div>
- <div className="mt-4 flex flex-wrap gap-2"><button disabled={disabled||!dirty} onClick={async()=>{setBusy(true);try{const r=await integrationRequest<{record:NonNullable<Remote['record']>;photo_url:string|null}>(client,`rooms/${visit.id}/configuration`,{...draft,source_revision:visit.revision,expected_project_revision:project.revision});setDraft({expected_revision:r.record.revision,source_revision:r.record.source_revision,...r.record.snapshot});setDirty(false);localStorage.removeItem(key);setPhoto(r.photo_url);setMessage('Configuración confirmada en servidor. Puedes recuperarla desde otra sesión.');}catch(e){setMessage(e instanceof Error?e.message:'No se pudo guardar.');}finally{setBusy(false);}}} className="rounded-lg bg-amber-300 p-3">Guardar configuración</button>
- <button disabled={busy||loading||!visit.revision} onClick={()=>{if(!dirty||window.confirm('¿Descartar la preparación local y cargar la configuración guardada?'))void load(true);}} className="rounded-lg border p-3">Recargar configuración guardada</button><button onClick={exportDraft} className="rounded-lg border p-3">Exportar preparación</button></div></section>;
+"use client";
+import { useEffect, useState, useRef } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Project, Visit } from "../lib/types";
+import { integrationRequest } from "../lib/integration";
+type Selection = {
+  product_id: string;
+  quantity: string;
+  unit: "unit" | "m2";
+  target: string;
+  sku?: string;
+  name?: string;
+};
+type Draft = {
+  expected_revision: number;
+  source_revision: number;
+  selection: Selection[];
+  photo_key: string | null;
+};
+type Product = {
+  id: string;
+  sku: string;
+  name: string;
+  review_required?: boolean;
+  images?: { url: string | null }[];
+};
+const validQuantity = (s: Selection) =>
+  s.unit === "unit"
+    ? /^[1-9]\d{0,5}$/.test(s.quantity)
+    : /^(?:0|[1-9]\d{0,5})(?:\.\d{1,3})?$/.test(s.quantity) &&
+      Number(s.quantity) > 0;
+type Remote = {
+  record: null | {
+    revision: number;
+    source_revision: number;
+    snapshot: { selection: Selection[]; photo_key: string | null };
+  };
+  photo_url: string | null;
+};
+export function RoomConfigurator({
+  client,
+  userId,
+  project,
+  visit,
+  onPhotoChange,
+}: {
+  client: SupabaseClient;
+  userId: string;
+  project: Project;
+  visit: Visit;
+  onPhotoChange?: (url: string | null) => void;
+}) {
+  const photoCallback = useRef(onPhotoChange);
+  photoCallback.current = onPhotoChange;
+  const previewUrl = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
+    },
+    [],
+  );
+  const key = `miranda-room:${userId}:${visit.id}`;
+  const [draft, setDraft] = useState<Draft>({
+    expected_revision: 0,
+    source_revision: visit.revision ?? 0,
+    selection: [],
+    photo_key: null,
+  });
+  const [dirty, setDirty] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("Cargando configuración…");
+  const [photo, setPhoto] = useState<string | null>(null);
+  useEffect(() => {
+    photoCallback.current?.(photo);
+  }, [photo]);
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (dirty || busy) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty, busy]);
+  const [query, setQuery] = useState("");
+  const [items, setItems] = useState<Product[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const disabled =
+    !visit.revision || !!visit.dirty || !!project.dirty || busy || loading;
+  function change(patch: Partial<Draft>) {
+    setDirty(true);
+    setDraft((d) => ({ ...d, ...patch }));
+  }
+  async function load(replace = false) {
+    setLoading(true);
+    try {
+      const result = await integrationRequest<Remote>(
+        client,
+        `rooms/${visit.id}/configuration`,
+      );
+      let saved: Draft | null = null;
+      if (!replace) {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(key) ?? "null");
+          if (
+            parsed &&
+            Array.isArray(parsed.selection) &&
+            typeof parsed.expected_revision === "number"
+          )
+            saved = parsed;
+        } catch {}
+      }
+      setDraft(
+        saved ?? {
+          expected_revision: result.record?.revision ?? 0,
+          source_revision:
+            result.record?.source_revision ?? visit.revision ?? 0,
+          selection: result.record?.snapshot.selection ?? [],
+          photo_key: result.record?.snapshot.photo_key ?? null,
+        },
+      );
+      setDirty(!!saved);
+      setPhoto(
+        saved && saved.photo_key !== result.record?.snapshot.photo_key
+          ? null
+          : result.photo_url,
+      );
+      if (replace) localStorage.removeItem(key);
+      setMessage(
+        saved
+          ? "Preparación recuperada de este navegador. Comprueba la versión guardada antes de reintentar."
+          : result.record
+            ? "Configuración recuperada del servidor."
+            : "Puedes preparar productos y foto para este ambiente.",
+      );
+    } catch (e) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+        if (
+          saved &&
+          Array.isArray(saved.selection) &&
+          typeof saved.expected_revision === "number"
+        ) {
+          setDraft(saved);
+          setDirty(true);
+        }
+      } catch {}
+      setMessage(e instanceof Error ? e.message : "No se pudo cargar.");
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    if (visit.revision) void load();
+    else {
+      setLoading(false);
+      setMessage("Guarda primero el proyecto y el ambiente en el servidor.");
+    }
+  }, [visit.id, Boolean(visit.revision)]);
+  useEffect(() => {
+    if (!dirty || loading) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(draft));
+    } catch {
+      setMessage(
+        "No se pudo crear respaldo en este navegador. Exporta tu preparación antes de salir.",
+      );
+    }
+  }, [draft, dirty, loading, key]);
+  async function search(offset = 0) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await integrationRequest<{
+        items: Product[];
+        next_offset: number | null;
+      }>(
+        client,
+        `catalog/products?q=${encodeURIComponent(query)}&offset=${offset}`,
+      );
+      setItems((old) => (offset ? [...old, ...r.items] : r.items));
+      setNext(r.next_offset);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "No se pudo buscar.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function upload(file: File) {
+    if (disabled) return;
+    setBusy(true);
+    try {
+      if (
+        !["image/jpeg", "image/png"].includes(file.type) ||
+        file.size > 12582912 ||
+        !file.size
+      )
+        throw new Error("Usa JPG o PNG de hasta 12 MB.");
+      const intent = await integrationRequest<{
+        photo_key: string;
+        upload_url: string;
+      }>(client, `rooms/${visit.id}/photo-upload`, {
+        mime_type: file.type,
+        size_bytes: file.size,
+      });
+      const r = await fetch(intent.upload_url, {
+        method: "PUT",
+        headers: { "Content-Type": file.type },
+        body: file,
+        signal: AbortSignal.timeout(60000),
+      });
+      if (!r.ok)
+        throw new Error(
+          "La carga no terminó. Selecciona el archivo para reintentar.",
+        );
+      if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
+      previewUrl.current = URL.createObjectURL(file);
+      setPhoto(previewUrl.current);
+      change({ photo_key: intent.photo_key });
+      setMessage(
+        "Foto cargada de forma privada. Guarda la configuración para asociarla al ambiente.",
+      );
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "No se pudo subir.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  function exportDraft() {
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify({ room_id: visit.id, ...draft }, null, 2)], {
+        type: "application/json",
+      }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ambiente-${visit.id}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return (
+    <section
+      aria-label="Configuración persistente del ambiente"
+      className="mx-5 mb-6 rounded-2xl border bg-white p-5 md:mx-8"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl font-bold">Foto y productos del ambiente</h2>
+        <span className="rounded-lg bg-slate-100 px-3 py-2 text-sm">
+          {busy
+            ? "Operación en curso…"
+            : dirty
+              ? "Configuración sin guardar"
+              : draft.expected_revision
+                ? "Configuración guardada"
+                : "Sin configuración guardada"}
+        </span>
+      </div>
+      <p className="mt-2 text-sm text-slate-600">
+        Prepara referencias y cantidades. Las referencias de staging esperan
+        revisión y todavía no generan renders ni cotizaciones.
+      </p>
+      <p role="status" className="my-4 rounded-lg bg-amber-50 p-3 text-sm">
+        {message}
+      </p>
+      {(project.dirty || visit.dirty) && (
+        <p className="text-sm text-amber-800">
+          Guarda los datos de la visita antes de guardar esta configuración.
+        </p>
+      )}
+      {draft.source_revision !== visit.revision &&
+        draft.expected_revision > 0 && (
+          <p className="text-sm text-amber-800">
+            La visita cambió desde esta configuración. Revisa foto y productos
+            antes de guardar la nueva revisión.
+          </p>
+        )}
+      {photo && (
+        <img
+          src={photo}
+          alt="Fotografía privada del ambiente"
+          className="my-3 max-h-64 w-full rounded-lg object-contain"
+        />
+      )}
+      <label className="my-4 block text-sm font-semibold">
+        Subir foto privada del ambiente
+        <input
+          type="file"
+          accept="image/jpeg,image/png"
+          disabled={disabled}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void upload(f);
+          }}
+          className="mt-2 block"
+        />
+      </label>
+      {draft.photo_key && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm">
+            {dirty
+              ? "Guarda la configuración para confirmar la foto y los productos."
+              : "Foto asociada a la configuración."}
+            {!photo
+              ? " La vista previa estará disponible al confirmar el guardado."
+              : ""}
+          </p>
+          <button
+            disabled={disabled}
+            className="rounded-lg border px-3 text-sm"
+            onClick={() => {
+              setPhoto(null);
+              change({ photo_key: null });
+            }}
+          >
+            Quitar foto de esta configuración
+          </button>
+        </div>
+      )}
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        <label className="flex-1 text-sm">
+          Buscar productos
+          <input
+            value={query}
+            maxLength={120}
+            onChange={(e) => setQuery(e.target.value)}
+            className="mt-1 block w-full rounded border p-2"
+          />
+        </label>
+        <button
+          disabled={disabled}
+          onClick={() => void search()}
+          className="self-end rounded border p-2"
+        >
+          Buscar referencias
+        </button>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {items.map((p) => (
+          <article key={p.id} className="rounded-lg border p-3">
+            {p.images?.[0]?.url && (
+              <img
+                src={p.images[0].url}
+                loading="lazy"
+                alt={p.name}
+                className="h-24 w-full object-contain"
+              />
+            )}
+            <small>{p.sku}</small>
+            <p className="text-sm font-semibold">{p.name}</p>
+            <p className="text-xs text-amber-800">
+              Pendiente de aprobación comercial
+            </p>
+            <button
+              disabled={
+                disabled ||
+                draft.selection.length >= 20 ||
+                draft.selection.some((s) => s.product_id === p.id)
+              }
+              onClick={() =>
+                change({
+                  selection: [
+                    ...draft.selection,
+                    {
+                      product_id: p.id,
+                      quantity: "1",
+                      unit: "unit",
+                      target: "",
+                      sku: p.sku,
+                      name: p.name,
+                    },
+                  ],
+                })
+              }
+              className="mt-2 rounded border p-2 text-sm"
+            >
+              Añadir al ambiente
+            </button>
+          </article>
+        ))}
+      </div>
+      {next !== null && (
+        <button
+          disabled={disabled}
+          onClick={() => void search(next)}
+          className="mt-2 rounded border p-2"
+        >
+          Más referencias
+        </button>
+      )}
+      <div className="mt-4 space-y-3">
+        {draft.selection.map((s, i) => (
+          <fieldset
+            disabled={disabled}
+            key={s.product_id}
+            className="grid gap-2 rounded-lg border p-3 md:grid-cols-4"
+          >
+            <legend className="px-1 text-sm font-semibold">
+              {s.sku} · {s.name}
+            </legend>
+            <label className="text-sm">
+              Cantidad
+              <input
+                inputMode="decimal"
+                aria-invalid={!validQuantity(s)}
+                aria-describedby={
+                  !validQuantity(s) ? `quantity-${i}` : undefined
+                }
+                value={s.quantity}
+                onChange={(e) =>
+                  change({
+                    selection: draft.selection.map((v, j) =>
+                      i === j ? { ...v, quantity: e.target.value } : v,
+                    ),
+                  })
+                }
+                className="mt-1 block w-full rounded border p-2"
+              />
+              {!validQuantity(s) && (
+                <span
+                  id={`quantity-${i}`}
+                  className="block text-sm text-red-800"
+                >
+                  {s.unit === "unit"
+                    ? "Usa unidades enteras mayores que cero."
+                    : "Usa una cantidad positiva con hasta 3 decimales."}
+                </span>
+              )}
+            </label>
+            <label className="text-sm">
+              Unidad
+              <select
+                value={s.unit}
+                onChange={(e) =>
+                  change({
+                    selection: draft.selection.map((v, j) =>
+                      i === j
+                        ? { ...v, unit: e.target.value as "unit" | "m2" }
+                        : v,
+                    ),
+                  })
+                }
+                className="mt-1 block w-full rounded border p-2"
+              >
+                <option value="unit">Unidad</option>
+                <option value="m2">m²</option>
+              </select>
+            </label>
+            <label className="text-sm">
+              Zona de aplicación
+              <input
+                maxLength={80}
+                placeholder="Ej. piso, mesón"
+                value={s.target}
+                onChange={(e) =>
+                  change({
+                    selection: draft.selection.map((v, j) =>
+                      i === j ? { ...v, target: e.target.value } : v,
+                    ),
+                  })
+                }
+                className="mt-1 block w-full rounded border p-2"
+              />
+            </label>
+            <button
+              className="text-sm underline"
+              onClick={() =>
+                change({ selection: draft.selection.filter((_, j) => j !== i) })
+              }
+            >
+              Quitar
+            </button>
+          </fieldset>
+        ))}
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button
+          disabled={
+            disabled || !dirty || draft.selection.some((s) => !validQuantity(s))
+          }
+          onClick={async () => {
+            setBusy(true);
+            try {
+              const r = await integrationRequest<{
+                record: NonNullable<Remote["record"]>;
+                photo_url: string | null;
+              }>(client, `rooms/${visit.id}/configuration`, {
+                ...draft,
+                source_revision: visit.revision,
+                expected_project_revision: project.revision,
+              });
+              setDraft({
+                expected_revision: r.record.revision,
+                source_revision: r.record.source_revision,
+                ...r.record.snapshot,
+              });
+              setDirty(false);
+              localStorage.removeItem(key);
+              setPhoto(r.photo_url);
+              setMessage(
+                "Configuración confirmada en servidor. Puedes recuperarla desde otra sesión.",
+              );
+            } catch (e) {
+              setMessage(
+                e instanceof Error ? e.message : "No se pudo guardar.",
+              );
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="rounded-lg bg-amber-300 p-3"
+        >
+          Guardar configuración
+        </button>
+        <button
+          disabled={busy || loading || !visit.revision}
+          onClick={() => {
+            if (
+              !dirty ||
+              window.confirm(
+                "¿Descartar la preparación local y cargar la configuración guardada?",
+              )
+            )
+              void load(true);
+          }}
+          className="rounded-lg border p-3"
+        >
+          Recargar configuración guardada
+        </button>
+        <button onClick={exportDraft} className="rounded-lg border p-3">
+          Exportar preparación
+        </button>
+      </div>
+    </section>
+  );
 }
