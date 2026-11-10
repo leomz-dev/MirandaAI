@@ -1,14 +1,131 @@
 "use client";
-
 import type { Project } from "../lib/types";
-import { dateLabel, isVisitComplete } from "../lib/types";
+import { dateLabel } from "../lib/types";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
-
-export function DashboardPage({ projects, onCreate, onOpen, onProjects }: { projects: Project[]; onCreate: () => void; onOpen: (id: string) => void; onProjects: () => void }) {
-  const completed = projects.reduce((count, project) => count + project.visits.filter(isVisitComplete).length, 0);
-  return <div className="p-5 md:p-8"><div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-slate-800">Resumen de actividad</p><h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">Tu espacio de trabajo <span className="text-amber-400">✦</span></h1><p className="mt-2 text-sm text-slate-500">Aquí tienes el resumen de tu actividad en Miranda.</p></div><Button variant="primary" onClick={onCreate}><Icon name="plus" size={18}/>Nuevo proyecto</Button></div>
-    <div className="mt-7 grid gap-3 sm:grid-cols-3">{[["Proyectos", String(projects.length), "Proyectos cargados", "grid"], ["Borradores con datos", String(completed), "Nombre de foto, sin archivo subido", "check"], ["Cotizaciones", "—", "Catálogo pendiente de validar", "file"]].map(([label, value, note, icon]) => <div key={label} className="rounded-2xl border border-slate-200 bg-white p-5"><span className="grid size-10 place-items-center rounded-xl bg-amber-50 text-slate-800"><Icon name={icon}/></span><p className="mt-4 text-sm text-slate-500">{label}</p><strong className="mt-1 block text-3xl text-slate-900">{value}</strong><small className="mt-1 block text-xs text-slate-400">{note}</small></div>)}</div>
-    <div className="mt-5 grid gap-4 xl:grid-cols-[1.4fr_.8fr]"><section className="rounded-2xl border border-slate-200 bg-white p-5"><div className="flex items-start justify-between"><div><h2 className="text-lg font-bold">Proyectos recientes</h2><p className="mt-1 text-sm text-slate-500">Continúa donde lo dejaste.</p></div>{projects.length > 0 && <button onClick={onProjects} className="text-sm font-semibold text-slate-800 hover:underline">Ver todos →</button>}</div>{projects.length ? <div className="mt-4 divide-y divide-slate-100">{projects.slice(0, 4).map(project => <button key={project.id} onClick={() => onOpen(project.id)} className="flex w-full items-center gap-3 py-3 text-left hover:bg-slate-50"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-slate-800"><Icon name="grid" size={18}/></span><span className="min-w-0 flex-1"><strong className="block truncate text-sm">{project.name}</strong><small className="text-xs text-slate-500">{project.client} · {project.city || "Ciudad pendiente"}</small></span><span className="hidden text-xs text-slate-400 sm:block">{dateLabel(project.date)}</span><Icon name="arrow" size={16} className="text-slate-400"/></button>)}</div> : <div className="py-12 text-center"><span className="mx-auto grid size-14 place-items-center rounded-2xl bg-amber-50 text-slate-800"><Icon name="grid" size={25}/></span><h3 className="mt-4 font-bold">Tu próximo proyecto empieza aquí</h3><p className="mx-auto mt-2 max-w-sm text-sm text-slate-500">Crea un proyecto para registrar la visita, configurar ambientes y preparar una propuesta.</p><Button className="mt-4" onClick={onCreate}><Icon name="plus" size={16}/>Crear primer proyecto</Button></div>}</section>
-    <aside className="flex flex-col justify-between overflow-hidden rounded-2xl bg-miranda-sidebar p-6"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-slate-800">Cotizador Miranda</p><h2 className="mt-3 text-2xl font-bold leading-tight text-slate-900">De la visita a una propuesta, en un solo lugar.</h2><p className="mt-3 text-sm leading-6 text-slate-600">Registra ambientes y medidas. Los precios aparecerán cuando el catálogo comercial esté validado.</p></div><div className="mt-7 flex h-24 items-end gap-3" aria-hidden="true"><span className="h-16 w-20 rounded-t-2xl bg-white/80"/><span className="h-20 w-16 rounded-t-2xl bg-amber-300/50"/><span className="h-12 w-16 rounded-t-2xl bg-amber-200/70"/></div><button onClick={onCreate} className="mt-5 self-start text-sm font-bold text-slate-900 hover:underline">Comenzar un proyecto →</button></aside></div></div>;
+export function DashboardPage({
+  projects,
+  onCreate,
+  onOpen,
+  onProjects,
+}: {
+  projects: Project[];
+  onCreate: () => void;
+  onOpen: (id: string) => void;
+  onProjects: () => void;
+}) {
+  const pending = projects.filter(
+    (p) =>
+      p.dirty || !p.revision || p.visits.some((v) => v.dirty || !v.revision),
+  ).length;
+  return (
+    <div className="p-5 lg:p-8">
+      <div className="flex flex-wrap items-end justify-between gap-5">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">
+            Tu espacio de trabajo
+          </h1>
+          <p className="mt-2 text-sm text-slate-600">
+            Retoma una visita o empieza el siguiente proyecto.
+          </p>
+        </div>
+        <Button variant="primary" onClick={onCreate}>
+          <Icon name="plus" size={18} />
+          Nuevo proyecto
+        </Button>
+      </div>
+      <div className="my-7 flex flex-wrap gap-x-10 gap-y-3 border-y border-slate-200 py-5 text-sm">
+        <span>
+          <strong className="mr-2 text-xl">{projects.length}</strong>proyectos
+          cargados
+        </span>
+        <span>
+          <strong className="mr-2 text-xl">
+            {projects.reduce((n, p) => n + p.visits.length, 0)}
+          </strong>
+          ambientes registrados
+        </span>
+        <span className={pending ? "text-amber-900" : "text-slate-600"}>
+          {pending
+            ? `${pending} proyectos con datos pendientes de guardar`
+            : "Datos de proyectos sin cambios pendientes"}
+        </span>
+      </div>
+      <section className="surface">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-bold">Continúa tus proyectos</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Cliente, ciudad y fecha prevista de ejecución.
+            </p>
+          </div>
+          {projects.length > 0 && (
+            <Button variant="quiet" onClick={onProjects}>
+              Ver todos
+            </Button>
+          )}
+        </div>
+        {projects.length ? (
+          <div className="mt-5 divide-y divide-slate-200">
+            {projects.slice(0, 5).map((p) => (
+              <button
+                key={p.id}
+                onClick={() => onOpen(p.id)}
+                className="flex w-full items-center gap-4 py-5 text-left hover:bg-amber-50"
+              >
+                <Icon name="grid" />
+                <span className="min-w-0 flex-1">
+                  <strong className="block truncate">{p.name}</strong>
+                  <span className="mt-1 block text-sm text-slate-600">
+                    {p.client} · {p.city}
+                  </span>
+                </span>
+                <span className="hidden text-sm text-slate-600 sm:block">
+                  {dateLabel(p.executionDate ?? "")}
+                </span>
+                <Icon name="arrow" size={18} />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="py-12">
+            <h3 className="text-lg font-semibold">
+              Todo listo para tu primera visita
+            </h3>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-slate-600">
+              Usa «Nuevo proyecto» para registrar al cliente y los ambientes que
+              vas a intervenir. Tus proyectos guardados aparecerán aquí al
+              iniciar sesión.
+            </p>
+          </div>
+        )}
+      </section>
+      <section className="mt-8">
+        <h2 className="text-lg font-bold">Qué puedes hacer hoy</h2>
+        <div className="mt-4 grid gap-5 border-t border-slate-200 pt-5 md:grid-cols-3">
+          <div>
+            <h3 className="font-semibold">Registrar y guardar visitas</h3>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              Datos del cliente, medidas, condiciones y fotografía privada de
+              cada ambiente.
+            </p>
+          </div>
+          <div>
+            <h3 className="font-semibold">Preparar materiales</h3>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              Consulta referencias y configura cantidades. El catálogo y sus
+              tarifas siguen en revisión.
+            </p>
+          </div>
+          <div>
+            <h3 className="font-semibold">Definir la propuesta visual</h3>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              Prepara instrucciones y referencias. Renders, cálculo de precios y
+              PDF aún no están habilitados.
+            </p>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
 }
