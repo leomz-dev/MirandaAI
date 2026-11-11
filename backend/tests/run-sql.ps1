@@ -25,6 +25,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'price tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'room-configuration.sql')
   if ($LASTEXITCODE -ne 0) { throw 'room configuration tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'private-drafts.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'private draft tests failed' }
   $clients = @()
   $loadClock = [Diagnostics.Stopwatch]::StartNew()
   for ($i=1; $i -le 15; $i++) {
