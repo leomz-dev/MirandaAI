@@ -1,6 +1,6 @@
 import { resolvePrice, uuid, validateRender, renderFingerprint, type PriceVersion, type RenderQueue } from './domain.ts';
 export type ApiConfig = { url?: string; key?: string; catalogEnabled?: boolean };
-export type ApiDependencies = { fetcher?: typeof fetch; queue?: RenderQueue; catalogPreview?: (query:string,offset:number,owner:string,filters?:Record<string,string>)=>Promise<unknown>;catalogSave?:(id:string,input:unknown,owner:string)=>Promise<unknown>; rooms?:{get:(owner:string,room:string)=>Promise<unknown>;save:(owner:string,room:string,input:unknown)=>Promise<unknown>;upload:(owner:string,room:string,input:unknown)=>Promise<unknown>} };
+export type ApiDependencies = { privateDrafts?:{get:(owner:string,kind:string,key:string)=>Promise<unknown>;save:(owner:string,kind:string,key:string,input:unknown)=>Promise<unknown>}; fetcher?: typeof fetch; queue?: RenderQueue; catalogPreview?: (query:string,offset:number,owner:string,filters?:Record<string,string>)=>Promise<unknown>;catalogSave?:(id:string,input:unknown,owner:string)=>Promise<unknown>; rooms?:{get:(owner:string,room:string)=>Promise<unknown>;save:(owner:string,room:string,input:unknown)=>Promise<unknown>;upload:(owner:string,room:string,input:unknown)=>Promise<unknown>} };
 class ApiError extends Error { status: number; code: string; constructor(status:number, code:string) { super(code); this.status=status; this.code=code; } }
 const response = (data: unknown, status = 200, requestId = crypto.randomUUID()) => Response.json(data, { status, headers: { 'Cache-Control':'private, no-store', 'X-Request-Id': requestId, 'X-Content-Type-Options':'nosniff', ...(status === 503 || status === 429 ? { 'Retry-After':'30' } : {}) } });
 async function readBody(request: Request) {
@@ -14,7 +14,7 @@ export async function handleApi(request: Request, path: string[], config: ApiCon
   const requestId = crypto.randomUUID();
   try {
     const name = path.join('/'); const search = new URL(request.url).searchParams;
-    if (request.method === 'GET' && name === 'capabilities') return response({ drafts:true, pricing_basis:'execution_date', target_concurrent_users:15, catalog:!!config.catalogEnabled, image_uploads:false,room_photos:!!deps.rooms,room_configuration:!!deps.rooms,catalog_review:!!deps.catalogPreview, visual_search:false, render_jobs:!!deps.queue, quotations:false },200,requestId);
+    if (request.method === 'GET' && name === 'capabilities') return response({ drafts:true, pricing_basis:'execution_date', target_concurrent_users:15, catalog:!!config.catalogEnabled, image_uploads:false,room_photos:!!deps.rooms,room_configuration:!!deps.rooms,catalog_review:!!deps.catalogPreview,private_drafts:!!deps.privateDrafts, visual_search:false, render_jobs:!!deps.queue, quotations:false },200,requestId);
     if (!['GET','POST'].includes(request.method)) throw new ApiError(405,'METHOD_NOT_ALLOWED');
     const token = request.headers.get('authorization');
     if (!token?.startsWith('Bearer ') || token.length > 12000) throw new ApiError(401,'UNAUTHENTICATED');
@@ -44,6 +44,13 @@ export async function handleApi(request: Request, path: string[], config: ApiCon
       if (!rows[0] || rows[0].owner_id !== user.id) throw new ApiError(404,'NOT_FOUND');
       return rows[0];
     };
+    if(path.length===3&&path[0]==='drafts'){
+      if(!deps.privateDrafts)throw new ApiError(503,'PRIVATE_DRAFTS_NOT_CONFIGURED');
+      if(!['catalog_product','image_plan'].includes(path[1])||path[2].length>100)throw new ApiError(400,'INVALID_PRIVATE_DRAFT');
+      if(path[1]==='image_plan')await ownedRow('project_visits',path[2]);
+      try{return response(request.method==='GET'?await deps.privateDrafts.get(user.id,path[1],path[2]):await deps.privateDrafts.save(user.id,path[1],path[2],await readBody(request)),200,requestId);}
+      catch(e){const error=e as {status?:number;code?:string};if(error.status&&[400,404,409,503].includes(error.status))throw new ApiError(error.status,error.code??'INVALID_PRIVATE_DRAFT');throw e;}
+    }
     if(path.length===3&&path[0]==='rooms'&&['configuration','photo-upload'].includes(path[2])){
       await ownedRow('project_visits',path[1]);
       if(!deps.rooms)throw new ApiError(503,'ROOM_STORAGE_NOT_CONFIGURED');
