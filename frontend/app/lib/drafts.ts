@@ -35,9 +35,13 @@ export function reconcile(local: Project[], remote: Project[]): Project[] {
   const result = remote.map(p => {
     const old = local.find(l => l.id === p.id);
     if (!old) return p;
-    const visits = p.visits.map(v => old.visits.find(l => l.id === v.id && (l.dirty || !l.revision)) ?? v);
+    const visits = p.visits.map(v => {
+      const local=old.visits.find(l=>l.id===v.id);
+      if(local&&(local.dirty||!local.revision))return local;
+      return local&&samePayload(visitPayload(local),visitPayload(v))?{...v,localEditedAt:local.localEditedAt}:v;
+    });
     visits.push(...old.visits.filter(v => !p.visits.some(r => r.id === v.id) && (v.dirty || !v.revision)));
-    return { ...(old.dirty || !old.revision ? old : p), visits };
+    return { ...(old.dirty || !old.revision ? old : {...p,localEditedAt:samePayload(projectPayload(old),projectPayload(p))?old.localEditedAt:undefined}), visits };
   });
   result.push(...local.filter(p => !remote.some(r => r.id === p.id) && (p.dirty || !p.revision || p.visits.some(v => v.dirty || !v.revision))));
   return result;

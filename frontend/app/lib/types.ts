@@ -1,4 +1,5 @@
 export type Visit = {
+  localEditedAt?: number;
   revision?: number;
   dirty?: boolean;
   creation?: Record<string, unknown>;
@@ -15,6 +16,7 @@ export type Visit = {
 };
 
 export type Project = {
+  localEditedAt?: number;
   revision?: number;
   dirty?: boolean;
   creation?: Record<string, unknown>;
