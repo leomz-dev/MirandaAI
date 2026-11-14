@@ -9,8 +9,16 @@ import {
   mergePage,
   PROJECT_PAGE_SIZE,
   parseDrafts,
+  validPhotoName,
   saveDrafts,
 } from "./drafts";
+import {
+  acknowledge,
+  decodeBackup,
+  latestBackups,
+  pending,
+  stampEdits,
+} from "./backup";
 import { draftApi } from "./supabase";
 
 export const errorMessage = (error: unknown) => {
@@ -53,18 +61,33 @@ export function useDrafts(client: SupabaseClient, userId: string) {
   const [hasMore, setHasMore] = useState(false);
   const offset = useRef(0);
   const api = draftApi(client, userId);
+  const [initialized, setInitialized] = useState(false);
+  const lastError = useRef("");
+  const paused = useRef(false);
+  const retryAt = useRef(0);
+  const failures = useRef(0);
+  const [wake, setWake] = useState(0);
+  const latestRun = useRef<() => Promise<void>>(async () => {});
+
   function store(next: Project[]) {
     // Fail closed before sending data if the durable checkpoint cannot be written.
-    localStorage.setItem(key.current, JSON.stringify(next));
+    localStorage.setItem(
+      key.current,
+      JSON.stringify({ version: 3, savedAt: Date.now(), projects: next }),
+    );
     state.current = next;
     if (alive.current) setState(next);
   }
   function edit(updater: (old: Project[]) => Project[]) {
-    if (running.current || !ready) return;
-    const next = updater(state.current);
+    if (!ready) return;
+    const next = stampEdits(state.current, updater(state.current));
+    retryAt.current = 0;
+    if (lastError.current === "validation_error") paused.current = false;
     try {
       store(next);
-      setMessage("Cambios locales pendientes de enviar.");
+      setMessage(
+        "Cambios respaldados en este navegador. Guardado automático pendiente…",
+      );
     } catch {
       state.current = next;
       setState(next);
@@ -81,19 +104,33 @@ export function useDrafts(client: SupabaseClient, userId: string) {
         tabId = crypto.randomUUID();
         sessionStorage.setItem("miranda-tab", tabId);
       }
-      const prefix = `miranda-drafts-v2:${userId}:`;
-      key.current = prefix + tabId;
-      const raw = localStorage.getItem(key.current);
-      state.current = raw ? parseDrafts(raw) : [];
-      setState(state.current);
-      setRecoveries(
-        Object.keys(localStorage).filter(
-          (k) => k.startsWith(prefix) && k !== key.current,
-        ),
+      const prefixes = [
+        `miranda-drafts-v2:${userId}:`,
+        `miranda-drafts-v3:${userId}:`,
+      ];
+      key.current = prefixes[1] + tabId;
+      const keys = Object.keys(localStorage).filter((k) =>
+        prefixes.some((prefix) => k.startsWith(prefix)),
       );
+      const backups = [];
+      let damaged = 0;
+      for (const source of keys) {
+        try {
+          backups.push(decodeBackup(localStorage.getItem(source)!));
+        } catch {
+          damaged++;
+        }
+      }
+      state.current = latestBackups(backups);
+      setState(state.current);
+      setRecoveries(keys.filter((k) => k !== key.current));
+      if (damaged)
+        setMessage(
+          "Se omitieron respaldos dañados, conservados sin sobrescribir.",
+        );
       setReady(true);
       setMessage(
-        "Borrador local recuperado. Carga el listado del servidor para consultar otros proyectos.",
+        "Últimos respaldos de este usuario recuperados. Consultando Supabase…",
       );
     } catch {
       setMessage(
@@ -129,7 +166,24 @@ export function useDrafts(client: SupabaseClient, userId: string) {
       if (error || data.user?.id !== userId)
         throw new DraftError("unauthenticated");
       if (save) {
-        await saveDrafts(api, state.current, store);
+        const eligible = state.current.filter(
+          (p) =>
+            pending(p) &&
+            !!p.name.trim() &&
+            !!p.client.trim() &&
+            !!p.city.trim() &&
+            /^\d{4}-\d{2}-\d{2}$/.test(p.date) &&
+            p.visits.every(
+              (v) => !!v.name.trim() && validPhotoName(v.photoName),
+            ),
+        );
+        if (!eligible.length) throw new DraftError("validation_error");
+        const sent = structuredClone(eligible);
+        await saveDrafts(api, sent, (checkpoint) =>
+          store(acknowledge(state.current, sent, checkpoint)),
+        );
+        failures.current = 0;
+        retryAt.current = 0;
         setConflict(null);
       } else {
         const start = more ? offset.current : 0;
@@ -145,6 +199,14 @@ export function useDrafts(client: SupabaseClient, userId: string) {
             : "Listado actualizado; las ediciones locales se conservaron.",
         );
     } catch (e) {
+      const status =
+        e instanceof DraftError ? e.status : "network_or_schema_error";
+      lastError.current = status;
+      paused.current = status !== "network_or_schema_error";
+      if (!paused.current)
+        retryAt.current =
+          Date.now() +
+          Math.min(30000, 2000 * 2 ** Math.min(failures.current++, 4));
       if (alive.current) setMessage(errorMessage(e));
       if (e instanceof DraftError && e.status === "revision_conflict" && e.id) {
         try {
@@ -175,9 +237,69 @@ export function useDrafts(client: SupabaseClient, userId: string) {
       }
     } finally {
       running.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) {
+        setBusy(false);
+        setInitialized(true);
+        setWake((v) => v + 1);
+      }
     }
   }
+  latestRun.current = () => run(true);
+  const latestRefresh = useRef(() => run(false));
+  latestRefresh.current = () => run(false);
+  useEffect(() => {
+    if (
+      !ready ||
+      !initialized ||
+      busy ||
+      conflict ||
+      paused.current ||
+      !projects.some(pending)
+    )
+      return;
+    const timer = window.setTimeout(
+      () => {
+        if (navigator.onLine) void latestRun.current();
+      },
+      Math.max(1200, retryAt.current - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [projects, ready, initialized, busy, conflict, wake]);
+  useEffect(() => {
+    const online = () => {
+      if (!paused.current) {
+        retryAt.current = 0;
+        setWake((v) => v + 1);
+      }
+    };
+    const sync = (e: StorageEvent) => {
+      if (
+        !e.key?.startsWith(`miranda-drafts-v3:${userId}:`) ||
+        e.key === key.current ||
+        !e.newValue
+      )
+        return;
+      try {
+        const next = latestBackups([
+          { savedAt: Date.now(), projects: state.current },
+          decodeBackup(e.newValue),
+        ]);
+        state.current = next;
+        setState(next);
+      } catch {}
+    };
+    const focus = () => {
+      if (!running.current) void latestRefresh.current();
+    };
+    window.addEventListener("focus", focus);
+    window.addEventListener("online", online);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("online", online);
+      window.removeEventListener("storage", sync);
+      window.removeEventListener("focus", focus);
+    };
+  }, [userId]);
   async function loadProject(id: string) {
     if (running.current || !ready) return;
     if (
@@ -253,11 +375,16 @@ export function useDrafts(client: SupabaseClient, userId: string) {
             },
       ),
     );
+    paused.current = false;
+    retryAt.current = 0;
     setConflict(null);
+    setWake((v) => v + 1);
   }
   function recover(source: string) {
     try {
-      const recovered = parseDrafts(localStorage.getItem(source) ?? "[]");
+      const recovered = decodeBackup(
+        localStorage.getItem(source) ?? "[]",
+      ).projects;
       edit((old) => reconcile(recovered, old));
     } catch {
       setMessage("No se pudo leer ese respaldo. Se conserva sin cambios.");
@@ -277,6 +404,10 @@ export function useDrafts(client: SupabaseClient, userId: string) {
     recoveries,
     recover,
     refresh: () => run(false),
-    save: () => run(true),
+    save: () => {
+      paused.current = false;
+      retryAt.current = 0;
+      return run(true);
+    },
   };
 }

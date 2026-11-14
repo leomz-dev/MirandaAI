@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { DraftError, dataErrorStatus, type DraftApi, type Row, PROJECT_PAGE_SIZE } from './drafts';
 
 let client: SupabaseClient | undefined;
+const boundedFetch:typeof fetch=(input,init)=>fetch(input,{...init,signal:init?.signal?AbortSignal.any([init.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
 export function getSupabase() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -9,12 +10,13 @@ export function getSupabase() {
   // Only Miranda development or loopback. Reject privileged and legacy JWT keys.
   const parsed = new URL(url);
   if (!(parsed.origin === 'https://development.example.test' || (['localhost', '127.0.0.1'].includes(parsed.hostname) && parsed.protocol === 'http:')) || !key.startsWith('sb_publishable_')) throw new Error('Configuración de desarrollo inválida. Usa una clave publicable.');
-  client ??= createClient(url, key);
+  client ??= createClient(url, key,{global:{fetch:boundedFetch}});
   return client;
 }
 export function draftApi(authClient: SupabaseClient, userId: string): DraftApi {
   // Capture identity for every request, including checkpoints after an Auth change.
   const client = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
+    global:{fetch:boundedFetch},
     accessToken: async () => {
       const { data } = await authClient.auth.getSession();
       if (data.session?.user.id !== userId) throw new DraftError('unauthenticated');

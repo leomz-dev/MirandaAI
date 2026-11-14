@@ -1,5 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 export const integrationMessages: Record<string,string> = {
+ PRIVATE_DRAFTS_NOT_CONFIGURED:'No se pudo acceder al respaldo de Supabase. Tu edición local se conserva.',
+ PRIVATE_DRAFT_REVISION_CONFLICT:'Otro dispositivo guardó una revisión diferente. Tu edición se conserva; compara antes de reemplazarla.',
+ INVALID_PRIVATE_DRAFT:'Revisa el borrador y sus referencias. Tu edición sigue intacta.',
  ROOM_STORAGE_NOT_CONFIGURED:'La configuración persistente del ambiente espera habilitación de su esquema y almacenamiento. Tu preparación se conserva.',
  INVALID_ROOM_CONFIGURATION:'Revisa productos, cantidades y zona de aplicación. Las unidades requieren cantidades enteras.',
  INVALID_ROOM_PHOTO:'La foto debe ser JPG o PNG, hasta 12 MB, y corresponder a este ambiente.',
