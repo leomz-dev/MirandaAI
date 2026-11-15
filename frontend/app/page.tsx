@@ -290,8 +290,8 @@ function Workspace({ client, user }: { client: SupabaseClient; user: User }) {
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
               <span className="text-sm text-slate-700">
                 {saved
-                  ? "Datos de proyectos guardados en el servidor."
-                  : "Tienes datos de proyectos o visitas pendientes de guardar."}{" "}
+                  ? "Datos de proyectos sincronizados con Supabase."
+                  : "Guardado automático: hay cambios pendientes de sincronizar."}{" "}
                 <span className="text-slate-600">
                   La foto y los productos se guardan en cada ambiente.
                 </span>
@@ -388,7 +388,7 @@ function Workspace({ client, user }: { client: SupabaseClient; user: User }) {
           )}
         </section>
       )}
-      <fieldset disabled={drafts.busy || !drafts.ready}>
+      <fieldset disabled={!drafts.ready}>
         {project && (
           <section
             className="mx-5 mt-6 grid gap-4 rounded-xl border bg-white p-5 sm:grid-cols-2 xl:grid-cols-3 lg:mx-8"
@@ -507,6 +507,7 @@ function Workspace({ client, user }: { client: SupabaseClient; user: User }) {
         )}
         {project && visit && (
           <ImageStudio
+            userId={user.id}
             key={visit.id}
             client={client}
             project={project}

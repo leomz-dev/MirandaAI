@@ -133,16 +133,16 @@ export function AppShell({
               Esa fecha determinará la tarifa.
             </li>
             <li>
-              Registra los ambientes y sus medidas. Guarda los datos del
-              proyecto en el servidor.
+              Registra los ambientes y sus medidas. Los cambios válidos se
+              guardan automáticamente en Supabase.
             </li>
             <li>
               En cada ambiente, carga la fotografía privada y selecciona las
-              referencias. Guarda su configuración por separado.
+              referencias. La configuración también se guarda automáticamente.
             </li>
             <li>
               El catálogo está en revisión. Sus fichas y precios se editan en un
-              borrador local de tu usuario; todavía no se publican.
+              borrador privado de Supabase; todavía no se publican.
             </li>
             <li>
               Las instrucciones de visualización pueden prepararse y exportarse.

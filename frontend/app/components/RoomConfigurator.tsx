@@ -60,6 +60,39 @@ export function RoomConfigurator({
     [],
   );
   const key = `miranda-room:${userId}:${visit.id}`;
+  const backupKey = useRef(key);
+  function readBackup() {
+    const keys = Object.keys(localStorage).filter(
+      (k) => k === key || k.startsWith(key + ":tab:"),
+    );
+    const candidates = keys.flatMap((k) => {
+      try {
+        return [JSON.parse(localStorage.getItem(k)!)];
+      } catch {
+        return [];
+      }
+    });
+    return (
+      candidates.sort((a, b) => (b._savedAt ?? 0) - (a._savedAt ?? 0))[0] ??
+      null
+    );
+  }
+  function sameConfiguration(a: Draft, b: Draft) {
+    return (
+      JSON.stringify(a.selection) === JSON.stringify(b.selection) &&
+      a.photo_key === b.photo_key
+    );
+  }
+  function clearBackup(sent: Draft) {
+    for (const k of Object.keys(localStorage).filter(
+      (k) => k === key || k.startsWith(key + ":tab:"),
+    )) {
+      try {
+        if (sameConfiguration(JSON.parse(localStorage.getItem(k)!), sent))
+          localStorage.removeItem(k);
+      } catch {}
+    }
+  }
   const [draft, setDraft] = useState<Draft>({
     expected_revision: 0,
     source_revision: visit.revision ?? 0,
@@ -81,17 +114,116 @@ export function RoomConfigurator({
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
   }, [dirty, busy]);
+  const currentDraft = useRef(draft);
+  currentDraft.current = draft;
+  const paused = useRef(false);
+  const attempts = useRef(0);
+  const operation = useRef(false);
+  const valid = draft.selection.every(
+    (s) => validQuantity(s) && !!s.target.trim(),
+  );
+  async function saveConfiguration() {
+    if (disabled || busy || operation.current || !dirty || !valid) return;
+    operation.current = true;
+    setBusy(true);
+    const sent = structuredClone(draft);
+    try {
+      localStorage.setItem(
+        backupKey.current,
+        JSON.stringify({ ...sent, _savedAt: Date.now() }),
+      );
+      const r = await integrationRequest<{
+        record: NonNullable<Remote["record"]>;
+        photo_url: string | null;
+      }>(client, `rooms/${visit.id}/configuration`, {
+        ...sent,
+        source_revision: visit.revision,
+        expected_project_revision: project.revision,
+      });
+      const unchanged =
+        JSON.stringify(currentDraft.current) === JSON.stringify(sent);
+      setDraft(
+        unchanged
+          ? {
+              expected_revision: r.record.revision,
+              source_revision: r.record.source_revision,
+              ...r.record.snapshot,
+            }
+          : {
+              ...currentDraft.current,
+              expected_revision: r.record.revision,
+              source_revision: r.record.source_revision,
+            },
+      );
+      setDirty(!unchanged);
+      if (unchanged) {
+        clearBackup(sent);
+        setPhoto(r.photo_url);
+      }
+      attempts.current = 0;
+      paused.current = false;
+      setMessage(
+        unchanged
+          ? "Configuración confirmada en servidor mediante guardado automático."
+          : "Cambios recientes pendientes de sincronizar.",
+      );
+    } catch (e) {
+      const text = e instanceof Error ? e.message : "No se pudo guardar.";
+      paused.current =
+        /configuración cambió|Revisa productos|sesión|espera habilitación/i.test(
+          text,
+        );
+      attempts.current = Math.min(attempts.current + 1, 4);
+      setMessage(text + " El borrador local se conserva.");
+    } finally {
+      operation.current = false;
+      setBusy(false);
+    }
+  }
+  const saveRef = useRef(saveConfiguration);
+  saveRef.current = saveConfiguration;
+  useEffect(() => {
+    if (disabled || busy || !dirty || !valid || paused.current) return;
+    const timer = setTimeout(
+      () => {
+        if (navigator.onLine) void saveRef.current();
+      },
+      attempts.current ? Math.min(30000, 2000 * 2 ** attempts.current) : 1500,
+    );
+    return () => clearTimeout(timer);
+  }, [
+    draft,
+    dirty,
+    busy,
+    loading,
+    visit.revision,
+    project.revision,
+    visit.dirty,
+    project.dirty,
+  ]);
+  useEffect(() => {
+    const online = () => {
+      if (!paused.current) void saveRef.current();
+    };
+    window.addEventListener("online", online);
+    return () => {
+      window.removeEventListener("online", online);
+      if (!paused.current) void saveRef.current();
+    };
+  }, []);
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<Product[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const disabled =
-    !visit.revision || !!visit.dirty || !!project.dirty || busy || loading;
+    !visit.revision || !!visit.dirty || !!project.dirty || loading;
   function change(patch: Partial<Draft>) {
     setDirty(true);
     setDraft((d) => ({ ...d, ...patch }));
   }
   async function load(replace = false) {
     setLoading(true);
+    backupKey.current =
+      key + ":tab:" + (sessionStorage.getItem("miranda-tab") ?? "default");
     try {
       const result = await integrationRequest<Remote>(
         client,
@@ -100,7 +232,7 @@ export function RoomConfigurator({
       let saved: Draft | null = null;
       if (!replace) {
         try {
-          const parsed = JSON.parse(localStorage.getItem(key) ?? "null");
+          const parsed = readBackup();
           if (
             parsed &&
             Array.isArray(parsed.selection) &&
@@ -124,7 +256,19 @@ export function RoomConfigurator({
           ? null
           : result.photo_url,
       );
-      if (replace) localStorage.removeItem(key);
+      if (replace) {
+        for (const k of Object.keys(localStorage).filter(
+          (k) => k === key || k.startsWith(key + ":tab:"),
+        )) {
+          const old = localStorage.getItem(k);
+          if (old)
+            localStorage.setItem(
+              key + ":archive:" + Date.now() + ":" + crypto.randomUUID(),
+              old,
+            );
+          localStorage.removeItem(k);
+        }
+      }
       setMessage(
         saved
           ? "Preparación recuperada de este navegador. Comprueba la versión guardada antes de reintentar."
@@ -134,7 +278,7 @@ export function RoomConfigurator({
       );
     } catch (e) {
       try {
-        const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+        const saved = readBackup();
         if (
           saved &&
           Array.isArray(saved.selection) &&
@@ -159,7 +303,10 @@ export function RoomConfigurator({
   useEffect(() => {
     if (!dirty || loading) return;
     try {
-      localStorage.setItem(key, JSON.stringify(draft));
+      localStorage.setItem(
+        backupKey.current,
+        JSON.stringify({ ...draft, _savedAt: Date.now() }),
+      );
     } catch {
       setMessage(
         "No se pudo crear respaldo en este navegador. Exporta tu preparación antes de salir.",
@@ -186,7 +333,7 @@ export function RoomConfigurator({
     }
   }
   async function upload(file: File) {
-    if (disabled) return;
+    if (disabled || busy) return;
     setBusy(true);
     try {
       if (
@@ -298,7 +445,7 @@ export function RoomConfigurator({
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm">
             {dirty
-              ? "Guarda la configuración para confirmar la foto y los productos."
+              ? "La foto y los productos se guardarán automáticamente."
               : "Foto asociada a la configuración."}
             {!photo
               ? " La vista previa estará disponible al confirmar el guardado."
@@ -474,38 +621,10 @@ export function RoomConfigurator({
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         <button
-          disabled={
-            disabled || !dirty || draft.selection.some((s) => !validQuantity(s))
-          }
-          onClick={async () => {
-            setBusy(true);
-            try {
-              const r = await integrationRequest<{
-                record: NonNullable<Remote["record"]>;
-                photo_url: string | null;
-              }>(client, `rooms/${visit.id}/configuration`, {
-                ...draft,
-                source_revision: visit.revision,
-                expected_project_revision: project.revision,
-              });
-              setDraft({
-                expected_revision: r.record.revision,
-                source_revision: r.record.source_revision,
-                ...r.record.snapshot,
-              });
-              setDirty(false);
-              localStorage.removeItem(key);
-              setPhoto(r.photo_url);
-              setMessage(
-                "Configuración confirmada en servidor. Puedes recuperarla desde otra sesión.",
-              );
-            } catch (e) {
-              setMessage(
-                e instanceof Error ? e.message : "No se pudo guardar.",
-              );
-            } finally {
-              setBusy(false);
-            }
+          disabled={disabled || busy || !dirty || !valid}
+          onClick={() => {
+            paused.current = false;
+            void saveConfiguration();
           }}
           className="rounded-lg bg-amber-300 p-3"
         >

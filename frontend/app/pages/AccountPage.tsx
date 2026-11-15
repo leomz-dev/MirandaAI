@@ -90,11 +90,11 @@ export function AccountPage({
             </p>
             <dl className="my-6 grid gap-3 text-sm sm:grid-cols-2">
               <dt>Datos del proyecto</dt>
-              <dd>Guardado explícito en servidor</dd>
+              <dd>Guardado automático en Supabase</dd>
               <dt>Foto y selección del ambiente</dt>
-              <dd>Guardado separado en su configuración</dd>
+              <dd>Guardado automático de la configuración</dd>
               <dt>Fichas y tarifas del catálogo</dt>
-              <dd>Borrador local de este usuario</dd>
+              <dd>Borrador privado en Supabase</dd>
             </dl>
             <Button onClick={onSignOut}>Cerrar sesión</Button>
           </>

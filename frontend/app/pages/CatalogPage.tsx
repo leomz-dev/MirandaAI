@@ -146,7 +146,7 @@ export function CatalogPage({
       </div>
       <p className="mt-6 rounded-lg bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
         {mode === "manage"
-          ? "Edición privada de tu usuario: las fichas y tarifas se guardan en el servidor local de desarrollo. No se publican ni se comparten con otras cuentas."
+          ? "Las fichas y tarifas se guardan automáticamente en tu respaldo privado de Supabase. No se publican ni se comparten con otras cuentas."
           : "Catálogo en revisión. Las referencias todavía no están aprobadas para renders o cotizaciones."}
       </p>
       <form
@@ -413,7 +413,7 @@ export function CatalogPage({
             );
             setEditing(null);
             setMessage(
-              "Ficha y precios guardados en tu borrador del servidor local.",
+              "Ficha y precios sincronizados en tu respaldo privado de Supabase.",
             );
           }}
         />

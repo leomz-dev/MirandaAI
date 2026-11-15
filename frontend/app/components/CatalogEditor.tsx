@@ -1,9 +1,9 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Dialog } from "./Dialog";
 import { formatCOP, parseCOP, shiftDate } from "../lib/price-form";
-import { integrationRequest } from "../lib/integration";
+import { useCloudDraft } from "../lib/useCloudDraft";
 type Price = {
   city: string;
   unit: "unit" | "m2";
@@ -35,63 +35,57 @@ export function CatalogEditor({
   onSaved: (value: EditableProduct) => void;
   userId: string;
 }) {
-  const [draft, setDraft] = useState({
-    revision: product.revision ?? 0,
-    name: product.name,
-    category: product.category,
-    material: product.material ?? "",
-    finish: product.finish ?? "",
-    dimensions: product.dimensions ?? "",
-    prices: product.prices ?? [],
-  });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const backupKey = `miranda-catalog-edit:${userId}:${product.id}`;
-  const [touched, setTouched] = useState(false);
-  const [ready, setReady] = useState(false);
-  const [invalid, setInvalid] = useState<Record<string, string>>({});
+  const cloud = useCloudDraft(
+    client,
+    "catalog_product",
+    product.id,
+    `miranda-catalog-edit:${userId}:${product.id}`,
+    {
+      revision: product.revision ?? 0,
+      name: product.name,
+      category: product.category,
+      material: product.material ?? "",
+      finish: product.finish ?? "",
+      dimensions: product.dimensions ?? "",
+      prices: product.prices ?? [],
+    },
+    (d) =>
+      !!d.name.trim() &&
+      !!d.category.trim() &&
+      d.prices.every(
+        (p, i) =>
+          !!p.city.trim() &&
+          /^(0|[1-9][0-9]{0,11})$/.test(p.amount_cop) &&
+          !!shiftDate(p.valid_from, 0) &&
+          !!shiftDate(p.valid_until, 0) &&
+          p.valid_until > p.valid_from &&
+          !d.prices
+            .slice(0, i)
+            .some(
+              (q) =>
+                q.city.trim().toLowerCase() === p.city.trim().toLowerCase() &&
+                p.valid_from < q.valid_until &&
+                q.valid_from < p.valid_until,
+            ),
+      ),
+  );
+  const formRef = useRef<HTMLFormElement>(null);
+  const focused = useRef(false);
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(backupKey) ?? "null");
-      if (
-        saved &&
-        typeof saved.name === "string" &&
-        typeof saved.revision === "number" &&
-        Array.isArray(saved.prices)
-      ) {
-        setDraft(saved);
-        setTouched(true);
-        setError(
-          "Se recuperó una edición del navegador. Revisa los datos antes de guardar.",
-        );
-      }
-    } catch {}
-    setReady(true);
-  }, [backupKey]);
-  useEffect(() => {
-    if (!touched || !ready) return;
-    try {
-      localStorage.setItem(backupKey, JSON.stringify(draft));
-    } catch {
-      setError("No se pudo respaldar la edición. Guarda antes de cerrar.");
+    if (!cloud.loading && !focused.current) {
+      focused.current = true;
+      formRef.current?.querySelector<HTMLInputElement>("input")?.focus();
     }
-  }, [draft, touched, ready, backupKey]);
-  useEffect(() => {
-    const fn = (e: BeforeUnloadEvent) => {
-      if (touched) e.preventDefault();
-    };
-    window.addEventListener("beforeunload", fn);
-    return () => window.removeEventListener("beforeunload", fn);
-  }, [touched]);
+  }, [cloud.loading]);
+  const draft = { ...cloud.value, revision: cloud.revision };
+  const setDraft = cloud.setValue;
+  const busy = cloud.saving;
+  const [error, setError] = useState("");
+  const [invalid, setInvalid] = useState<Record<string, string>>({});
   function close() {
     if (busy) return;
-    if (
-      !touched ||
-      window.confirm(
-        "¿Cerrar esta edición? El respaldo local se conservará para retomarla.",
-      )
-    )
-      onClose();
+    if (!cloud.dirty) onSaved({ ...product, ...draft });
+    else onClose();
   }
   function validate() {
     const issues: Record<string, string> = {};
@@ -140,7 +134,6 @@ export function CatalogEditor({
     ) : null;
   }
   function patchPrice(index: number, patch: Partial<Price>) {
-    setTouched(true);
     setInvalid({});
     setDraft((d) => ({
       ...d,
@@ -150,26 +143,13 @@ export function CatalogEditor({
   return (
     <Dialog wide titleId="edit-product-title" onClose={close}>
       <form
+        ref={formRef}
         noValidate
-        onChange={() => setTouched(true)}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (busy) return;
-          if (!validate()) return;
-          setBusy(true);
-          setError("");
-          try {
-            const saved = await integrationRequest<typeof draft>(
-              client,
-              "catalog/product-drafts",
-              { id: product.id, draft },
-            );
-            localStorage.removeItem(backupKey);
-            onSaved({ ...product, ...saved });
-          } catch (e) {
-            setError(e instanceof Error ? e.message : "No se pudo guardar.");
-          } finally {
-            setBusy(false);
+          if (validate()) {
+            setError("");
+            await cloud.save();
           }
         }}
         className="space-y-5"
@@ -178,10 +158,10 @@ export function CatalogEditor({
           Editar {product.sku}
         </h2>
         <p className="text-sm text-slate-600">
-          Borrador privado en el servidor local de desarrollo. No se publica ni
+          Borrador privado con guardado automático en Supabase. No se publica ni
           se aplica a cotizaciones.
         </p>
-        <fieldset disabled={busy} className="space-y-4">
+        <fieldset disabled={cloud.loading} className="space-y-4">
           <div className="grid gap-3 md:grid-cols-2">
             {(
               ["name", "category", "material", "finish", "dimensions"] as const
@@ -318,7 +298,6 @@ export function CatalogEditor({
               <button
                 type="button"
                 onClick={() => {
-                  setTouched(true);
                   setDraft((d) => ({
                     ...d,
                     prices: d.prices.filter((_, i) => i !== index),
@@ -334,7 +313,6 @@ export function CatalogEditor({
             type="button"
             disabled={draft.prices.length >= 30}
             onClick={() => {
-              setTouched(true);
               setDraft((d) => ({
                 ...d,
                 prices: [
@@ -354,6 +332,34 @@ export function CatalogEditor({
             Añadir vigencia
           </button>
         </fieldset>
+        {cloud.conflicted && (
+          <div role="alert" className="status-note">
+            <p>
+              Hay dos revisiones diferentes. Elige qué conservar; se archivará
+              la copia local antes de resolver.
+            </p>
+            <button
+              type="button"
+              onClick={() => void cloud.resolve(true)}
+              className="rounded border p-2"
+            >
+              Conservar mi edición sobre la última revisión
+            </button>
+            <button
+              type="button"
+              onClick={() => void cloud.resolve(false)}
+              className="rounded border p-2"
+            >
+              Usar última versión de Supabase
+            </button>
+          </div>
+        )}
+        <p role="status" className="status-note">
+          {cloud.message}
+          {cloud.dirty && !busy
+            ? " Completa los campos válidos para sincronizar."
+            : ""}
+        </p>
         {error && (
           <p role="alert" className="rounded bg-red-50 p-3 text-sm">
             {error} Los cambios siguen en este formulario.
@@ -361,7 +367,7 @@ export function CatalogEditor({
         )}
         <div className="flex gap-3">
           <button disabled={busy} className="rounded bg-amber-300 p-3">
-            {busy ? "Guardando…" : "Guardar borrador local"}
+            {busy ? "Guardando…" : "Guardar ahora en Supabase"}
           </button>
           <button
             type="button"
