@@ -1,5 +1,39 @@
 import { test, expect } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  const records = new Map<string, any>();
+  await page.route("**/api/v1/drafts/**", (route) => {
+    const key = new URL(route.request().url()).pathname;
+    if (route.request().method() === "GET")
+      return route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          record: records.get(key) ?? null,
+          reference_urls: {},
+        }),
+      });
+    const input = route.request().postDataJSON();
+    const old = records.get(key);
+    if (old && old.revision !== input.expected_revision)
+      return route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: { code: "PRIVATE_DRAFT_REVISION_CONFLICT" },
+        }),
+      });
+    const record = {
+      revision: (old?.revision ?? 0) + 1,
+      payload: input.payload,
+    };
+    records.set(key, record);
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ record }),
+    });
+  });
+});
+
 test("Auth, create, partial retry, refresh, conflict resolution and logout (mock API)", async ({
   page,
 }) => {
@@ -331,8 +365,19 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
       }),
     }),
   );
-  await page.route("**/api/v1/catalog/product-drafts", (route) => {
-    submitted = route.request().postDataJSON();
+  await page.route("**/api/v1/drafts/catalog_product/**", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ record: null }),
+      });
+    const requestDraft = route.request().postDataJSON();
+    submitted = {
+      draft: {
+        ...requestDraft.payload,
+        revision: requestDraft.expected_revision,
+      },
+    };
     if (fail) {
       fail = false;
       return route.fulfill({
@@ -343,7 +388,9 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
     }
     return route.fulfill({
       contentType: "application/json",
-      body: JSON.stringify({ ...submitted.draft, revision: 1 }),
+      body: JSON.stringify({
+        record: { payload: submitted.draft, revision: 1 },
+      }),
     });
   });
   await page.goto("/?view=Cat%C3%A1logo");
@@ -370,7 +417,9 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Nombre", { exact: true })).toBeFocused();
   await dialog.getByRole("button", { name: "Añadir vigencia" }).click();
-  await dialog.getByRole("button", { name: "Guardar borrador local" }).click();
+  await dialog
+    .getByRole("button", { name: "Guardar ahora en Supabase" })
+    .click();
   await expect(dialog.getByLabel("Ciudad", { exact: true })).toHaveAttribute(
     "aria-invalid",
     "true",
@@ -379,12 +428,18 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
   await dialog.getByLabel("Precio base (COP)").fill("85.000");
   await dialog.getByLabel("Desde", { exact: true }).fill("2028-01-01");
   await dialog.getByLabel("Válido hasta (incluido)").fill("2028-12-31");
-  await dialog.getByRole("button", { name: "Guardar borrador local" }).click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "Guardar ahora en Supabase" })
+    .click();
+  await expect(dialog.getByRole("status")).toContainText("conserva");
   await expect(dialog.getByLabel("Precio base (COP)")).toHaveValue("85.000");
   expect(submitted.draft.prices[0].amount_cop).toBe("85000");
   expect(submitted.draft.prices[0].valid_until).toBe("2029-01-01");
-  await dialog.getByRole("button", { name: "Guardar borrador local" }).click();
+  await dialog
+    .getByRole("button", { name: "Guardar ahora en Supabase" })
+    .click();
+  await expect(dialog.getByRole("status")).toContainText("confirmado");
+  await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(
@@ -408,11 +463,89 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
   ).toBeVisible();
 });
 
-test('direct project link loads an owned project outside the first list page',async({page})=>{
- const user={id:'00000000-0000-4000-8000-000000000003',email:'link@example.test',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},created_at:'2026-11-18T00:00:00Z'};
- const id='70000000-0000-4000-8000-000000000001';const room='70000000-0000-4000-8000-000000000002';
- const project={id,owner_id:user.id,name:'Proyecto del enlace',client:'Cliente ficticio',city:'Bogotá',base_date:'2026-11-23',execution_date:'2028-06-01',revision:1,updated_at:'2026-11-23T12:00:00Z'};
- await page.route('http://127.0.0.1:54321/**',route=>{const url=new URL(route.request().url());let data:unknown=[];if(url.pathname.includes('/auth/v1/token'))data={access_token:'test-token',refresh_token:'test-refresh',token_type:'bearer',expires_in:3600,user};else if(url.pathname.endsWith('/auth/v1/user'))data=user;else if(url.pathname.endsWith('/projects')&&url.searchParams.get('id')===`eq.${id}`)data=project;else if(url.pathname.endsWith('/project_visits'))data=[{id:room,owner_id:user.id,project_id:id,name:'Ambiente 1',space:'Cocina',width:'3',length:'4',wall_height:'2.4',plumbing:'Sí',floor:'Bueno',lighting:'Natural',photo_name:'',revision:1}];return route.fulfill({contentType:'application/json',body:JSON.stringify(data)});});
- await page.route('**/api/v1/rooms/**',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({record:null,photo_url:null})}));
- await page.goto(`/?view=Proyectos&project=${id}&room=${room}`);await page.getByLabel('Correo',{exact:true}).fill(user.email);await page.getByLabel('Contraseña',{exact:true}).fill('local-test-password');await page.getByRole('button',{name:'Iniciar sesión',exact:true}).click();await expect(page.getByRole('heading',{name:'Proyecto del enlace',exact:true})).toBeVisible();await expect(page.getByLabel('Altura del muro del espacio en metros')).toHaveValue('2.4');
+test("direct project link loads an owned project outside the first list page", async ({
+  page,
+}) => {
+  const user = {
+    id: "00000000-0000-4000-8000-000000000003",
+    email: "link@example.test",
+    aud: "authenticated",
+    role: "authenticated",
+    app_metadata: {},
+    user_metadata: {},
+    created_at: "2026-11-18T00:00:00Z",
+  };
+  const id = "70000000-0000-4000-8000-000000000001";
+  const room = "70000000-0000-4000-8000-000000000002";
+  const project = {
+    id,
+    owner_id: user.id,
+    name: "Proyecto del enlace",
+    client: "Cliente ficticio",
+    city: "Bogotá",
+    base_date: "2026-11-23",
+    execution_date: "2028-06-01",
+    revision: 1,
+    updated_at: "2026-11-23T12:00:00Z",
+  };
+  await page.route("http://127.0.0.1:54321/**", (route) => {
+    const url = new URL(route.request().url());
+    let data: unknown = [];
+    if (url.pathname.includes("/auth/v1/token"))
+      data = {
+        access_token: "test-token",
+        refresh_token: "test-refresh",
+        token_type: "bearer",
+        expires_in: 3600,
+        user,
+      };
+    else if (url.pathname.endsWith("/auth/v1/user")) data = user;
+    else if (
+      url.pathname.endsWith("/projects") &&
+      url.searchParams.get("id") === `eq.${id}`
+    )
+      data = project;
+    else if (url.pathname.endsWith("/project_visits"))
+      data = [
+        {
+          id: room,
+          owner_id: user.id,
+          project_id: id,
+          name: "Ambiente 1",
+          space: "Cocina",
+          width: "3",
+          length: "4",
+          wall_height: "2.4",
+          plumbing: "Sí",
+          floor: "Bueno",
+          lighting: "Natural",
+          photo_name: "",
+          revision: 1,
+        },
+      ];
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify(data),
+    });
+  });
+  await page.route("**/api/v1/rooms/**", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ record: null, photo_url: null }),
+    }),
+  );
+  await page.goto(`/?view=Proyectos&project=${id}&room=${room}`);
+  await page.getByLabel("Correo", { exact: true }).fill(user.email);
+  await page
+    .getByLabel("Contraseña", { exact: true })
+    .fill("local-test-password");
+  await page
+    .getByRole("button", { name: "Iniciar sesión", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Proyecto del enlace", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByLabel("Altura del muro del espacio en metros"),
+  ).toHaveValue("2.4");
 });
