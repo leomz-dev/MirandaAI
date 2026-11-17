@@ -16,3 +16,15 @@ La interfaz está construida con Next.js y TypeScript. El backend utiliza servic
 ## Visualización
 
 La foto de un ambiente es privada. Adjunta únicamente imágenes que puedas utilizar con autorización del cliente. La búsqueda visual y la generación de imágenes dependen de servicios configurados por separado. El panel de Ajustes muestra la disponibilidad que informa el servidor.
+
+## Desarrollo local
+
+Usa la versión de Node.js indicada en `frontend/.nvmrc`. Ejecuta estos comandos desde la raíz.
+
+```sh
+npm ci --prefix backend
+npm ci --prefix frontend
+npm run dev --prefix frontend
+```
+
+Abre [la aplicación local](http://localhost:3000). El inicio de sesión requiere configurar el entorno de Supabase.
