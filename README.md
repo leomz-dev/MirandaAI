@@ -28,3 +28,9 @@ npm run dev --prefix frontend
 ```
 
 Abre [la aplicación local](http://localhost:3000). El inicio de sesión requiere configurar el entorno de Supabase.
+
+### Configuración
+
+Copia `frontend/.env.example` y `backend/.env.example` a `.env.local` en la carpeta correspondiente. Mantén las claves privadas en el servidor. Solo la URL y los valores publicables del cliente deben llevar el prefijo `NEXT_PUBLIC_`.
+
+Revisa las migraciones en `backend/supabase/migrations` antes de aplicarlas en un entorno de desarrollo aislado. Los scripts de importación y almacenamiento consultan `MIRANDA_SUPABASE_ORIGIN` y `MIRANDA_ALLOWED_SUPABASE_ORIGIN` en `backend/.env.local`. Ambas variables deben identificar el mismo origen HTTPS.
