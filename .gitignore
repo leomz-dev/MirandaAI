@@ -9,5 +9,6 @@ test-results/
 
 .next-e2e/
 backend/supabase/.temp/
+supabase/.temp/
 backend/.image-import/
 backend/.catalog-drafts/

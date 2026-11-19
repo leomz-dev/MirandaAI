@@ -7,9 +7,9 @@ export function getSupabase() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) return null;
-  // Only Miranda development or loopback. Reject privileged and legacy JWT keys.
   const parsed = new URL(url);
-  if (!(parsed.origin === 'https://development.example.test' || (['localhost', '127.0.0.1'].includes(parsed.hostname) && parsed.protocol === 'http:')) || !key.startsWith('sb_publishable_')) throw new Error('Configuración de desarrollo inválida. Usa una clave publicable.');
+  const allowedOrigin = new URL(process.env.NEXT_PUBLIC_MIRANDA_SUPABASE_ORIGIN?.trim() || url).origin;
+  if (!((parsed.protocol === 'https:' && parsed.origin === allowedOrigin) || (['localhost', '127.0.0.1'].includes(parsed.hostname) && parsed.protocol === 'http:')) || !key.startsWith('sb_publishable_')) throw new Error('Configuración de entorno inválida. Usa una clave publicable.');
   client ??= createClient(url, key,{global:{fetch:boundedFetch}});
   return client;
 }
@@ -30,7 +30,7 @@ export function draftApi(authClient: SupabaseClient, userId: string): DraftApi {
     async list(table, projectId, offset = 0) {
       const all: Row[] = [];
       for (let from = offset; ; from += 500) {
-        let query = client.from(table).select('*').order(table === 'projects' ? 'updated_at' : 'created_at', { ascending: table !== 'projects' }).order('id').range(from, from + (table === 'projects' ? PROJECT_PAGE_SIZE : 500) - 1);
+        let query = client.from(table).select('*').eq('owner_id', userId).order(table === 'projects' ? 'updated_at' : 'created_at', { ascending: table !== 'projects' }).order('id').range(from, from + (table === 'projects' ? PROJECT_PAGE_SIZE : 500) - 1);
         if (Array.isArray(projectId)) query = query.in('project_id', projectId);
         else if (projectId) query = query.eq('project_id', projectId);
         const { data, error, status } = await query;
@@ -42,7 +42,7 @@ export function draftApi(authClient: SupabaseClient, userId: string): DraftApi {
     async create(table, row) {
       const { error, status } = await client.from(table).upsert(row, { onConflict: 'id', ignoreDuplicates: true });
       check(error, status);
-      const result = await client.from(table).select('*').eq('id', row.id).maybeSingle();
+      const result = await client.from(table).select('*').eq('owner_id', userId).eq('id', row.id).maybeSingle();
       check(result.error, result.status);
       if (!result.data) throw new DraftError('not_found', String(row.id));
       return result.data;
