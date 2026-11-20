@@ -3,6 +3,12 @@ import { useEffect, useRef, useState, type SetStateAction } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { integrationRequest } from "./integration";
 type RecordValue<T> = { revision: number; payload: T };
+type LocalBackup<T> = {
+  savedAt?: number;
+  revision?: number;
+  expected_revision?: number;
+  payload?: T;
+};
 const content = (value: unknown) =>
   JSON.stringify(value, (key, val) => (key === "revision" ? undefined : val));
 export function useCloudDraft<T extends object>(
@@ -38,13 +44,13 @@ export function useCloudDraft<T extends object>(
   const generation = useRef(0);
   const url = `drafts/${kind}/${encodeURIComponent(id)}`;
   const journal = useRef(backupKey);
-  function readLocal() {
+  function readLocal(): LocalBackup<T> | null {
     const keys = Object.keys(localStorage).filter(
       (k) => k === backupKey || k.startsWith(backupKey + ":tab:"),
     );
     const backups = keys.flatMap((k) => {
       try {
-        return [JSON.parse(localStorage.getItem(k)!)];
+        return [JSON.parse(localStorage.getItem(k)!) as LocalBackup<T>];
       } catch {
         return [];
       }
@@ -114,16 +120,19 @@ export function useCloudDraft<T extends object>(
         setAssets(result.reference_urls ?? {});
         loaded.current = true;
         const remote = result.record;
-        let local: any = null;
+        let local: LocalBackup<T> | null = null;
         try {
           local = readLocal();
         } catch {}
-        const old =
-          local?.payload ??
-          (local && typeof local.revision === "number" ? local : null);
+        const old = local
+          ? (local.payload ??
+            (typeof local.revision === "number"
+              ? (local as unknown as T)
+              : null))
+          : null;
         if (old && content(old) !== content(remote?.payload ?? initial)) {
           current.current = old;
-          revision.current = local.expected_revision ?? local.revision ?? 0;
+          revision.current = local?.expected_revision ?? local?.revision ?? 0;
           pending.current = true;
           setDirty(true);
           setState(old);
@@ -154,7 +163,7 @@ export function useCloudDraft<T extends object>(
         try {
           const local = readLocal();
           if (local) {
-            current.current = local.payload ?? local;
+            current.current = (local.payload ?? local) as unknown as T;
             revision.current = local.expected_revision ?? local.revision ?? 0;
             setState(current.current);
             pending.current = true;
