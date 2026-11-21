@@ -8,7 +8,6 @@ import {
   reconcile,
   mergePage,
   PROJECT_PAGE_SIZE,
-  parseDrafts,
   validPhotoName,
   saveDrafts,
 } from "./drafts";
@@ -217,6 +216,7 @@ export function useDrafts(client: SupabaseClient, userId: string) {
           const { data: row, error } = await client
             .from("projects")
             .select("*")
+            .eq("owner_id", userId)
             .eq("id", localProject?.id)
             .single();
           if (error || !row) throw new Error("unavailable");
@@ -381,6 +381,7 @@ export function useDrafts(client: SupabaseClient, userId: string) {
     setWake((v) => v + 1);
   }
   function recover(source: string) {
+    if (!recoveries.includes(source)) return;
     try {
       const recovered = decodeBackup(
         localStorage.getItem(source) ?? "[]",
