@@ -34,3 +34,7 @@ Abre [la aplicación local](http://localhost:3000). El inicio de sesión requier
 Copia `frontend/.env.example` y `backend/.env.example` a `.env.local` en la carpeta correspondiente. Mantén las claves privadas en el servidor. Solo la URL y los valores publicables del cliente deben llevar el prefijo `NEXT_PUBLIC_`.
 
 Revisa las migraciones en `backend/supabase/migrations` antes de aplicarlas en un entorno de desarrollo aislado. Los scripts de importación y almacenamiento consultan `MIRANDA_SUPABASE_ORIGIN` y `MIRANDA_ALLOWED_SUPABASE_ORIGIN` en `backend/.env.local`. Ambas variables deben identificar el mismo origen HTTPS.
+
+### Catálogo privado
+
+La importación de imágenes utiliza archivos locales que se excluyen del repositorio. El descargador toma la lista de imágenes de `backend/.env.image-downloads.json` y genera un manifiesto dentro de `backend/.image-import/`. Para subirlas, prepara el inventario `catalog-image-inventory.json` en esa misma carpeta y verifica las coincidencias antes de publicar las fichas.
