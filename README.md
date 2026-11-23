@@ -38,3 +38,12 @@ Revisa las migraciones en `backend/supabase/migrations` antes de aplicarlas en u
 ### Catálogo privado
 
 La importación de imágenes utiliza archivos locales que se excluyen del repositorio. El descargador toma la lista de imágenes de `backend/.env.image-downloads.json` y genera un manifiesto dentro de `backend/.image-import/`. Para subirlas, prepara el inventario `catalog-image-inventory.json` en esa misma carpeta y verifica las coincidencias antes de publicar las fichas.
+
+## Acceso por rol
+
+| Rol | Alcance |
+| --- | --- |
+| Asesor | Crear y cotizar proyectos propios, consultar materiales y revisar sus propuestas. |
+| Administrador | Consultar proyectos del equipo, gestionar usuarios, revisar tarifas y administrar el catálogo. |
+
+Las cuentas nuevas se crean con el rol de asesor. El responsable de la base de datos debe asignar el primer administrador de forma explícita en cada entorno. La migración pública no identifica a un usuario concreto.
