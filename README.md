@@ -47,3 +47,7 @@ La importación de imágenes utiliza archivos locales que se excluyen del reposi
 | Administrador | Consultar proyectos del equipo, gestionar usuarios, revisar tarifas y administrar el catálogo. |
 
 Las cuentas nuevas se crean con el rol de asesor. El responsable de la base de datos debe asignar el primer administrador de forma explícita en cada entorno. La migración pública no identifica a un usuario concreto.
+
+### Respaldo de visitas
+
+Cuando trabajes con varias pestañas, revisa el aviso de conflicto antes de guardar. Desde **Respaldos** puedes actualizar la lista y exportar una copia local. Los archivos exportados pueden contener datos del cliente. Guárdalos fuera del repositorio. Las fotos necesitan almacenamiento privado configurado en el servidor.
