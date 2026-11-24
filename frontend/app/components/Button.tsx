@@ -5,9 +5,9 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   children: ReactNode;
 };
 const variants = {
-  primary: "bg-slate-900 text-white hover:bg-slate-700",
+  primary: "brand-primary",
   outline:
-    "border border-slate-300 bg-white text-slate-800 hover:border-amber-700 hover:bg-amber-50",
+    "border border-slate-300 bg-white text-slate-800 hover:border-amber-600 hover:bg-amber-50",
   quiet: "bg-slate-100 text-slate-800 hover:bg-slate-200",
 };
 
