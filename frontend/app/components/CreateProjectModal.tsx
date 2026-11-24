@@ -2,6 +2,7 @@
 
 import { Dialog } from "./Dialog";
 import { localDate } from "../lib/drafts";
+import { cities } from "../lib/types";
 import type { FormEvent } from "react";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
@@ -21,7 +22,7 @@ export function CreateProjectModal({
             Crear proyecto
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Empieza una visita y guarda los datos del cliente.
+            Al crear el proyecto podrás tomar las medidas del primer ambiente.
           </p>
         </div>
         <button
@@ -56,16 +57,24 @@ export function CreateProjectModal({
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
             Ciudad
-            <input
+            <select
               required
-              pattern=".*\S.*"
               name="city"
-              placeholder="Ciudad"
+              defaultValue=""
               className="rounded-lg border border-slate-200 px-3 py-2.5 font-normal outline-none focus:border-amber-600"
-            />
+            >
+              <option value="" disabled>
+                Selecciona una ciudad
+              </option>
+              {cities.map((city) => (
+                <option key={city} value={city}>
+                  {city}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="grid gap-1.5 text-sm font-semibold text-slate-700">
-            Fecha de cotización
+            Fecha de visita
             <input
               required
               name="date"
@@ -76,16 +85,14 @@ export function CreateProjectModal({
           </label>
         </div>
         <label className="grid gap-1.5 text-sm font-semibold">
-          Fecha prevista de ejecución
+          Fecha prevista de ejecución (opcional)
           <input
-            required
             name="executionDate"
             type="date"
             className="rounded-lg border border-slate-200 px-3 py-2.5"
           />
           <small className="font-normal text-slate-500">
-            Las tarifas se consultarán para esta fecha. Sin tarifa aprobada no
-            se podrá cotizar.
+            Puedes añadirla antes de calcular la propuesta.
           </small>
         </label>
         <p className="flex items-center gap-2 text-xs text-slate-500">
