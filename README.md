@@ -51,3 +51,7 @@ Las cuentas nuevas se crean con el rol de asesor. El responsable de la base de d
 ### Respaldo de visitas
 
 Cuando trabajes con varias pestañas, revisa el aviso de conflicto antes de guardar. Desde **Respaldos** puedes actualizar la lista y exportar una copia local. Los archivos exportados pueden contener datos del cliente. Guárdalos fuera del repositorio. Las fotos necesitan almacenamiento privado configurado en el servidor.
+
+## Tarifas y propuestas
+
+La disponibilidad del precio depende de la ciudad, la unidad y la fecha de ejecución. Las migraciones con `seed` contienen ejemplos para desarrollo. Sustituye esas tarifas por valores comerciales aprobados antes de emitir propuestas reales.
