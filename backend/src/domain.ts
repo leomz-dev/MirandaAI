@@ -1,6 +1,6 @@
 export type PriceVersion = {
   id: string; product_id: string; city: string; currency: string;
-  valid_from: string; valid_until: string | null; unit_amount_minor: string;
+  valid_from: string; valid_until: string | null; unit_amount_minor: string; unit: 'unit' | 'm2' | 'ml';
   status: 'draft' | 'published' | 'retired';
 };
 export type PriceResult = { status: 'available'; price: PriceVersion; execution_date: string } | { status: 'execution_date_required' | 'price_not_found' | 'ambiguous_price' };

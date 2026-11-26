@@ -8,8 +8,8 @@ do $$ begin
  insert into public.price_versions(product_id,city,currency,unit_amount_minor,minor_unit_scale,unit,valid_from,valid_until,status) values ('30000000-0000-4000-8000-000000000001','Bogota','COP',300,0,'test','2028-06-01','2029-06-01','published');
  raise exception 'overlapping price allowed'; exception when exclusion_violation then null; end;
  begin update public.price_versions set unit_amount_minor=999 where status='published'; raise exception 'published mutation allowed'; exception when check_violation then null; end;
- if (select count(*) from public.price_versions where daterange(valid_from,valid_until,'[)') @> date '2027-01-01')<>0 then raise exception '2027 fallback'; end if;
- if (select unit_amount_minor from public.price_versions where daterange(valid_from,valid_until,'[)') @> date '2028-06-01')<>200 then raise exception 'execution price'; end if;
+ if (select count(*) from public.price_versions where product_id='30000000-0000-4000-8000-000000000001' and daterange(valid_from,valid_until,'[)') @> date '2027-01-01')<>0 then raise exception '2027 fallback'; end if;
+ if (select unit_amount_minor from public.price_versions where product_id='30000000-0000-4000-8000-000000000001' and daterange(valid_from,valid_until,'[)') @> date '2028-06-01')<>200 then raise exception 'execution price'; end if;
 end $$;
 set role authenticated;
 set request.jwt.claim.sub='00000000-0000-4000-8000-000000000001';
