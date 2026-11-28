@@ -6,7 +6,7 @@ import { formatCOP, parseCOP, shiftDate } from "../lib/price-form";
 import { useCloudDraft } from "../lib/useCloudDraft";
 type Price = {
   city: string;
-  unit: "unit" | "m2";
+  unit: "unit" | "m2" | "ml";
   amount_cop: string;
   valid_from: string;
   valid_until: string;
@@ -235,6 +235,7 @@ export function CatalogEditor({
                 >
                   <option value="unit">Unidad</option>
                   <option value="m2">Metro cuadrado (m²)</option>
+                  <option value="ml">Metro lineal (ml)</option>
                 </select>
               </label>
               <label className="text-sm">
