@@ -1,23 +1,42 @@
 'use client';
 import { useEffect, useState, type ReactNode, type FormEvent } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
+import { BrandLogo } from './BrandLogo';
+import { AcceptInvitation } from './AcceptInvitation';
 import { getSupabase } from '../lib/supabase';
 
 export function AuthGate({ children }: { children: (client: SupabaseClient, user: User) => ReactNode }) {
   const [client, setClient] = useState<SupabaseClient | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
+  const [invitation, setInvitation] = useState<URLSearchParams | null>(null);
+  const [recovery, setRecovery] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
     let unsubscribe = () => {};
     try {
+      const fragment = new URLSearchParams(window.location.hash.slice(1));
+      if (fragment.has('invite') || fragment.get('type') === 'invite') {
+        setInvitation(fragment);
+        return;
+      }
+      if (fragment.get('error_code') === 'otp_expired') {
+        setMessage('El enlace ha vencido o ya se usó. Solicita uno nuevo.');
+      }
       const c = getSupabase(); setClient(c);
       if (!c) { setReady(true); return; }
-      const { data } = c.auth.onAuthStateChange((_event, session) => { if (alive) { setUser(session?.user ?? null); setReady(true); } });
+      const { data } = c.auth.onAuthStateChange((event, session) => {
+        if (!alive) return;
+        // The recovery link signs the user in with a recovery session; force a new password first.
+        if (event === 'PASSWORD_RECOVERY') setRecovery(true);
+        setUser(session?.user ?? null);
+        setReady(true);
+      });
       unsubscribe = () => data.subscription.unsubscribe();
-    } catch { setMessage('Configuración inválida: se requiere Miranda dev y una clave publicable.'); setReady(true); }
+    } catch { setMessage('Pide al administrador que revise la configuración de acceso.'); setReady(true); }
     return () => { alive = false; unsubscribe(); };
   }, []);
   async function login(e: FormEvent<HTMLFormElement>) {
@@ -25,12 +44,46 @@ export function AuthGate({ children }: { children: (client: SupabaseClient, user
     const form = new FormData(e.currentTarget); setBusy(true); setMessage('');
     try {
       const { error } = await client.auth.signInWithPassword({ email: String(form.get('email')), password: String(form.get('password')) });
-      if (error) setMessage('No se pudo iniciar sesión. Revisa tus datos y la conexión.');
-    } catch { setMessage('No se pudo conectar con Auth. Intenta de nuevo.'); }
+      if (error) setMessage(error.code === 'invalid_credentials' ? 'Revisa tu correo y tu contraseña.' : 'No pudimos iniciar sesión. Inténtalo de nuevo.');
+    } catch { setMessage('Revisa tu conexión e inténtalo de nuevo.'); }
     finally { setBusy(false); }
   }
-  if (client && user) return <>{children(client, user)}</>;
-  return <main className="mx-auto my-16 max-w-md rounded-xl bg-white p-8 shadow"><h1 className="text-2xl font-bold">Miranda AI</h1>
-    {!ready ? <p>Cargando sesión…</p> : !client ? <p className="mt-4">Configura NEXT_PUBLIC_SUPABASE_URL y NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY en .env.local para conectar el entorno de desarrollo. Consulta README.md. No se han enviado datos.</p> : <form onSubmit={login} className="mt-6 grid gap-4"><h2>Acceso de asesor</h2><label>Correo<input required name="email" type="email" autoComplete="username" className="block w-full rounded border p-2"/></label><label>Contraseña<input required name="password" type="password" autoComplete="current-password" className="block w-full rounded border p-2"/></label><button disabled={busy} className="rounded bg-amber-300 p-3">{busy ? 'Ingresando…' : 'Iniciar sesión'}</button><p className="text-sm">Usa una cuenta de pruebas existente. No se crean usuarios desde esta pantalla.</p></form>}
-    <p role="alert" className="mt-4">{message}</p></main>;
+  async function requestReset(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); if (!client || busy) return;
+    const form = new FormData(e.currentTarget); setBusy(true); setMessage('');
+    try {
+      const { error } = await client.auth.resetPasswordForEmail(String(form.get('email')), { redirectTo: window.location.origin });
+      setMessage(error
+        ? 'No se pudo enviar el enlace. Revisa el correo e inténtalo de nuevo.'
+        : 'Si tienes una cuenta con ese correo, recibirás un enlace para cambiar tu contraseña.');
+    } catch { setMessage('Revisa tu conexión e inténtalo de nuevo.'); }
+    finally { setBusy(false); }
+  }
+  async function setNewPassword(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); if (!client || busy) return;
+    const form = new FormData(e.currentTarget);
+    const password = String(form.get('password'));
+    if (password.length < 8) { setMessage('Usa una contraseña de al menos 8 caracteres.'); return; }
+    if (password !== String(form.get('confirm'))) { setMessage('Las contraseñas no coinciden.'); return; }
+    setBusy(true); setMessage('');
+    try {
+      const { error } = await client.auth.updateUser({ password });
+      if (error) { setMessage('No se pudo actualizar la contraseña. Solicita un enlace nuevo.'); return; }
+      await client.auth.signOut({ scope: 'local' });
+      setRecovery(false); setForgot(false);
+      setMessage('Ya puedes iniciar sesión con tu nueva contraseña.');
+    } catch { setMessage('Revisa tu conexión e inténtalo de nuevo.'); }
+    finally { setBusy(false); }
+  }
+  if (invitation) return <AcceptInvitation fragment={invitation} />;
+  if (client && user && !recovery) return <>{children(client, user)}</>;
+  return <main className="studio-access">
+    <div className="studio-access-art" aria-hidden="true" />
+    <section className="studio-access-panel">
+    <h1><BrandLogo /></h1>
+    {!ready ? <p>Cargando sesión…</p> : !client ? <p className="mt-4">El inicio de sesión está fuera de servicio. Contacta al administrador del cotizador.</p>
+      : recovery ? <form onSubmit={setNewPassword} className="mt-6 grid gap-4"><h2>Crea una contraseña</h2><label>Nueva contraseña<input required minLength={8} name="password" type="password" autoComplete="new-password" className="block w-full rounded border p-2"/></label><label>Confirma la contraseña<input required minLength={8} name="confirm" type="password" autoComplete="new-password" className="block w-full rounded border p-2"/></label><button disabled={busy} className="rounded bg-amber-300 p-3">{busy ? 'Guardando…' : 'Guardar contraseña'}</button><p className="text-sm">Usa al menos 8 caracteres.</p></form>
+      : forgot ? <form onSubmit={requestReset} className="mt-6 grid gap-4"><h2>Restablecer contraseña</h2><label>Correo<input required name="email" type="email" autoComplete="username" className="block w-full rounded border p-2"/></label><button disabled={busy} className="rounded bg-amber-300 p-3">{busy ? 'Enviando…' : 'Enviar enlace'}</button><button type="button" disabled={busy} onClick={() => { setForgot(false); setMessage(''); }} className="text-sm underline">Volver al inicio de sesión</button></form>
+      : <form onSubmit={login} className="mt-6 grid gap-4"><h2>Cotizador de proyectos</h2><label>Correo<input required name="email" type="email" autoComplete="username" className="block w-full rounded border p-2"/></label><label>Contraseña<input required name="password" type="password" autoComplete="current-password" className="block w-full rounded border p-2"/></label><button disabled={busy} className="rounded bg-amber-300 p-3">{busy ? 'Ingresando…' : 'Iniciar sesión'}</button><button type="button" disabled={busy} onClick={() => { setForgot(true); setMessage(''); }} className="text-sm underline">¿Olvidaste tu contraseña?</button></form>}
+    <p role="alert" className="mt-4">{message}</p></section></main>;
 }
