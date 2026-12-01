@@ -1,9 +1,9 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import type { View } from "../lib/types";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import { Dialog } from "./Dialog";
-const nav: [View, string, string][] = [
+const nav: [View, IconName, string][] = [
   ["Inicio", "home", "Inicio"],
   ["Proyectos", "grid", "Proyectos"],
   ["Catálogo", "box", "Catálogo"],

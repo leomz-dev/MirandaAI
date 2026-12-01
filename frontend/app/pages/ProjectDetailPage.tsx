@@ -3,7 +3,7 @@
 import type { Project, Visit } from "../lib/types";
 import { dateLabel, spaces } from "../lib/types";
 import { Button } from "../components/Button";
-import { Icon } from "../components/Icon";
+import { Icon, type IconName } from "../components/Icon";
 
 export function ProjectDetailPage({
   project,
@@ -319,7 +319,7 @@ export function ProjectDetailPage({
                     "ruler",
                   ],
                   ["Fotografía adjunta", Boolean(photoPreview), "camera"],
-                ] as [string, boolean, string][]
+                ] as [string, boolean, IconName][]
               ).map(([label, checked, icon]) => (
                 <div
                   key={label}
