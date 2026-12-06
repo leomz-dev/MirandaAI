@@ -1,18 +1,32 @@
+import { categoryOptions, categorySources, roomSources } from "./catalog-taxonomy.ts";
+import { isAllowedSupabaseOrigin } from './config.ts';
+
 // Raw staging index only: never cache user-specific edits or signed image URLs.
-let indexCache: {expires:number;value:any[]}|undefined;
-let indexPending: Promise<any[]>|undefined;
-// Server-only development review. Never import this module in client components.
-export async function catalogPreview(origin: string, secret: string, query: string, offset: number, edits:Record<string,import('./catalog-editor.ts').CatalogEdit>={},filters:Record<string,string>={}) {
-  if(origin!=='https://development.example.test'||!secret.startsWith('sb_secret_'))throw new Error('Invalid preview configuration');
+let indexCache: {expires:number;value:[any[],any[]]}|undefined;
+let indexPending: Promise<[any[],any[]]>|undefined;
+// Server-only staging review. Never import this module in client components.
+export async function catalogPreview(origin: string, secret: string, query: string, offset: number, edits:Record<string,import('./catalog-editor.ts').CatalogEdit>={},filters:Record<string,string>={}, allowedOrigin?: string) {
+  if(!isAllowedSupabaseOrigin(origin, allowedOrigin)||!secret.startsWith('sb_secret_'))throw new Error('Invalid preview configuration');
   async function request(path:string, body?:unknown) {
     const r=await fetch(origin+path,{method:body?'POST':'GET',headers:{apikey:secret,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',signal:AbortSignal.timeout(8000)});
     if(!r.ok)throw new Error('Catalog preview unavailable');
     return r.json();
   }
+  // PostgREST caps a single response; page until exhausted so the staging index is
+  // never silently truncated. A hard ceiling keeps a runaway query bounded.
+  async function fetchAll(path:string) {
+    const rows:any[]=[];
+    for(let from=0;from<200000;from+=1000){
+      const page:any[]=await request(`${path}&limit=1000&offset=${from}`);
+      rows.push(...page);
+      if(page.length<1000)return rows;
+    }
+    throw new Error('Catalog preview index too large');
+  }
   if(!indexCache || indexCache.expires<Date.now()){
     indexPending??=Promise.all([
-      request('/rest/v1/catalog_import_staging?select=batch_id,source_row,product_data&order=source_row.asc&limit=1000'),
-      request('/rest/v1/catalog_image_import_staging?select=source_filename,storage_key,match_status,duplicate_content&limit=1000'),
+      fetchAll('/rest/v1/catalog_import_staging?select=batch_id,source_row,product_data&order=source_row.asc,batch_id.asc'),
+      fetchAll('/rest/v1/catalog_image_import_staging?select=source_filename,storage_key,match_status,duplicate_content&order=source_filename.asc'),
     ]).then(value=>{indexCache={expires:Date.now()+30000,value};return value;}).finally(()=>{indexPending=undefined;});
     await indexPending;
   }
@@ -21,10 +35,13 @@ export async function catalogPreview(origin: string, secret: string, query: stri
   const q=query.toLocaleLowerCase('es');
   const needsReview=(p:any)=>images.some((i:any)=>i.source_filename===p.product_data.Archivo_Foto&&(i.match_status==='ambiguous'||i.duplicate_content));
   const facets=Object.fromEntries([['category','Categoria'],['material','Material'],['finish','Acabado_Color']].map(([key,field])=>[key,[...new Set<string>(products.map((p:any)=>String(p.product_data[field]??'')).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'))]));
+  facets.category = categoryOptions(facets.category);
+  const categories = categorySources(filters.category ?? "");
+  const rooms = roomSources(filters.space ?? "");
   const filtered=products.filter((p:any)=>{
     const d=p.product_data;
     return [d.ID_Producto,d.Nombre_Comercial,d.Categoria,d.Material,d.Acabado_Color].join(' ').toLocaleLowerCase('es').includes(q)
-      && (!filters.category||d.Categoria===filters.category)&&(!filters.material||d.Material===filters.material)&&(!filters.finish||d.Acabado_Color===filters.finish)
+      && (!categories.length || categories.includes(d.Categoria)) && (!rooms.length || rooms.includes(d.Espacio_Principal))&&(!filters.material||d.Material===filters.material)&&(!filters.finish||d.Acabado_Color===filters.finish)
       && (!filters.review||(filters.review==='issues'?needsReview(p):!needsReview(p)));
   });
   if(filters.sort==='name')filtered.sort((a:any,b:any)=>String(a.product_data.Nombre_Comercial).localeCompare(String(b.product_data.Nombre_Comercial),'es'));
