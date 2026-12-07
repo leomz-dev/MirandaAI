@@ -1,0 +1,132 @@
+import { uuid } from './domain.ts';
+import { isAllowedSupabaseOrigin } from './config.ts';
+
+export class AdminError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function adminService(origin: string, secret: string, allowedOrigin?: string) {
+  if (!isAllowedSupabaseOrigin(origin, allowedOrigin) || !secret.startsWith('sb_secret_')) {
+    throw new AdminError(503, 'ADMIN_NOT_CONFIGURED');
+  }
+  async function listUsers(actor: string) {
+    if (!uuid(actor)) throw new AdminError(400, 'INVALID_USER');
+    const response = await fetch(`${origin}/rest/v1/rpc/admin_list_users`, {
+      method: 'POST',
+      headers: { apikey: secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_actor: actor }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!response.ok) throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+    const result = await response.json();
+    if (result.status === 'forbidden') throw new AdminError(403, 'ADMIN_REQUIRED');
+    if (result.status !== 'ok' || !Array.isArray(result.users)) throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+    return result.users;
+  }
+  return {
+    listUsers,
+    async inviteUser(actor: string, input: {email: string; role: string; delivery: string; resend?: string}) {
+      const { role, delivery, resend } = input;
+      const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+          !['asesor', 'administrador'].includes(role) || !['email', 'link'].includes(delivery) ||
+          (resend !== undefined && !uuid(resend))) {
+        throw new AdminError(400, 'INVALID_INVITATION');
+      }
+      // This RPC authorizes the session actor before any privileged Auth call.
+      const members: {id: string; email: string | null; pending: boolean}[] = await listUsers(actor);
+      const member = members.find(person => person.email?.toLowerCase() === email);
+      if (resend && (member?.id !== resend || !member.pending)) throw new AdminError(409, 'INVITE_CHANGED');
+      if (!resend && member) throw new AdminError(409, 'EMAIL_EXISTS');
+
+      const manual = delivery === 'link';
+      const endpoint = new URL(manual ? '/auth/v1/admin/generate_link' : '/auth/v1/invite', origin);
+      const site = process.env.MIRANDA_APP_URL?.trim();
+      if (!manual && site) endpoint.searchParams.set('redirect_to', new URL(site).origin);
+      const headers = { apikey: secret, 'Content-Type': 'application/json' };
+      const response = await fetch(endpoint.href, {
+        method: 'POST', headers, cache: 'no-store', signal: AbortSignal.timeout(25000),
+        body: JSON.stringify(manual ? { type: 'invite', email } : { email }),
+      });
+      const user = await response.json();
+      if (!response.ok) {
+        if (response.status === 429) throw new AdminError(429, 'INVITE_LIMIT');
+        if (['email_exists', 'user_already_exists'].includes(user.error_code)) throw new AdminError(409, 'EMAIL_EXISTS');
+        throw new AdminError(503, manual ? 'INVITE_FAILED' : 'INVITE_EMAIL_FAILED');
+      }
+      if (!uuid(user.id) || user.email?.toLowerCase() !== email || (resend && user.id !== resend) ||
+          (manual && !user.hashed_token)) throw new AdminError(409, 'INVITE_CHANGED');
+
+      // Auth creates an advisor first. Never silently report a failed promotion as successful.
+      const recorded = await fetch(new URL('/rest/v1/rpc/admin_record_invite', origin).href, {
+        method: 'POST', headers, cache: 'no-store', signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({p_actor: actor, p_target: user.id, p_email: email, p_role: role, p_resend: !!resend}),
+      });
+      if (!recorded.ok) throw new AdminError(503, 'INVITE_CHANGED');
+      const assigned = await recorded.json();
+      if (!['asesor', 'administrador'].includes(assigned)) throw new AdminError(409, 'INVITE_CHANGED');
+      return { role: assigned, ...(manual ? { token: user.hashed_token } : {}) };
+    },
+    async changeUserRole(actor: string, target: string, role: string) {
+      if (!uuid(actor) || !uuid(target) || !['administrador', 'asesor'].includes(role)) {
+        throw new AdminError(400, 'INVALID_USER_ROLE');
+      }
+      const response = await fetch(`${origin}/rest/v1/rpc/admin_change_user_role`, {
+        method: 'POST',
+        headers: { apikey: secret, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_actor: actor, p_target: target, p_role: role }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(25000),
+      });
+      if (!response.ok) throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+      const status = await response.json();
+      if (status === 'forbidden') throw new AdminError(403, 'ADMIN_REQUIRED');
+      if (status === 'not_found') throw new AdminError(404, 'USER_NOT_FOUND');
+      if (status === 'last_administrator') throw new AdminError(409, 'LAST_ADMINISTRATOR');
+      if (status === 'invalid_role') throw new AdminError(400, 'INVALID_USER_ROLE');
+      if (!['updated', 'unchanged'].includes(status)) throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+      return { status };
+    },
+    async listCatalogDrafts(actor: string, offset: number) {
+      if (!uuid(actor) || !Number.isSafeInteger(offset) || offset < 0 || offset > 10000) throw new AdminError(400, 'INVALID_OFFSET');
+      const response = await fetch(`${origin}/rest/v1/rpc/list_catalog_draft_candidates`, {
+        method: 'POST',
+        headers: { apikey: secret, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_actor_id: actor, p_offset: offset }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+      const result = await response.json();
+      if (result.status === 'forbidden') throw new AdminError(403, 'ADMIN_REQUIRED');
+      if (result.status !== 'ok') throw new AdminError(400, 'INVALID_OFFSET');
+      return result;
+    },
+    async publishCatalogDraft(actor: string, owner: string, productId: string, revision: number) {
+      if (!uuid(actor) || !uuid(owner) || !uuid(productId) || !Number.isSafeInteger(revision) || revision < 1) {
+        throw new AdminError(400, 'INVALID_PUBLICATION');
+      }
+      const response = await fetch(`${origin}/rest/v1/rpc/publish_catalog_product_draft`, {
+        method: 'POST',
+        headers: { apikey: secret, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_actor_id: actor, p_owner_id: owner, p_product_id: productId, p_expected_revision: revision }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+      const result = await response.json();
+      if (result.status === 'published') return result;
+      if (result.status === 'forbidden') throw new AdminError(403, 'ADMIN_REQUIRED');
+      if (['draft_not_found', 'product_not_found'].includes(result.status)) throw new AdminError(404, result.status.toUpperCase());
+      if (['revision_conflict', 'product_not_draft', 'price_overlap'].includes(result.status)) throw new AdminError(409, result.status.toUpperCase());
+      throw new AdminError(422, String(result.status ?? 'INVALID_PUBLICATION').toUpperCase());
+    },
+  };
+}
