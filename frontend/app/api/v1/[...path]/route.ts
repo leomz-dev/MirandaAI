@@ -1,26 +1,116 @@
-import { handleApi, catalogPreview,catalogEditor,roomService,privateDraftService } from '../../../../backend-api';
-import { resolve } from 'node:path';
-import { readFile } from 'node:fs/promises';
-import { parseEnv } from 'node:util';
+import {
+  handleApi,
+  loadBackendRuntimeConfig,
+  catalogService,
+  catalogPreview,
+  roomService,
+  privateDraftService,
+  quotationService,
+  adminService,
+  teamWorkspaceService,
+  rateLimitService,
+  renderQueueService,
+} from '../../../../backend-api';
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
-  const service=async()=>{
-    const env=parseEnv(await readFile(resolve(process.cwd(),'../backend/.env.local'),'utf8'));
-    return roomService(process.env.NEXT_PUBLIC_SUPABASE_URL??'',env.SUPABASE_SECRET_KEY??'');
-  };
-  const privateService=async()=>{const env=parseEnv(await readFile(resolve(process.cwd(),'../backend/.env.local'),'utf8'));return privateDraftService(process.env.NEXT_PUBLIC_SUPABASE_URL??'',env.SUPABASE_SECRET_KEY??'');};
-  return handleApi(request, (await context.params).path, {
-    url: process.env.NEXT_PUBLIC_SUPABASE_URL,
-    key: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-    catalogEnabled: process.env.MIRANDA_CATALOG_ENABLED === 'true',
-  }, { privateDrafts:{get:async(owner,kind,key)=>(await privateService()).get(owner,kind,key),save:async(owner,kind,key,input)=>(await privateService()).save(owner,kind,key,input)},rooms:process.env.MIRANDA_ROOM_CONFIGURATION==='true'?{
-    get:async(owner,room)=>(await service()).get(owner,room),
-    save:async(owner,room,input)=>(await service()).save(owner,room,input),
-    upload:async(owner,room,input)=>(await service()).upload(owner,room,input),
-  }:undefined,catalogPreview: process.env.NODE_ENV==='development' ? async (query,offset,owner,filters)=>{
-    const env=parseEnv(await readFile(new URL('../backend/.env.local',`file:///${process.cwd().replaceAll('\\','/')}/`),'utf8'));
-    return catalogPreview(process.env.NEXT_PUBLIC_SUPABASE_URL??'',env.SUPABASE_SECRET_KEY??'',query,offset,await (await privateService()).catalog(owner),filters);
-  }:undefined,catalogSave:process.env.NODE_ENV==='development'?async(id,input,owner)=>(await privateService()).saveCatalog(owner,id,input):undefined });
+  const cfg = await loadBackendRuntimeConfig();
+  const hasSecret = cfg.secretKey.startsWith('sb_secret_') && !!cfg.url;
+
+  const privateDrafts = hasSecret
+    ? privateDraftService(cfg.url, cfg.secretKey, cfg.allowedOrigin)
+    : undefined;
+
+  const rooms =
+    cfg.roomConfigurationEnabled && hasSecret
+      ? roomService(cfg.url, cfg.secretKey, cfg.allowedOrigin)
+      : undefined;
+
+  const quotations =
+    cfg.quotationsEnabled && hasSecret
+      ? quotationService(cfg.url, cfg.secretKey, cfg.allowedOrigin)
+      : undefined;
+
+  const admin = hasSecret ? adminService(cfg.url, cfg.secretKey, cfg.allowedOrigin) : undefined;
+
+  const publishedCatalog =
+    cfg.catalogMode === 'published' && hasSecret
+      ? catalogService(cfg.url, cfg.secretKey, {
+          allowedOrigin: cfg.allowedOrigin,
+          assetsBucket: process.env.MIRANDA_CATALOG_ASSETS_BUCKET,
+        })
+      : undefined;
+
+  return handleApi(
+    request,
+    (await context.params).path,
+    {
+      url: cfg.url,
+      key: cfg.publishableKey,
+      healthKey: cfg.secretKey,
+      catalogEnabled: cfg.catalogMode === 'published',
+      catalogMode: cfg.catalogMode,
+      allowedOrigin: cfg.allowedOrigin,
+    },
+    {
+      privateDrafts: privateDrafts
+        ? {
+            get: (owner, kind, key) => privateDrafts.get(owner, kind, key),
+            save: (owner, kind, key, input) => privateDrafts.save(owner, kind, key, input),
+          }
+        : undefined,
+      rooms: rooms
+        ? {
+            get: (owner, room) => rooms.get(owner, room),
+            save: (owner, room, input) => rooms.save(owner, room, input),
+            upload: (owner, room, input) => rooms.upload(owner, room, input),
+          }
+        : undefined,
+      catalogSearch: publishedCatalog
+        ? (query, offset, filters) => publishedCatalog.search(query, offset, filters)
+        : undefined,
+      catalogPreview:
+        cfg.catalogMode === 'staging_review' && hasSecret
+          ? async (query, offset, owner, filters) => {
+              const edits = owner && privateDrafts ? await privateDrafts.catalog(owner) : {};
+              return catalogPreview(
+                cfg.url,
+                cfg.secretKey,
+                query,
+                offset,
+                edits,
+                filters,
+                cfg.allowedOrigin,
+              );
+            }
+          : undefined,
+      catalogSave:
+        cfg.catalogMode !== 'disabled' && privateDrafts
+          ? (id, input, owner) => privateDrafts.saveCatalog(owner, id, input)
+          : undefined,
+      quotations: quotations
+        ? {
+            preview: (owner, input) => quotations.preview(owner, input as never),
+            issue: (owner, input, key) => quotations.issue(owner, input as never, key),
+            get: (owner, id) => quotations.get(owner, id),
+            list: (owner, projectId, offset) => quotations.list(owner, projectId, offset),
+          }
+        : undefined,
+      admin,
+      workspace: hasSecret ? teamWorkspaceService(cfg.url, cfg.secretKey, cfg.allowedOrigin, {
+        rooms: !!rooms, quotations: !!quotations,
+      }) : undefined,
+      rateLimit: process.env.MIRANDA_RATE_LIMIT === 'true' && hasSecret
+        ? rateLimitService(cfg.url, cfg.secretKey, cfg.allowedOrigin)
+        : undefined,
+      queue: process.env.MIRANDA_RENDER_QUEUE === 'true' &&
+        process.env.MIRANDA_RENDER_WORKER_READY === 'true' && hasSecret
+        ? renderQueueService(cfg.url, cfg.secretKey, cfg.allowedOrigin)
+        : undefined,
+    },
+  );
 }
+
 export const POST = GET;

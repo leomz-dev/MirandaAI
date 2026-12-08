@@ -1,6 +1,12 @@
 // Only server Route Handlers import this bridge. No provider secrets enter client code.
 export { handleApi } from '../backend/src/api';
+export { loadBackendRuntimeConfig } from '../backend/src/config';
+export { catalogService } from '../backend/src/catalog';
 export { catalogPreview } from '../backend/src/catalog-preview';
-export { catalogEditor } from '../backend/src/catalog-editor';
 export { roomService } from '../backend/src/room-configuration';
 export { privateDraftService } from '../backend/src/private-drafts';
+export { quotationService } from '../backend/src/quotations';
+export { teamWorkspaceService } from '../backend/src/team-workspace';
+export { adminService } from '../backend/src/admin';
+export { rateLimitService } from '../backend/src/rate-limit';
+export { renderQueueService } from '../backend/src/render-queue';
