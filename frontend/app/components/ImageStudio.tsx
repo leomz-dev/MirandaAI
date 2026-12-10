@@ -16,13 +16,11 @@ export function ImageStudio({
   userId,
   project,
   visit,
-  photoPreview,
 }: {
   client: SupabaseClient;
   userId: string;
   project: Project;
   visit: Visit;
-  photoPreview: string;
 }) {
   const cloud = useCloudDraft(
     client,
@@ -42,22 +40,12 @@ export function ImageStudio({
   const [message, setMessage] = useState("");
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const urls = useRef<string[]>([]);
-  const imported = useRef(false);
   useEffect(
     () => () => {
       urls.current.forEach((url) => URL.revokeObjectURL(url));
     },
     [],
   );
-  useEffect(() => {
-    if (cloud.loading || imported.current) return;
-    imported.current = true;
-    if (cloud.revision || cloud.dirty) return;
-    try {
-      const old = sessionStorage.getItem(`miranda-image-plan:${visit.id}`);
-      if (old) cloud.setValue((v) => ({ ...v, instructions: old }));
-    } catch {}
-  }, [cloud.loading]);
   async function add(files: FileList | null) {
     if (!files || busy || cloud.loading) return;
     setBusy(true);
@@ -153,7 +141,7 @@ export function ImageStudio({
   }
   return (
     <section
-      className="mx-5 mb-8 rounded-2xl border bg-white p-5 lg:mx-8"
+      className="rounded-xl border border-slate-200 bg-white p-4 md:p-6"
       aria-label="Estudio de imágenes IA"
     >
       <h2 className="text-xl font-bold">Prepara las imágenes para IA</h2>
@@ -169,19 +157,7 @@ export function ImageStudio({
       )}
       <div className="mt-5 grid gap-6 lg:grid-cols-2">
         <div>
-          <h3 className="font-semibold">Fotografía del ambiente</h3>
-          {photoPreview ? (
-            <img
-              src={photoPreview}
-              alt="Ambiente original"
-              className="mt-3 max-h-60 w-full rounded-xl object-contain"
-            />
-          ) : (
-            <p className="mt-3 text-sm text-slate-600">
-              Carga la fotografía en la configuración de este ambiente.
-            </p>
-          )}
-          <h3 className="mt-5 font-semibold">Referencias visuales privadas</h3>
+          <h3 className="font-semibold">Referencias visuales privadas</h3>
           <p className="mt-2 text-sm text-slate-600">
             Hasta 6 imágenes JPG/PNG de 12 MB. Espera a que termine la carga
             antes de salir.

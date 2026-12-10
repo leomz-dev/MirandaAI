@@ -1,19 +1,30 @@
 "use client";
+import { categoryOptions } from "../../../backend/src/catalog-taxonomy";
 import { useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Project } from "../lib/types";
 import { integrationRequest } from "../lib/integration";
 import {
   CatalogEditor,
   type EditableProduct,
 } from "../components/CatalogEditor";
 import { Button } from "../components/Button";
+import { ProductCard } from "../components/ProductCard";
 import { Dialog } from "../components/Dialog";
 import { Icon } from "../components/Icon";
 type Product = EditableProduct & {
   description: string;
   review_required?: boolean;
   images?: { url: string | null; ambiguous: boolean }[];
+};
+type PublicationCandidate = {
+  product_id: string;
+  sku: string;
+  name: string;
+  unit: "unit" | "m2" | "ml";
+  owner_id: string;
+  revision: number;
+  approved_image_count: number;
+  draft: { name: string; category: string; prices: { city: string; unit: string; amount_cop: string }[] };
 };
 const defaults = {
   query: "",
@@ -26,15 +37,19 @@ const defaults = {
 export function CatalogPage({
   client,
   userId,
+  isAdmin,
 }: {
   client: SupabaseClient;
-  projects: Project[];
+  isAdmin: boolean;
   userId: string;
 }) {
   const [editing, setEditing] = useState<Product | null>(null);
   const [detail, setDetail] = useState<Product | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [mode, setMode] = useState<"browse" | "manage">("browse");
+  const [catalogMode, setCatalogMode] = useState<"published" | "staging_review">(
+    "staging_review",
+  );
   const [filters, setFilters] = useState(defaults);
   const [ready, setReady] = useState(false);
   const [items, setItems] = useState<Product[]>([]);
@@ -44,11 +59,13 @@ export function CatalogPage({
   const [total, setTotal] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [next, setNext] = useState<number | null>(null);
+  const [candidates, setCandidates] = useState<PublicationCandidate[]>([]);
+  const [candidatesNext, setCandidatesNext] = useState<number | null>(null);
   const sequence = useRef(0);
   useEffect(() => {
     try {
       const saved = JSON.parse(
-        sessionStorage.getItem("miranda-catalog-filters") ?? "null",
+        sessionStorage.getItem("miranda-catalog-filters:" + userId) ?? "null",
       );
       if (saved)
         setFilters({
@@ -58,6 +75,7 @@ export function CatalogPage({
               .filter((k) => typeof saved[k] === "string")
               .map((k) => [k, saved[k]]),
           ),
+          category: typeof saved.category === "string" ? (categoryOptions([saved.category])[0] ?? "") : "",
         });
     } catch {}
     setReady(true);
@@ -66,13 +84,42 @@ export function CatalogPage({
     if (!ready) return;
     try {
       sessionStorage.setItem(
-        "miranda-catalog-filters",
+        "miranda-catalog-filters:" + userId,
         JSON.stringify(filters),
       );
     } catch {}
     const timer = setTimeout(() => void search(0), 200);
     return () => clearTimeout(timer);
   }, [ready, filters]);
+  useEffect(() => {
+    if (mode === "manage" && isAdmin) void loadCandidates(0);
+  }, [mode, isAdmin]);
+  async function loadCandidates(offset: number) {
+    try {
+      const result = await integrationRequest<{ items: PublicationCandidate[]; next_offset: number | null }>(
+        client, `admin/catalog/candidates?offset=${offset}`,
+      );
+      setCandidates(old => offset ? [...old, ...result.items] : result.items);
+      setCandidatesNext(result.next_offset);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "No se pudieron cargar los borradores.");
+    }
+  }
+  async function publish(candidate: PublicationCandidate) {
+    setBusy(true);
+    try {
+      await integrationRequest(client, "admin/catalog/publish", {
+        owner_id: candidate.owner_id,
+        product_id: candidate.product_id,
+        expected_revision: candidate.revision,
+      });
+      setMessage(`${candidate.sku} publicado con sus tarifas.`);
+      await loadCandidates(0);
+      await search(0);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "No se pudo publicar el producto.");
+    } finally { setBusy(false); }
+  }
   async function search(offset = 0) {
     const seq = ++sequence.current;
     setBusy(true);
@@ -85,12 +132,14 @@ export function CatalogPage({
       });
       params.delete("query");
       const result = await integrationRequest<{
+        mode?: "published" | "staging_review";
         items: Product[];
         next_offset: number | null;
         total?: number;
         facets?: Record<string, string[]>;
       }>(client, `catalog/products?${params}`);
       if (seq !== sequence.current) return;
+      if (result.mode) setCatalogMode(result.mode);
       setItems((old) => (offset ? [...old, ...result.items] : result.items));
       setNext(result.next_offset);
       setTotal(result.total ?? null);
@@ -123,7 +172,7 @@ export function CatalogPage({
             proyecto y configura la selección.
           </p>
         </div>
-        <div
+        {isAdmin && <div
           role="group"
           aria-label="Modo del catálogo"
           className="flex rounded-lg border border-slate-300 bg-white p-1"
@@ -142,13 +191,34 @@ export function CatalogPage({
           >
             Revisar y editar
           </button>
-        </div>
+        </div>}
       </div>
       <p className="mt-6 rounded-lg bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
         {mode === "manage"
           ? "Las fichas y tarifas se guardan automáticamente en tu respaldo privado de Supabase. No se publican ni se comparten con otras cuentas."
-          : "Catálogo en revisión. Las referencias todavía no están aprobadas para renders o cotizaciones."}
+          : catalogMode === "published"
+            ? "Catálogo oficial publicado. Los precios vigentes dependen de la ciudad y la fecha prevista de ejecución del proyecto."
+            : "Catálogo en revisión. Las referencias todavía no están aprobadas para renders o cotizaciones."}
       </p>
+      {mode === "manage" && isAdmin && (
+        <section className="surface mt-5 p-5" aria-label="Publicación administrativa">
+          <h2 className="text-lg font-semibold">Pendientes de publicación</h2>
+          <p className="mt-1 text-sm text-slate-600">Solo se publican productos canónicos en borrador, con imagen aprobada y tarifas verificadas.</p>
+          {candidates.length === 0 && <p className="mt-3 text-sm">No hay borradores canónicos pendientes.</p>}
+          <ul className="mt-3 space-y-3">
+            {candidates.map(candidate => (
+              <li key={`${candidate.owner_id}:${candidate.product_id}`} className="rounded-lg border p-3 text-sm">
+                <p className="font-semibold">{candidate.sku} · {candidate.draft.name}</p>
+                <p className="text-slate-600">{candidate.draft.category} · {candidate.unit} · {candidate.draft.prices?.length ?? 0} tarifas · {candidate.approved_image_count} imágenes aprobadas</p>
+                <p className="text-xs text-slate-500">Borrador revisión {candidate.revision}</p>
+                <Button className="mt-2" disabled={busy || candidate.approved_image_count < 1 || !candidate.draft.prices?.length}
+                  onClick={() => void publish(candidate)}>Publicar producto y tarifas</Button>
+              </li>
+            ))}
+          </ul>
+          {candidatesNext !== null && <Button className="mt-3" disabled={busy} onClick={() => void loadCandidates(candidatesNext)}>Cargar más pendientes</Button>}
+        </section>
+      )}
       <form
         className="surface mt-5"
         onSubmit={(e) => {
@@ -156,8 +226,8 @@ export function CatalogPage({
           void search();
         }}
       >
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="min-w-0 flex-1 text-sm font-semibold">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <label className="min-w-0 w-full flex-1 text-sm font-semibold sm:w-auto">
             Buscar referencia
             <input
               maxLength={120}
@@ -167,7 +237,7 @@ export function CatalogPage({
               className="mt-2 block w-full rounded-lg border border-slate-300 p-3 font-normal"
             />
           </label>
-          <Button disabled={busy} type="submit">
+          <Button className="w-full sm:w-auto" disabled={busy} type="submit">
             <Icon name="search" size={18} />
             {busy ? "Buscando…" : "Buscar"}
           </Button>
@@ -262,73 +332,14 @@ export function CatalogPage({
       )}
       <div className="catalog-grid" aria-busy={busy}>
         {items.map((p) => (
-          <article
+          <ProductCard
             key={p.id}
-            className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white"
-          >
-            <button
-              aria-label={`Ver imágenes de ${p.name}`}
-              onClick={() => setDetail(p)}
-              className="relative grid aspect-[4/3] w-full place-items-center border-b border-slate-100 bg-[#fafaf8] p-5"
-            >
-              {p.images?.[0]?.url ? (
-                <img
-                  src={p.images[0].url}
-                  alt={p.name}
-                  loading="lazy"
-                  width={400}
-                  height={300}
-                  onError={(e) => {
-                    e.currentTarget.hidden = true;
-                    e.currentTarget.nextElementSibling?.removeAttribute(
-                      "hidden",
-                    );
-                  }}
-                  className="h-full max-h-48 w-full object-contain"
-                />
-              ) : null}
-              <span
-                hidden={!!p.images?.[0]?.url}
-                className="text-sm text-slate-600"
-              >
-                Imagen no disponible
-              </span>
-              {(p.images?.length ?? 0) > 1 && (
-                <span className="absolute bottom-3 right-3 rounded bg-white px-2 py-1 text-xs">
-                  {p.images?.length} imágenes
-                </span>
-              )}
-            </button>
-            <div className="flex flex-1 flex-col p-5">
-              <p className="text-xs text-slate-600">
-                {p.sku} · {p.category}
-              </p>
-              <h2 className="mt-2 text-base font-bold leading-6">{p.name}</h2>
-              <p className="mt-2 text-sm leading-6 text-slate-600">
-                {p.description}
-              </p>
-              {p.review_required && (
-                <p className="mt-3 text-xs font-semibold text-amber-900">
-                  Revisar asociación o duplicado de imagen
-                </p>
-              )}
-              <p className="mb-4 mt-3 text-sm text-slate-600">
-                {p.prices?.length
-                  ? `${p.prices.length} tarifas en borrador`
-                  : "Precio base por configurar"}
-              </p>
-              <Button
-                className="mt-auto w-full"
-                onClick={() =>
-                  mode === "manage" ? setEditing(p) : setDetail(p)
-                }
-              >
-                {mode === "manage"
-                  ? "Editar ficha y precios"
-                  : "Ver ficha e imágenes"}
-              </Button>
-            </div>
-          </article>
+            product={p}
+            catalogMode={catalogMode}
+            onPreview={() => setDetail(p)}
+            action={isAdmin && mode === "manage" ? "Editar ficha y precios" : "Ver ficha e imágenes"}
+            onAction={() => isAdmin && mode === "manage" ? setEditing(p) : setDetail(p)}
+          />
         ))}
       </div>
       {next !== null && (
@@ -380,13 +391,16 @@ export function CatalogPage({
               </figure>
             ))}
           </div>
-          <p className="mt-5 text-sm text-amber-900">
-            Referencia pendiente de aprobación comercial. No representa una
-            tarifa vigente.
+          <p
+            className={`mt-5 text-sm ${catalogMode === "published" ? "text-slate-600" : "text-amber-900"}`}
+          >
+            {catalogMode === "published"
+              ? "Referencia oficial publicada. El valor unitario exacto se resuelve según ciudad y fecha de ejecución."
+              : "Referencia pendiente de aprobación comercial. No representa una tarifa vigente."}
           </p>
         </Dialog>
       )}
-      {editing && (
+      {isAdmin && editing && (
         <CatalogEditor
           key={editing.id}
           product={editing}
