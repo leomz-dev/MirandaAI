@@ -147,6 +147,7 @@ test("newest backup, autosave while typing, CAS pause, room configuration and im
         user,
       });
     if (url.pathname.endsWith("/auth/v1/user")) return send(user);
+    if (url.pathname.endsWith("/rpc/current_user_role")) return send("asesor");
     if (url.pathname.includes("/rpc/save_project_visit_draft")) {
       writes++;
       const d = route.request().postDataJSON();
@@ -202,6 +203,7 @@ test("newest backup, autosave while typing, CAS pause, room configuration and im
     .getByRole("button", { name: "Conservar mi edición sobre esta revisión" })
     .click();
   await expect.poll(() => visit.width).toBe("7");
+  await page.getByRole("button",{name:"Foto y materiales",exact:true}).click();
   const room = page.getByRole("region", {
     name: "Configuración persistente del ambiente",
   });
@@ -214,6 +216,7 @@ test("newest backup, autosave while typing, CAS pause, room configuration and im
   await expect
     .poll(() => roomRecord?.snapshot.selection[0]?.quantity)
     .toBe("3");
+  await page.getByRole("button",{name:"Preparar visualización",exact:true}).click();
   await page
     .getByLabel("Instrucciones de intervención", { exact: true })
     .fill("Conservar cámara y renovar acabados.");
@@ -221,8 +224,12 @@ test("newest backup, autosave while typing, CAS pause, room configuration and im
     .poll(() => planRecord?.payload.instructions)
     .toBe("Conservar cámara y renovar acabados.");
   await page.reload();
+  await expect(page.getByRole("button",{name:"Preparar visualización",exact:true})).toHaveAttribute("aria-pressed","true");
+  await page.getByRole("button",{name:"Medidas y condiciones",exact:true}).click();
   await expect(width).toHaveValue("7");
+  await page.getByRole("button",{name:"Foto y materiales",exact:true}).click();
   await expect(room.getByLabel("Cantidad", { exact: true })).toHaveValue("3");
+  await page.getByRole("button",{name:"Preparar visualización",exact:true}).click();
   await expect(
     page.getByLabel("Instrucciones de intervención", { exact: true }),
   ).toHaveValue("Conservar cámara y renovar acabados.");

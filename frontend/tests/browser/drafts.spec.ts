@@ -62,8 +62,10 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
             id: "90000000-0000-4000-8000-000000000001:2",
             sku: "PIS-TEST",
             name: "Piso de prueba",
+            category: "Piso y Pared",
             images: [],
           },
+          {id:"90000000-0000-4000-8000-000000000001:3",sku:"PIS-OTRO",name:"Piso alternativo",category:"Piso",images:[]},
         ],
         next_offset: null,
       }),
@@ -105,6 +107,7 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
         user,
       });
     if (url.pathname.endsWith("/auth/v1/user")) return send(user);
+    if (url.pathname.endsWith("/rpc/current_user_role")) return send("asesor");
     if (url.pathname.includes("/auth/v1/logout")) return send({});
     methods.push(request.method());
     expect(request.headers().authorization).toBe(
@@ -195,14 +198,14 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
     .click();
   await dialog.getByLabel("Nombre del proyecto").fill("Prueba local");
   await dialog.getByLabel("Cliente", { exact: true }).fill("Cliente ficticio");
-  await dialog.getByLabel("Ciudad", { exact: true }).fill("Bogotá");
+  await dialog.getByRole("combobox", { name: "Ciudad" }).selectOption("Bogotá");
   await dialog.getByLabel("Fecha prevista de ejecución").fill("2028-06-01");
   await dialog.getByRole("button", { name: "Crear proyecto" }).click();
   await expect(page).toHaveURL(/project=/);
+  await page.getByLabel("Ancho del espacio en metros").fill("3");
+  await page.getByLabel("Largo del espacio en metros").fill("4");
   await page.getByLabel("Altura del muro del espacio en metros").fill("2.4");
-  await expect(
-    page.getByRole("heading", { name: "Prepara las imágenes para IA" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Prepara las imágenes para IA" })).toBeHidden();
   await page.screenshot({ path: "test-results/workspace.png", fullPage: true });
   await page
     .getByRole("button", { name: "Guardar cambios en servidor" })
@@ -220,6 +223,9 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   ).toBeVisible();
   const visitId = Object.keys(rows.project_visits)[0];
   expect(rows.project_visits[visitId].wall_height).toBe("2.4");
+  await page.getByRole("button", { name: "Preparar visualización", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Prepara las imágenes para IA" })).toBeVisible();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
   const configurator = page.getByRole("region", {
     name: "Configuración persistente del ambiente",
   });
@@ -227,8 +233,14 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
     .getByRole("button", { name: "Buscar referencias", exact: true })
     .click();
   await configurator
-    .getByRole("button", { name: "Añadir al ambiente" })
+    .getByRole("article").filter({hasText:"Piso de prueba"}).getByRole("button", { name: "Añadir al ambiente" })
     .click();
+  await expect(configurator.getByLabel("Cantidad", { exact: true })).toHaveValue("");
+  await configurator.getByRole("button", { name: /^Paredes ·/ }).click();
+  await expect(configurator.getByLabel("Cantidad", { exact: true })).toHaveValue("33.6");
+  await configurator.getByRole("button", { name: /^Piso ·.*disponibles/ }).click();
+  await expect(configurator.getByLabel("Cantidad", { exact: true })).toHaveValue("12");
+  await configurator.locator("fieldset").filter({ hasText: "PIS-TEST" }).screenshot({ path: "test-results/superficie.png" });
   await configurator
     .getByLabel("Zona de aplicación", { exact: true })
     .fill("piso");
@@ -240,12 +252,23 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
     "Configuración confirmada",
   );
   expect(configuration.snapshot.selection[0].quantity).toBe("3");
+  await configurator.getByRole("button",{name:"Cambiar referencia"}).click();
+  await configurator.getByRole("button",{name:"Comparar",exact:true}).first().click();
+  await configurator.getByRole("button",{name:"Comparar",exact:true}).last().click();
+  await expect(configurator.getByRole("heading",{name:/Comparación/})).toBeVisible();
+  const alternative = configurator.getByRole("article").filter({has:page.getByRole("heading",{name:"Piso alternativo"})});
+  await alternative.getByRole("button",{name:"Elegir esta referencia"}).click();
+  await expect(configurator.getByLabel("Cantidad", {exact:true})).toHaveValue("3");
+  await configurator.getByRole("button",{name:"Dividir superficie"}).click();
+  await configurator.getByLabel(/Área para la segunda referencia/).fill("1");
+  await configurator.getByRole("article").filter({hasText:"Piso de prueba"}).getByRole("button",{name:"Elegir esta referencia"}).click();
+  await configurator.getByRole("button",{name:"Guardar configuración",exact:true}).click();
+  await expect.poll(()=>configuration.snapshot.selection.map((line:{quantity:string})=>line.quantity)).toEqual(["2","1"]);
+
   await page.reload();
-  await page
-    .getByRole("button", { name: "Cargar listado del servidor" })
-    .click();
+
   await expect(
-    page.getByRole("status").filter({ hasText: "Listado actualizado" }),
+    page.getByRole("status").filter({ hasText: "Cambios guardados" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Prueba local", exact: true }),
@@ -253,11 +276,9 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   await expect(
     page.getByLabel("Altura del muro del espacio en metros"),
   ).toHaveValue("2.4");
-  await expect(
-    page
-      .getByRole("region", { name: "Configuración persistente del ambiente" })
-      .getByLabel("Cantidad", { exact: true }),
-  ).toHaveValue("3");
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  await expect(configurator.getByRole("button",{name:/Piso alternativo · 2 m²/})).toBeVisible();
+  await page.getByRole("button", { name: "Medidas y condiciones" }).click();
   await page.getByLabel("Altura del muro del espacio en metros").fill("2.8");
   rows.project_visits[visitId].revision += 1;
   rows.project_visits[visitId].wall_height = "3.0";
@@ -281,7 +302,7 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   ).toBeVisible();
   expect(rows.project_visits[visitId].wall_height).toBe("2.8");
   expect(methods).not.toContain("PATCH");
-  await page.getByText("Opciones", { exact: true }).click();
+  await page.getByText("Sincronización y respaldos", { exact: true }).click();
   await page
     .getByRole("button", { name: "Cerrar sesión", exact: true })
     .click();
@@ -336,7 +357,7 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
     return route.fulfill({
       contentType: "application/json",
       body: JSON.stringify(
-        url.includes("/auth/v1/token")
+        url.includes("/rpc/current_user_role") ? "administrador" : url.includes("/auth/v1/token")
           ? {
               access_token: "test-token",
               refresh_token: "test-refresh",
@@ -500,6 +521,7 @@ test("direct project link loads an owned project outside the first list page", a
         user,
       };
     else if (url.pathname.endsWith("/auth/v1/user")) data = user;
+    else if (url.pathname.endsWith("/rpc/current_user_role")) data = "asesor";
     else if (
       url.pathname.endsWith("/projects") &&
       url.searchParams.get("id") === `eq.${id}`
@@ -548,4 +570,38 @@ test("direct project link loads an owned project outside the first list page", a
   await expect(
     page.getByLabel("Altura del muro del espacio en metros"),
   ).toHaveValue("2.4");
+  await page.getByRole("button", { name: "Cotización", exact: true }).click();
+  await expect(page).toHaveURL(/step=quote/);
+  await expect(page.getByRole("region", { name: "Cotización del proyecto" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Ambientes del proyecto" })).toBeHidden();
+  await page.goBack();
+  await expect(page.getByLabel("Altura del muro del espacio en metros")).toHaveValue("2.4");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/?view=Proyectos&project=${id}&room=${room}&step=quote`);
+  await expect(page.getByRole("region", { name: "Cotización del proyecto" })).toBeVisible();
+  await page.getByRole("button", { name: /^Ambientes \(/ }).click();
+  await page.getByRole("button", { name: "Continuar con foto y materiales" }).click();
+  await page.getByText("Foto del ambiente",{exact:true}).click();
+  await expect(page.getByLabel("Subir foto privada del ambiente")).toBeVisible();
+  await expect(page.getByLabel("Altura del muro del espacio en metros")).toBeHidden();
+  await page.getByRole("button", { name: "Volver a cotizaciones" }).click();
+  await expect(page).toHaveURL(/view=Cotizaciones/);
+  const quoteId = "70000000-0000-4000-8000-000000000003";
+  const summary = {id: quoteId, folio: "MI-2028-001", issued_at: "2028-01-12", totals: {
+    subtotal_minor:"100", total_minor:"100", discount_minor:"0", transport_minor:"0", iva_minor:"0", taxable_minor:"100",
+  }};
+  await page.route("**/api/v1/quotations?*", route => route.fulfill({json:[summary]}));
+  await page.route(`**/api/v1/quotations/${quoteId}`, route => route.fulfill({json:{
+    ...summary, project, currency:"COP", minor_unit_scale:0, lines:[],
+    transport:{city:"Bogotá",valid_from:"2028-01-01",valid_until:"2028-12-31"},
+  }}));
+  await page.getByRole("button",{name:"Emitidas",exact:true}).click();
+  await page.getByLabel("Buscar cotizaciones").fill("2028-001");
+  await page.getByRole("button",{name:/MI-2028-001.*Ver propuesta/}).click();
+  await expect(page.getByLabel("Documento de cotización")).toContainText(summary.folio);
+  await page.getByRole("button",{name:"Volver a cotizaciones"}).click();
+  await expect(page.getByLabel("Buscar cotizaciones")).toHaveValue("2028-001");
+  await expect(page.getByRole("button",{name:"Ver propuesta"})).toBeVisible();
+
 });
