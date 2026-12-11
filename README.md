@@ -55,3 +55,15 @@ Cuando trabajes con varias pestañas, revisa el aviso de conflicto antes de guar
 ## Tarifas y propuestas
 
 La disponibilidad del precio depende de la ciudad, la unidad y la fecha de ejecución. Las migraciones con `seed` contienen ejemplos para desarrollo. Sustituye esas tarifas por valores comerciales aprobados antes de emitir propuestas reales.
+
+## Comprobaciones
+
+```sh
+npm test --prefix backend
+npm test --prefix frontend
+npm run lint --prefix frontend
+npm run typecheck --prefix frontend
+npm run build --prefix frontend
+```
+
+Las pruebas de navegador requieren Microsoft Edge y el puerto local 3100 libre. Ejecútalas con `npm run test:e2e --prefix frontend`. Para las pruebas de PostgreSQL en Windows, indica la ubicación de los binarios mediante el parámetro `-PgBin` de `backend/tests/run-sql.ps1`.
