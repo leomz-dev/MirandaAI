@@ -27,6 +27,20 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'room configuration tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'private-drafts.sql')
   if ($LASTEXITCODE -ne 0) { throw 'private draft tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'user-roles.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'user role tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'user-management.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'user management tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'quotations.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'quotation tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'catalog-search.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'catalog search tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'admin-catalog.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'admin catalog tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'rate-limits.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'rate limit tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'render-queue.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'render queue tests failed' }
   $clients = @()
   $loadClock = [Diagnostics.Stopwatch]::StartNew()
   for ($i=1; $i -le 15; $i++) {
