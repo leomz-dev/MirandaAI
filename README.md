@@ -56,6 +56,14 @@ Cuando trabajes con varias pestañas, revisa el aviso de conflicto antes de guar
 
 La disponibilidad del precio depende de la ciudad, la unidad y la fecha de ejecución. Las migraciones con `seed` contienen ejemplos para desarrollo. Sustituye esas tarifas por valores comerciales aprobados antes de emitir propuestas reales.
 
+## Despliegue en Vercel
+
+Usa `frontend` como directorio raíz del proyecto Next.js y permite incluir los archivos externos a ese directorio. Las rutas de servidor importan módulos de `backend/src`. El archivo `frontend/vercel.json` instala las dependencias de ambas carpetas y compila la aplicación.
+
+Configura las variables de `frontend/.env.example` en el entorno de producción antes de compilar. Guarda `SUPABASE_SECRET_KEY` como secreto de servidor. Elige explícitamente el modo del catálogo según las referencias aprobadas. Para que funcionen los enlaces de invitación y recuperación, configura `MIRANDA_APP_URL` con el dominio de producción y verifica las redirecciones permitidas en Supabase Auth.
+
+Después de publicar, comprueba que aparezca el inicio de sesión, que `/api/v1/health` devuelva `healthy` y que `/api/v1/admin/users` rechace las solicitudes sin sesión. Consulta `/api/v1/capabilities` para verificar qué módulos están disponibles.
+
 ## Comprobaciones
 
 ```sh

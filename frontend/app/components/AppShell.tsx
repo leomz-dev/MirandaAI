@@ -123,9 +123,11 @@ export function AppShell({
             onClick={() => setPanel("menu")}>
             <ListIcon size={22} aria-hidden="true" /> Menú
           </button>
-          <span className="hidden text-xs text-slate-600 lg:block">
-            Entorno de desarrollo
-          </span>
+          {process.env.NODE_ENV === "development" && (
+            <span className="hidden text-xs text-slate-600 lg:block">
+              Entorno de desarrollo
+            </span>
+          )}
         </header>
         <main id="workspace-content" className="mx-auto max-w-[1500px]">
           {children}

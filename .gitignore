@@ -12,3 +12,4 @@ backend/supabase/.temp/
 supabase/.temp/
 backend/.image-import/
 backend/.catalog-drafts/
+.vercel

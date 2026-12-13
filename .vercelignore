@@ -1,0 +1,14 @@
+.git/
+.github/
+AGENTS.md
+.env*
+**/.env*
+**/node_modules/
+**/.next/
+**/.next-e2e/
+**/test-results/
+**/playwright-report/
+**/*.tsbuildinfo
+backend/.catalog-drafts/
+backend/.image-import/
+backend/supabase/.temp/
