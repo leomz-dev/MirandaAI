@@ -58,6 +58,10 @@ La disponibilidad del precio depende de la ciudad, la unidad y la fecha de ejecu
 
 ## Despliegue en Vercel
 
+El proyecto `miranda-ai` de Vercel está conectado a `leomz-dev/MirandaAI`. Cada vez que subes cambios a `main`, Vercel inicia un despliegue de producción. GitHub Actions ejecuta las pruebas en paralelo.
+
+Para verificar una entrega, abre **Deployments** en Vercel y compara el commit activo de producción con el último de `main` en GitHub. Si difieren, revisa el estado y los registros de compilación del nuevo despliegue.
+
 Usa `frontend` como directorio raíz del proyecto Next.js y permite incluir los archivos externos a ese directorio. Las rutas de servidor importan módulos de `backend/src`. El archivo `frontend/vercel.json` instala las dependencias de ambas carpetas y compila la aplicación.
 
 Configura las variables de `frontend/.env.example` en el entorno de producción antes de compilar. Guarda `SUPABASE_SECRET_KEY` como secreto de servidor. Elige explícitamente el modo del catálogo según las referencias aprobadas. Para que funcionen los enlaces de invitación y recuperación, configura `MIRANDA_APP_URL` con el dominio de producción y verifica las redirecciones permitidas en Supabase Auth.
