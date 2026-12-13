@@ -28,7 +28,7 @@ type Props = {
   variant?: "catalog" | "room";
 };
 
-function ProductPhoto({ product, onPreview }: Pick<Props, "product" | "onPreview">) {
+export function ProductPhoto({ product, onPreview }: Pick<Props, "product" | "onPreview">) {
   const [failed, setFailed] = useState<readonly string[]>([]);
   const images = [...new Set(product.images?.map(image => image.url).filter((url): url is string => Boolean(url)))];
   const src = images.find(url => !failed.includes(url));

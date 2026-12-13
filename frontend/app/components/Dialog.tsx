@@ -7,15 +7,15 @@ export function Dialog({
   onClose,
   children,
   wide = false,
+  className = "",
 }: {
   titleId: string;
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
   useEffect(() => {
     const dialog = ref.current!;
     const previous = document.activeElement as HTMLElement | null;
@@ -59,7 +59,7 @@ export function Dialog({
       }}
       onCancel={(e) => {
         e.preventDefault();
-        close.current();
+        onClose();
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
@@ -70,10 +70,10 @@ export function Dialog({
             e.clientY < r.top ||
             e.clientY > r.bottom
           )
-            close.current();
+            onClose();
         }
       }}
-      className={`miranda-dialog ${wide ? "miranda-dialog-wide" : ""}`}
+      className={`miranda-dialog ${wide ? "miranda-dialog-wide" : ""} ${className}`}
     >
       {children}
     </dialog>

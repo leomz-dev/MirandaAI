@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { cities } from "../../app/lib/types";
 
 test.beforeEach(async ({ page }) => {
   const records = new Map<string, any>();
@@ -436,29 +437,56 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
     .click();
   await page.getByRole("button", { name: "Editar ficha y precios" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Nombre", { exact: true })).toBeFocused();
-  await dialog.getByRole("button", { name: "Añadir vigencia" }).click();
-  await dialog
-    .getByRole("button", { name: "Guardar ahora en Supabase" })
-    .click();
-  await expect(dialog.getByLabel("Ciudad", { exact: true })).toHaveAttribute(
-    "aria-invalid",
-    "true",
-  );
-  await dialog.getByLabel("Ciudad", { exact: true }).fill("Bogotá");
-  await dialog.getByLabel("Precio base (COP)").fill("85.000");
-  await dialog.getByLabel("Desde", { exact: true }).fill("2028-01-01");
-  await dialog.getByLabel("Válido hasta (incluido)").fill("2028-12-31");
-  await dialog
-    .getByRole("button", { name: "Guardar ahora en Supabase" })
-    .click();
+  await expect(dialog.getByRole("textbox", { name: "Nombre" })).toBeFocused();
+  const add = dialog.getByRole("button", { name: "Añadir vigencia" });
+  const save = dialog.getByRole("button", { name: "Guardar borrador" });
+  const city = dialog.getByRole("combobox", { name: "Ciudad" });
+  await add.click();
+  await expect(city).toBeFocused();
+  await expect(city.locator("option")).toHaveText(["Selecciona una ciudad", ...cities]);
+  await expect(city).toHaveValue("");
+  await save.click();
+  await expect(dialog.getByRole("alert")).toBeFocused();
+  await expect(city).toHaveAttribute("aria-invalid", "true");
+  await dialog.getByRole("button", { name: /Selecciona una ciudad/ }).click();
+  await expect(city).toBeFocused();
+  await city.selectOption("Bogotá");
+  await expect(city).toHaveAttribute("aria-invalid", "false");
+  const amount = dialog.getByRole("textbox", { name: "Precio base (COP)" });
+  await amount.pressSequentially("85000");
+  await dialog.getByLabel("Desde").fill("2028-01-01");
+  await dialog.getByLabel("Hasta (incluido)").fill("2028-12-31");
+  await save.click();
   await expect(dialog.getByRole("status")).toContainText("conserva");
-  await expect(dialog.getByLabel("Precio base (COP)")).toHaveValue("85.000");
+  await expect(amount).toHaveValue("85.000");
+  await expect(city).toHaveValue("Bogotá");
+  expect(submitted.draft.prices[0].city).toBe("Bogotá");
   expect(submitted.draft.prices[0].amount_cop).toBe("85000");
   expect(submitted.draft.prices[0].valid_until).toBe("2029-01-01");
-  await dialog
-    .getByRole("button", { name: "Guardar ahora en Supabase" })
-    .click();
+  await save.click();
+  await expect(dialog.getByRole("status")).toContainText("confirmado");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await add.click();
+  await expect(city.nth(1)).toBeFocused();
+  await expect(city.nth(0)).toHaveValue("Bogotá");
+  await city.nth(1).selectOption("Medellín");
+  await expect(city.nth(1)).toHaveValue("Medellín");
+  expect(await dialog.evaluate((d) => [d, ...d.querySelectorAll("fieldset")].every(
+    (el) => el.scrollWidth <= el.clientWidth + 1,
+  ))).toBe(true);
+  const secondRate = dialog.getByRole("group", { name: "Tarifa 2", exact: true });
+  const [start, end] = await secondRate.locator('input[type="date"]').evaluateAll(
+    nodes => nodes.map(node => node.getBoundingClientRect().top),
+  );
+  expect(start).toBe(end);
+  expect(await city.nth(1).evaluate(el => el.clientWidth)).toBeGreaterThan(250);
+  await dialog.getByRole("button", { name: "Quitar tarifa 2" }).click();
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await expect(city).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Quitar tarifa 2" }).click();
+  await dialog.getByRole("button", { name: "Quitar", exact: true }).click();
+  await expect(city).toHaveCount(1);
+  await expect(city).toHaveValue("Bogotá");
   await expect(dialog.getByRole("status")).toContainText("confirmado");
   await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
   await expect(dialog).not.toBeVisible();
