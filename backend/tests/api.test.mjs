@@ -23,7 +23,7 @@ test('render validator and canonical fingerprint bind source revision',async () 
  assert.notEqual(await renderFingerprint(input),await renderFingerprint({...input,source_revision:2}));
 });
 const config = {url:'http://127.0.0.1:54321',key:'sb_publishable_local_test'};
-function mock() { return async url => Response.json(url.includes('/auth/') ? {id:owner} : [{id:room,owner_id:owner,revision:1}]); }
+function mock() { return async url => Response.json(url.endsWith('/rpc/current_user_role') ? 'asesor' : url.includes('/auth/') ? {id:owner} : [{id:room,owner_id:owner,revision:1}]); }
 const req = (path,body) => new Request(`http://localhost/api/v1/${path}`,{method:body ? 'POST':'GET',headers:{Authorization:'Bearer fake-test-token','Content-Type':'application/json','Idempotency-Key':project},...(body ? {body:JSON.stringify(body)}:{})});
 test('endpoints reject unauthenticated calls and keep unconfigured provider closed',async () => {
  assert.equal((await handleApi(new Request('http://localhost'),['catalog','products'],config)).status,401);
@@ -35,7 +35,7 @@ test('ownership and revision verified before queue injection', async () => {
  const queue={enqueue:async () => {called=true;return {job_id:project,status:'queued'};}};
  const r=await handleApi(req(`rooms/${room}/render-jobs`,{...input,source_revision:2}),['rooms',room,'render-jobs'],config,{fetcher:mock(),queue});
  assert.equal(r.status,409); assert.equal(called,false);
- const denied=await handleApi(req(`rooms/${room}/render-jobs`,input),['rooms',room,'render-jobs'],config,{fetcher:async url=>Response.json(url.includes('/auth/')?{id:owner}:[{id:room,owner_id:project,revision:1}]),queue});
+ const denied=await handleApi(req(`rooms/${room}/render-jobs`,input),['rooms',room,'render-jobs'],config,{fetcher:async url=>Response.json(url.endsWith('/rpc/current_user_role') ? 'asesor' : url.includes('/auth/')?{id:owner}:[{id:room,owner_id:project,revision:1}]),queue});
  assert.equal(denied.status,404); assert.equal(called,false);
 });
 test('JSON size bound stops large requests',async () => {

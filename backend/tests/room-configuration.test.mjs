@@ -18,7 +18,7 @@ test('room storage is never invoked before Auth and ownership checks',async()=>{
  const req=new Request(`http://localhost/rooms/${room}/configuration`);
  assert.equal((await handleApi(req,['rooms',room,'configuration'],config,{rooms})).status,401);
  const auth=new Request(req,{headers:{Authorization:'Bearer test'}});
- const fetcher=async url=>Response.json(String(url).includes('/auth/')?{id:owner}:[]);
+ const fetcher=async url=>Response.json(String(url).endsWith('/rpc/current_user_role') ? 'asesor' : String(url).includes('/auth/')?{id:owner}:[]);
  assert.equal((await handleApi(auth,['rooms',room,'configuration'],config,{rooms,fetcher})).status,404);
  assert.equal(calls,0);
 });

@@ -93,7 +93,7 @@ export default function SettingsPage({ client, userId, teamOpen, onTeam, onRoleC
             {teamOpen ? "Equipo y accesos" : "Ajustes del espacio"}
           </h1>
           <p>{teamOpen
-            ? "Asigna roles y revisa las invitaciones de tu equipo."
+            ? "Gestiona roles, invitaciones y accesos al cotizador."
             : "Administra los accesos y las herramientas del cotizador."}</p>
         </div>
         <Button variant="primary" onClick={() => openInvite("new")}>

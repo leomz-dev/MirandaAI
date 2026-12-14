@@ -41,8 +41,9 @@ export function adminService(origin: string, secret: string, allowedOrigin?: str
         throw new AdminError(400, 'INVALID_INVITATION');
       }
       // This RPC authorizes the session actor before any privileged Auth call.
-      const members: {id: string; email: string | null; pending: boolean}[] = await listUsers(actor);
+      const members: {id: string; email: string | null; pending: boolean; removing?: boolean}[] = await listUsers(actor);
       const member = members.find(person => person.email?.toLowerCase() === email);
+      if (member?.removing) throw new AdminError(409, 'REMOVAL_PENDING');
       if (resend && (member?.id !== resend || !member.pending)) throw new AdminError(409, 'INVITE_CHANGED');
       if (!resend && member) throw new AdminError(409, 'EMAIL_EXISTS');
 
@@ -73,6 +74,39 @@ export function adminService(origin: string, secret: string, allowedOrigin?: str
       const assigned = await recorded.json();
       if (!['asesor', 'administrador'].includes(assigned)) throw new AdminError(409, 'INVITE_CHANGED');
       return { role: assigned, ...(manual ? { token: user.hashed_token } : {}) };
+    },
+    async removeUser(actor: string, target: string, email: string | null, role: string, pending: boolean) {
+      if (!uuid(actor) || !uuid(target) || (email !== null && typeof email !== 'string') ||
+          !['administrador', 'asesor'].includes(role) || typeof pending !== 'boolean') {
+        throw new AdminError(400, 'INVALID_USER');
+      }
+      if (actor.toLowerCase() === target.toLowerCase()) throw new AdminError(409, 'SELF_REMOVAL');
+      const headers = { apikey: secret, 'Content-Type': 'application/json' };
+      const response = await fetch(`${origin}/rest/v1/rpc/admin_remove_user`, {
+        method: 'POST', headers, cache: 'no-store', signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({p_actor: actor, p_target: target, p_email: email, p_role: role, p_pending: pending}),
+      });
+      if (!response.ok) throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+      const status = await response.json();
+      if (status === 'forbidden') throw new AdminError(403, 'ADMIN_REQUIRED');
+      if (status === 'self') throw new AdminError(409, 'SELF_REMOVAL');
+      if (status === 'not_found') throw new AdminError(404, 'USER_NOT_FOUND');
+      if (status === 'changed') throw new AdminError(409, 'MEMBER_CHANGED');
+      if (status !== 'ready') throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+
+      // Auth soft deletion invalidates credentials and invites but keeps the UUID.
+      // Never fall back to hard deletion: projects and quotations have cascading FKs.
+      try {
+        const deleted = await fetch(`${origin}/auth/v1/admin/users/${target}`, {
+          method: 'DELETE', headers, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(25000),
+          body: JSON.stringify({should_soft_delete: true}),
+        });
+        if (!deleted.ok) throw new AdminError(503, 'REMOVAL_PENDING');
+      } catch {
+        // Membership is already revoked. A retry must not grant access or duplicate the audit.
+        throw new AdminError(503, 'REMOVAL_PENDING');
+      }
+      return { status: 'removed' };
     },
     async changeUserRole(actor: string, target: string, role: string) {
       if (!uuid(actor) || !uuid(target) || !['administrador', 'asesor'].includes(role)) {

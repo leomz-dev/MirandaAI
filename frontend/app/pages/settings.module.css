@@ -212,7 +212,7 @@
 .tools > label:nth-child(2) { flex: 0 1 16rem; }
 .columnHead, .person {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(11.5rem, 1fr) minmax(11rem, .75fr);
+  grid-template-columns: minmax(0, 1.6fr) minmax(11.5rem, 1fr) minmax(11rem, .75fr) 8rem;
   align-items: center;
   gap: 1rem;
   padding: 1.15rem var(--pad);
@@ -232,6 +232,22 @@
 .identity small { display: block; color: var(--subtle); font-size: .8125rem; }
 .activation { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .375rem; flex-direction: column; }
 .activation button { color: var(--ink); font-size: .8rem; font-weight: 600; gap: .375rem; }
+.remove {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: .45rem;
+  padding: .375rem .5rem;
+  font-size: .8125rem;
+  font-weight: 630;
+  line-height: 1.3;
+  text-align: left;
+  color: #982e24;
+  border-radius: .5rem;
+}
+.remove:hover:enabled { background: #fff0ed; }
+.page button.confirmRemoval { background: #a32e23; border-color: #a32e23; color: white; }
+.page button.confirmRemoval:hover:enabled { background: #822219; border-color: #822219; }
 .role { min-width: 0; }
 .role span { display: none; font-size: .875rem; color: var(--subtle); }
 .role select { width: 100%; }
@@ -247,11 +263,12 @@
 @container (min-width: 42rem) and (max-width: 52.999rem) {
   .services { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 }
-@container (max-width: 47rem) {
+@container (max-width: 52rem) {
   .columnHead { display: none; }
   .person { grid-template-columns: minmax(0, 1fr) minmax(11rem, .8fr); gap: .9rem; }
   .identity { grid-column: 1/-1; }
   .role span { display: block; }
+  .remove { grid-column: 1 / -1; }
   .tools > label:first-child { flex-basis: 100%; }
   .tools > label:nth-child(2) { flex: 1; }
   .person :is(input, select), .tools :is(input, select) { font-size: 1rem; }
@@ -270,6 +287,7 @@
   .teamCover { gap: 1rem; }
   .person { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   .role { justify-content: space-between; }
+  .remove { padding-left: 0; }
   .role select { width: auto; min-width: 0; }
   .activation { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; }
   .page .tools { gap: .6rem; }

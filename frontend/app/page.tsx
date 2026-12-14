@@ -23,7 +23,7 @@ import {
 } from "./lib/types";
 
 import { AuthGate } from "./components/AuthGate";
-import { useWorkspaceAccess } from "./lib/useWorkspaceAccess";
+import { useWorkspaceAccess, type WorkspaceAccess } from "./lib/useWorkspaceAccess";
 import { useDrafts } from "./lib/useDrafts";
 import { Button } from "./components/Button";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
@@ -43,6 +43,26 @@ export default function Home() {
 }
 function Workspace({ client, user }: { client: SupabaseClient; user: User }) {
   const access = useWorkspaceAccess(client);
+  if (access.checking) return <p role="status" className="p-8">Verificando acceso…</p>;
+  if (access.revoked) {
+    return (
+      <main className="mx-auto mt-12 max-w-lg p-5">
+        <h1 className="text-xl font-bold">Acceso retirado</h1>
+        <p role="alert" className="my-4">Tu cuenta ya no pertenece al equipo. Contacta al administrador si necesitas volver a entrar.</p>
+        <Button variant="primary" onClick={() => void client.auth.signOut({ scope: "local" })}>
+          Cerrar sesión
+        </Button>
+      </main>
+    );
+  }
+  return <WorkspaceContent client={client} user={user} access={access} />;
+}
+
+function WorkspaceContent({ client, user, access }: {
+  client: SupabaseClient;
+  user: User;
+  access: WorkspaceAccess;
+}) {
   const drafts = useDrafts(client, user.id);
   const { projects, edit: setProjects } = drafts;
   const [requestedView, setActiveView] = useState<View>("Inicio");

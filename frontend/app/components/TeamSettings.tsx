@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { EnvelopeSimpleIcon } from "@phosphor-icons/react/dist/csr/EnvelopeSimple";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
@@ -13,7 +14,7 @@ import { Icon } from "./Icon";
 import { Button } from "./Button";
 import styles from "../pages/settings.module.css";
 
-export type Member = { id: string; email: string | null; role: Role; pending: boolean };
+export type Member = { id: string; email: string | null; role: Role; pending: boolean; removing?: boolean };
 type RoleChange = { member: Member; next: Role };
 type Props = {
   client: SupabaseClient;
@@ -42,6 +43,7 @@ export function Avatar({ member }: { member: Member }) {
 export function TeamSettings({ client, userId, members, loading, onRefresh, onChange, onInvite }: Props) {
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [removal, setRemoval] = useState<Member | null>(null);
   const [change, setChange] = useState<RoleChange | null>(null);
   const rows = members?.filter(m =>
     (!filter || (filter === "pending" ? m.pending : m.role === filter)) &&
@@ -71,7 +73,7 @@ export function TeamSettings({ client, userId, members, loading, onRefresh, onCh
       </p>
       {!!rows.length && <>
         <div aria-hidden="true" className={styles.columnHead}>
-          <span>Cuenta</span><span>Estado</span><span>Rol</span>
+          <span>Cuenta</span><span>Estado</span><span>Rol</span><span>Acción</span>
         </div>
         <ul>
           {rows.map(member => (
@@ -84,11 +86,11 @@ export function TeamSettings({ client, userId, members, loading, onRefresh, onCh
                 </div>
               </div>
               <div className={styles.activation}>
-                <span className={member.pending ? styles.pending : styles.enabled}>
-                  <Icon name={member.pending ? "clock" : "check"} size={15} />
-                  {member.pending ? "Invitación pendiente" : "Activa"}
+                <span className={member.pending || member.removing ? styles.pending : styles.enabled}>
+                  <Icon name={member.pending || member.removing ? "clock" : "check"} size={15} />
+                  {member.removing ? "Acceso retirado" : member.pending ? "Invitación pendiente" : "Activa"}
                 </span>
-                {member.pending && member.email && (
+                {!member.removing && member.pending && member.email && (
                   <button type="button" disabled={loading} onClick={() => onInvite(member)}
                     aria-label={"Reenviar invitación a " + member.email}>
                     <EnvelopeSimpleIcon aria-hidden="true" size={17} /> Reenviar invitación
@@ -97,7 +99,7 @@ export function TeamSettings({ client, userId, members, loading, onRefresh, onCh
               </div>
               <label className={styles.role}>
                 <span>Rol</span>
-                <select className="form-control" aria-label={"Rol de " + (member.email || member.id)} value={member.role} disabled={loading}
+                <select className="form-control" aria-label={"Rol de " + (member.email || member.id)} value={member.role} disabled={loading || member.removing}
                   onChange={e => {
                     const next = e.target.value as Role;
                     if (next === member.role) return;
@@ -108,6 +110,14 @@ export function TeamSettings({ client, userId, members, loading, onRefresh, onCh
                   <option value="administrador">Administrador</option>
                 </select>
               </label>
+              {member.id !== userId && (
+                <button type="button" className={styles.remove} disabled={loading}
+                  aria-label={removalLabel(member) + " · " + (member.email || member.id)}
+                  onClick={() => setRemoval(member)}>
+                  <TrashIcon aria-hidden size={18} />
+                  {member.removing ? "Reintentar" : member.pending ? "Cancelar invitación" : "Eliminar"}
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -116,6 +126,14 @@ export function TeamSettings({ client, userId, members, loading, onRefresh, onCh
         <p>{members.length ? "No hay cuentas que coincidan con la búsqueda." : "Todavía no hay cuentas registradas."}</p>
         {(filter || search) && <Button onClick={() => { setSearch(""); setFilter(""); }}>Limpiar filtros</Button>}
       </div>}
+      {removal && <RemoveDialog client={client} member={removal}
+        onClose={() => setRemoval(null)} onRefresh={onRefresh}
+        onRemoved={() => {
+          setRemoval(null);
+          onChange((removal.pending ? "Invitación cancelada" : "Usuario eliminado") +
+            (removal.email ? " · " + removal.email : ""));
+          requestAnimationFrame(() => document.getElementById("settings-heading")?.focus());
+        }} />}
       {change && <RoleDialog client={client} change={change} self={change.member.id === userId}
         onClose={() => setChange(null)}
         onSaved={() => {
@@ -123,6 +141,75 @@ export function TeamSettings({ client, userId, members, loading, onRefresh, onCh
           onChange("Rol actualizado. " + (change.member.email || "Cuenta") + " · " + roleNames[change.next]);
         }} />}
     </section>
+  );
+}
+
+function removalLabel(member: Member) {
+  return member.removing ? "Reintentar eliminación" : member.pending ? "Cancelar invitación" : "Eliminar usuario";
+}
+
+function RemoveDialog({ client, member, onClose, onRefresh, onRemoved }: {
+  client: SupabaseClient;
+  member: Member;
+  onClose: () => void;
+  onRefresh: () => void;
+  onRemoved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const title = removalLabel(member);
+
+  async function confirm() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await integrationRequest<{status: string}>(client, "admin/users/remove", {
+        user_id: member.id, email: member.email, role: member.role, pending: member.pending,
+      }, AbortSignal.timeout(65000));
+      if (result.status !== "removed") throw new Error("No se pudo confirmar la eliminación. Actualiza el equipo.");
+      onRemoved();
+    } catch (e) {
+      setError(e instanceof Error && e.name === "Error" ? e.message :
+        "No se pudo confirmar la operación. Comprueba la lista antes de volver a intentarlo.");
+      setBusy(false);
+      onRefresh();
+    }
+  }
+
+  return (
+    <Dialog className="form-dialog" titleId="removal-heading" onClose={() => { if (!busy) onClose(); }}>
+      <div className="form-editor">
+        <FormHeading context="Equipo" detail="Accesos" id="removal-heading" title={title} busy={busy} onClose={onClose} />
+        <div className="form-body form-block form-stack text-sm">
+          <div className={styles.identity}>
+            <Avatar member={member} />
+            <div><strong>{member.email || member.id}</strong><small>{roleNames[member.role]}</small></div>
+          </div>
+          <p id="removal-description">
+            {member.removing
+              ? "El acceso ya está retirado. Vuelve a intentar la eliminación de la cuenta."
+              : member.pending
+                ? "El enlace dejará de funcionar. Si la persona necesita acceso, tendrás que invitarla de nuevo."
+                : "Esta persona perderá el acceso y se cerrarán sus sesiones. La eliminación de la cuenta es irreversible."}
+          </p>
+          {!member.pending && <p className={styles.hint}>
+            El equipo de administración conservará los proyectos y cotizaciones guardados. Una cuenta nueva no heredará ese historial.
+          </p>}
+          {error && <p role="alert" className={styles.error}>{error}</p>}
+        </div>
+        <footer className="form-footer">
+          <div>
+            <Button type="button" disabled={busy} onClick={onClose}>Volver</Button>
+            <Button type="button" aria-describedby="removal-description" className={styles.confirmRemoval}
+              disabled={busy} onClick={confirm}>
+              <TrashIcon aria-hidden size={18} />
+              {busy ? "Procesando…" : title}
+            </Button>
+          </div>
+        </footer>
+      </div>
+    </Dialog>
   );
 }
 

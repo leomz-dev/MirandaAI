@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function settings(page: Page, failStatus = false) {
+async function settings(page: Page, failStatus = false, failRemoval = false) {
   const admin = {id:"00000000-0000-4000-8000-000000000001", email:"lina.martinez@example.test", role:"authenticated", app_metadata:{}, user_metadata:{}};
   const members = [
     {id:admin.id, email:admin.email, role:"administrador", pending:false},
@@ -24,6 +24,21 @@ async function settings(page: Page, failStatus = false) {
       expect(invite).toEqual({email:"maria.vera@example.test",role:"asesor",delivery:"email"});
       members.push({id:"00000000-0000-4000-8000-000000000004",email:invite.email,role:invite.role,pending:true});
       return route.fulfill({json:{role:invite.role}});
+    }
+    if (path.endsWith("/admin/users/remove")) {
+      const input = route.request().postDataJSON();
+      const index = members.findIndex(member => member.id === input.user_id);
+      expect(index).toBeGreaterThan(0);
+      const {id, email, role, pending} = members[index];
+      expect(input).toEqual({ user_id: id, email, role, pending });
+      changes.push(email);
+      if (failRemoval) {
+        failRemoval = false;
+        Object.assign(members[index], {removing:true, pending:false});
+        return route.fulfill({status:503, json:{error:{code:"REMOVAL_PENDING"}}});
+      }
+      members.splice(index, 1);
+      return route.fulfill({json:{status:"removed"}});
     }
     if (path.endsWith("/admin/users/role")) {
       const {user_id, role} = route.request().postDataJSON();
@@ -183,4 +198,51 @@ test("mobile account menu supports keyboard, guide, administrator settings and r
   await expect(dialog).toHaveCount(0);
   await expect(menu).toBeHidden();
   await expect(page.getByRole("navigation",{name:"Navegación principal"}).getByRole("button",{name:"Ajustes"})).toBeVisible();
+});
+
+test("removing an account and revoking an invitation require separate explicit confirmations", async ({page},info) => {
+  const changes = await settings(page);
+  await page.getByRole("button", {name:"Gestionar equipo"}).click();
+  await expect(page.getByRole("button", {name:/Eliminar usuario .*lina/})).toHaveCount(0);
+  const remove = page.getByRole("button", {name:/Eliminar usuario .*andres/});
+  await remove.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("andres.rios@example.test");
+  await expect(dialog).toContainText("proyectos y cotizaciones");
+  await page.keyboard.press("Escape");
+  await expect(remove).toBeFocused();
+  expect(changes).toEqual([]);
+  await page.setViewportSize({width:375, height:750});
+  await remove.click();
+  await expect(dialog.getByRole("button",{name:"Eliminar usuario"})).toBeInViewport({ratio:1});
+  await page.screenshot({path:info.outputPath("remove-mobile.png")});
+  await dialog.getByRole("button",{name:"Eliminar usuario"}).click();
+  await expect(page.getByText(/Usuario eliminado/)).toBeVisible();
+  await expect(page.getByLabel("Rol de andres.rios@example.test")).toHaveCount(0);
+  await page.getByRole("button",{name:/Cancelar invitación .*sara/}).click();
+  await expect(dialog).toContainText("El enlace dejará de funcionar");
+  await dialog.getByRole("button",{name:"Volver"}).click();
+  expect(changes).toEqual(["andres.rios@example.test"]);
+  await page.getByRole("button",{name:/Cancelar invitación .*sara/}).click();
+  await dialog.getByRole("button",{name:"Cancelar invitación"}).click();
+  await expect(page.getByText(/Invitación cancelada/)).toBeVisible();
+  await expect(page.getByRole("button",{name:/Reenviar invitación/})).toHaveCount(0);
+  expect(changes).toEqual(["andres.rios@example.test","sara.perez@example.test"]);
+  await page.getByRole("button",{name:"Volver a ajustes"}).click();
+  await expect(page.getByText("1 cuenta",{exact:true})).toBeVisible();
+});
+
+test("an interrupted Auth removal keeps the account locked until a successful retry", async ({page}) => {
+  const changes=await settings(page,false,true);
+  await page.getByRole("button",{name:"Gestionar equipo"}).click();
+  await page.getByRole("button",{name:/Eliminar usuario .*andres/}).click();
+  const dialog=page.getByRole("dialog");
+  await dialog.getByRole("button",{name:"Eliminar usuario"}).click();
+  await expect(dialog.getByRole("alert")).toContainText("acceso ya está retirado");
+  await dialog.getByRole("button",{name:"Volver"}).click();
+  await expect(page.getByLabel("Rol de andres.rios@example.test")).toBeDisabled();
+  await page.getByRole("button",{name:/Reintentar eliminación .*andres/}).click();
+  await dialog.getByRole("button",{name:"Reintentar eliminación"}).click();
+  await expect(page.getByText(/Usuario eliminado/)).toBeVisible();
+  expect(changes).toHaveLength(2);
 });

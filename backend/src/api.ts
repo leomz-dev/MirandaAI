@@ -49,6 +49,7 @@ export type ApiDependencies = {
   admin?: {
     inviteUser: (actor: string, input: {email: string; role: string; delivery: string; resend?: string}) => Promise<unknown>;
     listUsers: (actor: string) => Promise<unknown>;
+    removeUser: (actor: string, target: string, email: string | null, role: string, pending: boolean) => Promise<unknown>;
     changeUserRole: (actor: string, target: string, role: string) => Promise<unknown>;
     listCatalogDrafts: (actor: string, offset: number) => Promise<unknown>;
     publishCatalogDraft: (actor: string, owner: string, productId: string, revision: number) => Promise<unknown>;
@@ -198,9 +199,9 @@ export async function handleApi(
     }
 
     // Do not infer privileges from the client, user metadata, or a cached role.
-    const access = async () => workspaceAccess(await upstream('/rest/v1/rpc/current_user_role'));
+    const permissions = workspaceAccess(await upstream('/rest/v1/rpc/current_user_role'));
+    if (!permissions.role) throw new ApiError(403, 'ACCESS_REVOKED');
     if (path[0] === 'admin') {
-      const permissions = await access();
       if (path[1] === 'workspace') {
         if (!permissions.canReadTeam) throw new ApiError(403, 'ADMIN_REQUIRED');
         if (request.method !== 'GET') throw new ApiError(405, 'METHOD_NOT_ALLOWED');
@@ -229,7 +230,7 @@ export async function handleApi(
       if (!permissions.canManageSettings) throw new ApiError(403, 'ADMIN_REQUIRED');
     }
     if ((name === 'catalog/product-drafts' || (path[0] === 'drafts' && path[1] === 'catalog_product'))
-        && !(await access()).canEditCatalog) {
+        && !permissions.canEditCatalog) {
       throw new ApiError(403, 'ADMIN_REQUIRED');
     }
 
@@ -258,6 +259,24 @@ export async function handleApi(
           throw new ApiError(error.status, error.code ?? 'ADMIN_BACKEND_UNAVAILABLE');
         }
         throw e;
+      }
+    }
+
+    if (request.method === 'POST' && name === 'admin/users/remove') {
+      if (!deps.admin) throw new ApiError(503, 'ADMIN_NOT_CONFIGURED');
+      const input = await readBody(request);
+      if (!input || !uuid(input.user_id) || typeof input.pending !== 'boolean' ||
+          (input.email !== null && typeof input.email !== 'string') ||
+          !['administrador', 'asesor'].includes(input.role)) throw new ApiError(400, 'INVALID_USER');
+      if (user.id.toLowerCase() === input.user_id.toLowerCase()) throw new ApiError(409, 'SELF_REMOVAL');
+      try {
+        return reply(await deps.admin.removeUser(user.id, input.user_id, input.email, input.role, input.pending));
+      } catch (e) {
+        const error = e as { status?: number; code?: string };
+        if (error.status && [400, 403, 404, 409, 503].includes(error.status)) {
+          throw new ApiError(error.status, error.code ?? 'ADMIN_BACKEND_UNAVAILABLE');
+        }
+        throw new ApiError(503, 'ADMIN_BACKEND_UNAVAILABLE');
       }
     }
 
@@ -440,7 +459,7 @@ export async function handleApi(
           return reply({ mode: 'published', items, next_offset: rows.length > 25 ? offset + 25 : null });
         }
         if (deps.catalogPreview) {
-          const editor = (await access()).canEditCatalog ? user.id : null;
+          const editor = permissions.canEditCatalog ? user.id : null;
           return reply(await deps.catalogPreview(q, offset, editor, filters), 200, requestId);
         }
       } catch (e) {

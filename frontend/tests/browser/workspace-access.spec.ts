@@ -352,3 +352,17 @@ test.describe("mobile navigation", () => {
     expect(end!.y + end!.height).toBeLessThanOrEqual((await nav.boundingBox())!.y+1);
   });
 });
+
+test("a removed advisor cannot resume a project from an open tab", async ({page})=>{
+  await page.goto("/?view=Proyectos");
+  await login(page,first);
+  await page.getByRole("button",{name:/Casa del río/}).click();
+  await expect(page.getByRole("heading",{name:"Medidas de Cocina"})).toBeVisible();
+  await page.route("**/rest/v1/rpc/current_user_role*", route => route.fulfill({
+    contentType:"application/json", body:"null",
+  }));
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Acceso retirado")).toBeVisible();
+  await expect(page.getByText(/Casa del río/)).toHaveCount(0);
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+});

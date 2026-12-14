@@ -50,7 +50,7 @@ test('quotation service stays closed off the approved target',()=>{
  assert.throws(()=>quotationService('https://other.supabase.co','sb_secret_test'),/QUOTATION_NOT_CONFIGURED/);
 });
 const config={url:'http://127.0.0.1:54321',key:'sb_publishable_local_test'};
-const mock=async url=>Response.json(String(url).includes('/auth/')?{id:owner}:[]);
+const mock=async url=>Response.json(String(url).endsWith('/rpc/current_user_role') ? 'asesor' : String(url).includes('/auth/')?{id:owner}:[]);
 const post=(path,body)=>new Request(`http://localhost/api/v1/${path}`,{method:'POST',headers:{Authorization:'Bearer fake-test-token','Content-Type':'application/json','Idempotency-Key':project},...(body?{body:JSON.stringify(body)}:{})});
 test('quotation endpoints require Auth and a configured engine',async()=>{
  const noAuth=new Request('http://localhost/api/v1/quotations/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project_id:project})});
@@ -134,6 +134,7 @@ test('published options use the advisor session, published COP rates and inclusi
     catalogPreview:()=>assert.fail('mixed review and published products'),
     fetcher:async(input,options)=>{
       const url=new URL(input);
+      if(url.pathname==='/rest/v1/rpc/current_user_role')return Response.json('asesor');
       if(url.pathname==='/auth/v1/user')return Response.json({id:owner});
       assert.equal(options.headers.Authorization,'Bearer fixture');
       assert.equal(url.searchParams.get('status'),'eq.published');

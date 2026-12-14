@@ -129,7 +129,7 @@ test('handleApi exposes catalog_mode in capabilities and serves catalogSearch cl
     ['catalog', 'products'],
     { url: 'http://127.0.0.1:54321', key: 'sb_publishable_test', catalogMode: 'published' },
     {
-      fetcher: async (u) => Response.json(String(u).includes('/auth/') ? { id: owner } : []),
+      fetcher: async (u) => Response.json(String(u).endsWith('/rpc/current_user_role') ? 'asesor' : String(u).includes('/auth/') ? { id: owner } : []),
       catalogSearch: async (q, offset, filters) => ({
         mode: 'published',
         q,
