@@ -2,11 +2,14 @@
 
 import { useState, type FormEvent } from "react";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { NewPasswordFields } from "./PasswordField";
+import { Button } from "./Button";
 import { BrandLogo } from "./BrandLogo";
 
 export function AcceptInvitation({ fragment }: { fragment: URLSearchParams }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [mismatch, setMismatch] = useState(false);
   const [activated, setActivated] = useState(false);
   const [verified, setVerified] = useState<SupabaseClient | null>(null);
 
@@ -16,7 +19,9 @@ export function AcceptInvitation({ fragment }: { fragment: URLSearchParams }) {
     const data = new FormData(event.currentTarget);
     const password = String(data.get("password"));
     if (password !== data.get("confirm")) {
-      setError("Las contraseñas no coinciden.");
+      setError("");
+      setMismatch(true);
+      event.currentTarget.querySelector<HTMLInputElement>("[name=confirm]")?.focus();
       return;
     }
     setBusy(true);
@@ -60,15 +65,13 @@ export function AcceptInvitation({ fragment }: { fragment: URLSearchParams }) {
     <div className="studio-access-art" aria-hidden="true" />
     <section className="studio-access-panel">
       <h1><BrandLogo /></h1>
-      {activated ? <h2>Cuenta activada</h2> : <form className="grid gap-4" onSubmit={submit}>
+      {activated ? <h2>Cuenta activada</h2> : <form className="form-stack" onSubmit={submit}>
         <h2>Activa tu cuenta</h2>
-        <label>Nueva contraseña<input className="block w-full" name="password" type="password" minLength={8} required autoComplete="new-password" /></label>
-        <label>Confirma la contraseña<input className="block w-full" name="confirm" type="password" minLength={8} required autoComplete="new-password" /></label>
-        <p className="text-sm">Usa al menos 8 caracteres.</p>
-        <button type="submit" disabled={busy} className="p-3">{busy ? "Activando…" : "Activar cuenta"}</button>
-        {error && <p role="alert">{error}</p>}
+        <NewPasswordFields mismatch={mismatch} clear={() => setMismatch(false)} />
+        {error && <p className="access-message" role="alert">{error}</p>}
+        <Button variant="primary" type="submit" disabled={busy}>{busy ? "Activando…" : "Activar cuenta"}</Button>
       </form>}
-      {!busy && <button type="button" className="mt-5 inline-block underline" onClick={() => window.location.replace("/")}>
+      {!busy && <button type="button" className="access-link mt-4" onClick={() => window.location.replace("/")}>
         Ir al inicio de sesión
       </button>}
     </section>

@@ -1,6 +1,10 @@
 'use client';
 import { useEffect, useState, type ReactNode, type FormEvent } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
+import { NewPasswordFields, PasswordField } from './PasswordField';
+import { EmailField } from './FormUI';
+import { Button } from './Button';
+import { Icon } from './Icon';
 import { BrandLogo } from './BrandLogo';
 import { AcceptInvitation } from './AcceptInvitation';
 import { getSupabase } from '../lib/supabase';
@@ -13,6 +17,7 @@ export function AuthGate({ children }: { children: (client: SupabaseClient, user
   const [recovery, setRecovery] = useState(false);
   const [forgot, setForgot] = useState(false);
   const [message, setMessage] = useState('');
+  const [mismatch, setMismatch] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -64,7 +69,12 @@ export function AuthGate({ children }: { children: (client: SupabaseClient, user
     const form = new FormData(e.currentTarget);
     const password = String(form.get('password'));
     if (password.length < 8) { setMessage('Usa una contraseña de al menos 8 caracteres.'); return; }
-    if (password !== String(form.get('confirm'))) { setMessage('Las contraseñas no coinciden.'); return; }
+    if (password !== String(form.get('confirm'))) {
+      setMessage('');
+      setMismatch(true);
+      e.currentTarget.querySelector<HTMLInputElement>('[name=confirm]')?.focus();
+      return;
+    }
     setBusy(true); setMessage('');
     try {
       const { error } = await client.auth.updateUser({ password });
@@ -77,13 +87,43 @@ export function AuthGate({ children }: { children: (client: SupabaseClient, user
   }
   if (invitation) return <AcceptInvitation fragment={invitation} />;
   if (client && user && !recovery) return <>{children(client, user)}</>;
-  return <main className="studio-access">
-    <div className="studio-access-art" aria-hidden="true" />
-    <section className="studio-access-panel">
-    <h1><BrandLogo /></h1>
-    {!ready ? <p>Cargando sesión…</p> : !client ? <p className="mt-4">El inicio de sesión está fuera de servicio. Contacta al administrador del cotizador.</p>
-      : recovery ? <form onSubmit={setNewPassword} className="mt-6 grid gap-4"><h2>Crea una contraseña</h2><label>Nueva contraseña<input required minLength={8} name="password" type="password" autoComplete="new-password" className="block w-full rounded border p-2"/></label><label>Confirma la contraseña<input required minLength={8} name="confirm" type="password" autoComplete="new-password" className="block w-full rounded border p-2"/></label><button disabled={busy} className="rounded bg-amber-300 p-3">{busy ? 'Guardando…' : 'Guardar contraseña'}</button><p className="text-sm">Usa al menos 8 caracteres.</p></form>
-      : forgot ? <form onSubmit={requestReset} className="mt-6 grid gap-4"><h2>Restablecer contraseña</h2><label>Correo<input required name="email" type="email" autoComplete="username" className="block w-full rounded border p-2"/></label><button disabled={busy} className="rounded bg-amber-300 p-3">{busy ? 'Enviando…' : 'Enviar enlace'}</button><button type="button" disabled={busy} onClick={() => { setForgot(false); setMessage(''); }} className="text-sm underline">Volver al inicio de sesión</button></form>
-      : <form onSubmit={login} className="mt-6 grid gap-4"><h2>Cotizador de proyectos</h2><label>Correo<input required name="email" type="email" autoComplete="username" className="block w-full rounded border p-2"/></label><label>Contraseña<input required name="password" type="password" autoComplete="current-password" className="block w-full rounded border p-2"/></label><button disabled={busy} className="rounded bg-amber-300 p-3">{busy ? 'Ingresando…' : 'Iniciar sesión'}</button><button type="button" disabled={busy} onClick={() => { setForgot(true); setMessage(''); }} className="text-sm underline">¿Olvidaste tu contraseña?</button></form>}
-    <p role="alert" className="mt-4">{message}</p></section></main>;
+  const title = recovery ? 'Crea una contraseña' : forgot ? 'Restablecer contraseña' : 'Cotizador de proyectos';
+  const action = recovery ? 'Guardar contraseña' : forgot ? 'Enviar enlace' : 'Iniciar sesión';
+  const pending = recovery ? 'Guardando…' : forgot ? 'Enviando…' : 'Ingresando…';
+  return (
+    <main className="studio-access">
+      <div className="studio-access-art" aria-hidden="true" />
+      <section className="studio-access-panel">
+        <h1><BrandLogo /></h1>
+        {!ready ? <p>Cargando sesión…</p> : !client ? (
+          <p>El inicio de sesión está fuera de servicio. Contacta al administrador del cotizador.</p>
+        ) : (
+          <form className="form-stack" onSubmit={recovery ? setNewPassword : forgot ? requestReset : login}>
+            <div>
+              <h2>{title}</h2>
+              {forgot && !recovery && <p>Te enviaremos un enlace para cambiar tu contraseña.</p>}
+            </div>
+            {recovery ? (
+              <NewPasswordFields mismatch={mismatch} clear={() => setMismatch(false)} />
+            ) : (
+              <>
+                <EmailField label="Correo" name="email" autoComplete="username" />
+                {!forgot && <PasswordField label="Contraseña" current />}
+              </>
+            )}
+            {message && <p className="access-message" role="alert">{message}</p>}
+            <Button variant="primary" type="submit" disabled={busy}>
+              {busy ? pending : action} {!busy && <Icon name="arrow" size={18} />}
+            </Button>
+            {!recovery && (
+              <button type="button" className="access-link" disabled={busy}
+                onClick={() => { setForgot(!forgot); setMessage(''); }}>
+                {forgot ? 'Volver al inicio de sesión' : '¿Olvidaste tu contraseña?'}
+              </button>
+            )}
+          </form>
+        )}
+      </section>
+    </main>
+  );
 }

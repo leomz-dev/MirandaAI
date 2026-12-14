@@ -22,7 +22,7 @@ export function Dialog({
     dialog.showModal();
     (
       dialog.querySelector<HTMLElement>(
-        "input:not([type=hidden]),select,textarea",
+        "input:not([type=hidden], :disabled),select:enabled,textarea:enabled",
       ) ?? dialog.querySelector<HTMLElement>("button")
     )?.focus();
     const overflow = document.body.style.overflow;

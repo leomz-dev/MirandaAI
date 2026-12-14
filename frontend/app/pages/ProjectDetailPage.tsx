@@ -5,6 +5,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Project, Visit } from "../lib/types";
 import { dateLabel, roomSelection, spaces } from "../lib/types";
+import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { roomAreas } from "../lib/room-areas";
+import { FormHeading } from "../components/FormUI";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { RoomConfigurator } from "../components/RoomConfigurator";
@@ -69,8 +72,7 @@ export function ProjectDetailPage({
           {dateLabel(project.executionDate ?? "")}
         </p>
         <details id="project-data-editor" className="mt-2">
-          <summary className="w-fit cursor-pointer py-2 text-sm font-semibold underline underline-offset-4">
-            Editar datos del proyecto
+          <summary>Editar datos del proyecto <CaretDownIcon size={16} aria-hidden />
           </summary>
           {projectEditor}
         </details>
@@ -163,8 +165,7 @@ function RoomWorkspace({
     rememberVisitPosition(positionKey,next);
     selectTool(next);
   }
-  const input =
-    "mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm focus:border-amber-600 focus:ring-2 focus:ring-amber-100";
+  const areas = roomAreas(visit);
   return (
     <div className="mt-5">
       <div
@@ -189,144 +190,85 @@ function RoomWorkspace({
           </button>
         ))}
       </div>
-      <section
-        hidden={tool !== "measures"}
-        className="rounded-xl border border-slate-200 bg-white p-4 md:p-6"
-      >
-        <h3 className="mb-4 text-lg font-bold">
-          Medidas de {visit.space || visit.name}
-        </h3>
-        <label className="block text-sm font-semibold">
-          Espacio a intervenir{" "}
-          <span className="ml-1 text-xs font-normal text-amber-700">
-            Obligatorio
-          </span>
-          <select
-            className={input}
-            value={roomSelection(visit.space)}
-            onChange={(e) => onUpdateVisit({ space: e.target.value })}
-          >
-            <option value="">{visit.space && !roomSelection(visit.space) ? "Selecciona un ambiente principal" : "Selecciona un espacio"}</option>
-            {spaces.map((space) => (
-              <option key={space}>{space}</option>
-            ))}
-          </select>
-          {visit.space && !roomSelection(visit.space) && (
-            <small className="block mt-1 text-slate-600">Ambiente guardado: {visit.space}</small>
-          )}
-        </label>
-        <div className="mt-5">
-          <p className="text-sm font-semibold">
-            Dimensiones aproximadas{" "}
-            <span className="ml-1 text-xs font-normal text-slate-400">
-              Metros
-            </span>
-          </p>
-          <div className="mt-2 grid gap-3 sm:grid-cols-3">
-            {(
-              [
-                ["Ancho", "width"],
-                ["Largo", "length"],
-                ["Altura del muro", "wallHeight"],
-              ] as const
-            ).map(([label, key]) => (
-              <label key={key} className="text-xs text-slate-500">
-                {label}
-                <span className="relative block">
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    aria-invalid={Boolean(
-                      visit[key] && Number(visit[key]) <= 0,
-                    )}
-                    aria-describedby={
-                      visit[key] && Number(visit[key]) <= 0
-                        ? `measure-${key}`
-                        : undefined
-                    }
-                    placeholder="0,00"
-                    value={visit[key]}
-                    onChange={(e) => onUpdateVisit({ [key]: e.target.value })}
-                    aria-label={`${label} del espacio en metros`}
-                    className={`${input} pr-9`}
-                  />
-                  {visit[key] && Number(visit[key]) <= 0 && (
-                    <span
-                      id={`measure-${key}`}
-                      className="block text-sm text-red-800"
-                    >
-                      La medida debe ser mayor que cero.
+      <section hidden={tool !== "measures"} className="form-panel" aria-labelledby="measures-heading">
+        <FormHeading context="Visita" detail="Medición" id="measures-heading" title={`Medidas de ${visit.space || visit.name}`}>
+          <dl className="measure-total" aria-live="polite">
+            <div><dt>Piso</dt><dd>{areas.Piso ? areas.Piso.toLocaleString("es-CO") + " m²" : "—"}</dd></div>
+            <div><dt>Muros brutos</dt><dd>{areas.Paredes ? areas.Paredes.toLocaleString("es-CO") + " m²" : "—"}</dd></div>
+          </dl>
+        </FormHeading>
+        <div className="form-block form-stack">
+          <label className="form-field">
+            Espacio a intervenir <span aria-hidden className="form-required">*</span>
+            <select
+              required
+              value={roomSelection(visit.space)}
+              onChange={(e) => onUpdateVisit({ space: e.target.value })}
+            >
+              <option value="">{visit.space && !roomSelection(visit.space) ? "Selecciona un ambiente principal" : "Selecciona un espacio"}</option>
+              {spaces.map(space => <option key={space}>{space}</option>)}
+            </select>
+            {visit.space && !roomSelection(visit.space) && (
+              <small className="form-help">Ambiente guardado · {visit.space}</small>
+            )}
+          </label>
+          <fieldset>
+            <legend className="form-subtitle"><Icon name="ruler" /> Dimensiones</legend>
+            <div className="measure-grid">
+              {([["Ancho", "width"], ["Largo", "length"], ["Altura del muro", "wallHeight"]] as const).map(([label, key]) => {
+                const invalid = visit[key] !== "" && !(Number(visit[key]) > 0);
+                return (
+                  <label key={key} className="form-field">
+                    {label}
+                    <span className="form-affix">
+                      <input type="number" inputMode="decimal" min="0.01" step="0.01"
+                        aria-invalid={invalid} aria-describedby={invalid ? `measure-${key}` : undefined}
+                        placeholder="0,00" value={visit[key]}
+                        onChange={e => onUpdateVisit({ [key]: e.target.value })}
+                        aria-label={`${label} del espacio en metros`} />
+                      <span aria-hidden>m</span>
                     </span>
-                  )}
-                  <span className="absolute right-3 top-3.5">m</span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </div>
-        <div className="my-5 border-t border-slate-100" />
-        {(
-          [
-            [
-              "Puntos hidráulicos existentes",
-              "plumbing",
-              ["Sí", "No", "Modificar"],
-            ],
-            [
-              "Estado del piso actual",
-              "floor",
-              ["Bueno", "Demoler", "Sobreponer"],
-            ],
-            [
-              "Iluminación dominante",
-              "lighting",
-              ["Natural", "Cálida", "Fría"],
-            ],
-          ] as const
-        ).map(([label, key, options]) => (
-          <fieldset key={key} className="mb-4 last:mb-0">
-            <legend className="mb-2 text-sm font-semibold">
-              {label}{" "}
-              <span className="ml-1 text-xs font-normal text-amber-700">
-                Obligatorio
-              </span>
-            </legend>
-            <div className="flex flex-wrap gap-2">
-              {options.map((option) => (
-                <button
-                  type="button"
-                  key={option}
-                  aria-pressed={visit[key] === option}
-                  onClick={() => onUpdateVisit({ [key]: option })}
-                  className={`rounded-lg border px-3 py-2 text-sm ${visit[key] === option ? "border-amber-500 bg-amber-50 font-semibold text-slate-900" : "border-slate-200 text-slate-600 hover:border-amber-300"}`}
-                >
-                  {option}
-                </button>
-              ))}
+                    {invalid && <span id={`measure-${key}`} className="form-error">La medida debe ser mayor que cero.</span>}
+                  </label>
+                );
+              })}
             </div>
+            <p className="form-help">Usamos estas medidas para calcular el piso y los cuatro muros sin descontar puertas ni ventanas.</p>
           </fieldset>
-        ))}
-
-        <Button
-          onClick={() => {
+        </div>
+        <div className="form-block">
+          <h3 className="form-subtitle"><Icon name="room" /> Condiciones del espacio</h3>
+          {([
+            ["Puntos hidráulicos existentes", "plumbing", ["Sí", "No", "Modificar"]],
+            ["Estado del piso actual", "floor", ["Bueno", "Demoler", "Sobreponer"]],
+            ["Iluminación dominante", "lighting", ["Natural", "Cálida", "Fría"]],
+          ] as const).map(([label, key, options]) => (
+            <fieldset key={key} className="measure-options">
+              <legend className="form-caption">{label} <span aria-hidden className="form-required">*</span></legend>
+              <div>
+                {options.map(option => (
+                  <button type="button" key={option} aria-pressed={visit[key] === option}
+                    onClick={() => onUpdateVisit({ [key]: option })}>
+                    {visit[key] === option && <Icon name="check" size={16} />}{option}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          ))}
+          <p className="form-help"><span className="form-required">*</span> Datos necesarios para completar la visita.</p>
+        </div>
+        <footer className="form-footer">
+          <Button variant="primary" onClick={() => {
             setTool("materials");
             requestAnimationFrame(() =>
               document.getElementById("room-materials-heading")?.focus(),
             );
-          }}
-          variant="primary"
-          className="mt-5"
-        >
-          Continuar con foto y materiales <Icon name="arrow" size={16} />
-        </Button>
+          }}>
+            Continuar con foto y materiales <Icon name="arrow" size={16} />
+          </Button>
+        </footer>
       </section>
       <div hidden={tool !== "materials"}>
-        {tool === "materials" && Number(visit.width)>0 && Number(visit.length)>0 && <div className="visit-area">
-          <Icon name="ruler"/><strong>{visit.space || visit.name}</strong>
-          <span>Piso · {(Number(visit.width)*Number(visit.length)).toLocaleString("es-CO")} m²</span>
-          {Number(visit.wallHeight)>0 && <span>Cuatro muros · {(2*(Number(visit.width)+Number(visit.length))*Number(visit.wallHeight)).toLocaleString("es-CO")} m² brutos</span>}
-        </div>}
         <RoomConfigurator
           visible={tool === "materials"}
           client={client}

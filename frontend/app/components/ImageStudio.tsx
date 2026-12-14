@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Project, Visit } from "../lib/types";
 import { useCloudDraft } from "../lib/useCloudDraft";
+import { FormHeading, PhotoInput } from "./FormUI";
+import { Button } from "./Button";
+import { Icon } from "./Icon";
 import { integrationRequest } from "../lib/integration";
 type Reference = {
   name: string;
@@ -141,135 +144,118 @@ export function ImageStudio({
   }
   return (
     <section
-      className="rounded-xl border border-slate-200 bg-white p-4 md:p-6"
+      className="form-panel"
       aria-label="Estudio de imágenes IA"
     >
-      <h2 className="text-xl font-bold">Prepara las imágenes para IA</h2>
-      <p className="mt-2 text-sm text-slate-600">
-        Instrucciones y referencias privadas con guardado automático en
-        Supabase. No se envían al proveedor de IA.
-      </p>
-      {!visit.revision && (
-        <p className="status-note mt-4">
-          Esperando el guardado automático del ambiente para habilitar su
-          preparación.
+      <FormHeading id="image-heading" context="Visita" detail="Visualización" title="Prepara las imágenes para IA">
+        <span className="form-status"><Icon name="image" size={19} /> {references.length} de 6 referencias</span>
+      </FormHeading>
+      <div className="form-block">
+        <p className="text-sm text-slate-600">
+          Las fotos e instrucciones se guardan de forma privada. Aún no se envían al proveedor de IA.
         </p>
-      )}
-      <div className="mt-5 grid gap-6 lg:grid-cols-2">
-        <div>
-          <h3 className="font-semibold">Referencias visuales privadas</h3>
-          <p className="mt-2 text-sm text-slate-600">
-            Hasta 6 imágenes JPG/PNG de 12 MB. Espera a que termine la carga
-            antes de salir.
+        {!visit.revision && (
+          <p className="status-note mt-4">
+            Esperando el guardado automático del ambiente para habilitar su
+            preparación.
           </p>
-          <label className="mt-3 block rounded-lg border border-dashed p-3">
-            Elegir referencias
-            <input
-              type="file"
-              multiple
-              accept="image/jpeg,image/png"
-              disabled={busy || cloud.loading || !visit.revision}
-              onChange={(e) => {
+        )}
+        <div className="mt-5 grid gap-6 lg:grid-cols-2">
+          <div className="min-w-0">
+            <h3 className="form-caption mb-1.5">Referencias visuales privadas</h3>
+            <PhotoInput label="Elegir referencias" hint="Hasta 6 imágenes JPG o PNG de 12 MB cada una"
+              multiple disabled={busy || cloud.loading || !visit.revision}
+              onChange={e => {
                 void add(e.target.files);
                 e.target.value = "";
-              }}
-              className="mt-2 block w-full text-sm"
-            />
-          </label>
-          <div className="mt-3 grid grid-cols-3 gap-3">
-            {references.map((r, i) => (
-              <figure key={r.photo_key}>
-                {previews[r.photo_key] || cloud.assets[r.photo_key] ? (
-                  <img
-                    src={previews[r.photo_key] || cloud.assets[r.photo_key]}
-                    alt={r.name}
-                    className="h-24 w-full rounded object-contain"
-                  />
-                ) : (
-                  <p className="text-sm">Referencia privada guardada</p>
-                )}
-                <figcaption className="truncate text-xs">{r.name}</figcaption>
-                <button
-                  onClick={() =>
-                    cloud.setValue((v) => ({
-                      ...v,
-                      references: v.references.filter((_, j) => j !== i),
-                    }))
-                  }
-                  className="text-sm underline"
-                >
-                  Quitar
-                </button>
-              </figure>
-            ))}
-          </div>
-        </div>
-        <div>
-          <label className="font-semibold">
-            Instrucciones de intervención
-            <textarea
-              aria-label="Instrucciones de intervención"
-              disabled={cloud.loading}
-              value={instructions}
-              maxLength={2000}
-              onChange={(e) =>
-                cloud.setValue((v) => ({ ...v, instructions: e.target.value }))
-              }
-              className="mt-3 block min-h-36 w-full rounded-lg border p-3 text-sm font-normal"
-            />
-          </label>
-          <p className="mt-2 text-xs text-slate-600">
-            {instructions.length}/2000
-          </p>
-          <p role="status" className="status-note mt-4">
-            {cloud.message}
-          </p>
-          {message && (
-            <p role="status" className="status-note mt-3">
-              {message}
-            </p>
-          )}
-          {cloud.conflicted && (
-            <div role="alert" className="mt-3 space-y-2 text-sm">
-              <p>
-                Hay otra revisión en Supabase. El borrador local está
-                conservado.
-              </p>
-              <button
-                className="rounded border p-2"
-                onClick={() => void cloud.resolve(true)}
-              >
-                Conservar mi edición sobre la última revisión
-              </button>
-              <button
-                className="rounded border p-2"
-                onClick={() => void cloud.resolve(false)}
-              >
-                Usar última versión de Supabase
-              </button>
+              }} />
+            <div className="mt-3 grid grid-cols-3 gap-3">
+              {references.map((r, i) => (
+                <figure className="min-w-0" key={r.photo_key}>
+                  {previews[r.photo_key] || cloud.assets[r.photo_key] ? (
+                    <img
+                      src={previews[r.photo_key] || cloud.assets[r.photo_key]}
+                      alt={r.name}
+                      className="h-24 w-full rounded object-contain"
+                    />
+                  ) : (
+                    <p className="text-sm">Referencia privada guardada</p>
+                  )}
+                  <figcaption className="truncate text-xs">{r.name}</figcaption>
+                  <button
+                    onClick={() =>
+                      cloud.setValue((v) => ({
+                        ...v,
+                        references: v.references.filter((_, j) => j !== i),
+                      }))
+                    }
+                    className="text-sm underline" aria-label={`Quitar referencia ${i + 1}`}
+                  >
+                    Quitar
+                  </button>
+                </figure>
+              ))}
             </div>
-          )}
-          <div className="mt-4 flex flex-wrap gap-2">
+          </div>
+          <div>
+            <label className="form-field">
+              Instrucciones de intervención
+              <textarea
+                aria-label="Instrucciones de intervención"
+                disabled={cloud.loading}
+                value={instructions}
+                maxLength={2000}
+                onChange={(e) =>
+                  cloud.setValue((v) => ({ ...v, instructions: e.target.value }))
+                }
+                placeholder="Ej. Conserva la distribución y cambia el piso por el acabado elegido."
+                aria-describedby="image-limit"
+              />
+            </label>
+            <p className="form-help text-right" id="image-limit">
+              {instructions.length}/2000
+            </p>
+          </div>
+        </div>
+        <p role="status" className="status-note mt-4">
+          {cloud.message}
+        </p>
+        {message && (
+          <p role="status" className="status-note mt-3">
+            {message}
+          </p>
+        )}
+        {cloud.conflicted && (
+          <div role="alert" className="mt-3 space-y-2 text-sm">
+            <p>
+              Hay otra revisión en Supabase. El borrador local está
+              conservado.
+            </p>
             <button
-              className="rounded-lg border p-3 text-sm"
-              onClick={() => void cloud.save()}
-              disabled={cloud.loading || cloud.saving || !cloud.dirty}
+              className="rounded border p-2"
+              onClick={() => void cloud.resolve(true)}
             >
-              Guardar preparación ahora
+              Conservar mi edición sobre la última revisión
             </button>
             <button
-              className="rounded-lg border p-3 text-sm"
-              onClick={download}
+              className="rounded border p-2"
+              onClick={() => void cloud.resolve(false)}
             >
-              Exportar preparación
+              Usar última versión de Supabase
             </button>
           </div>
-          <p className="mt-4 text-sm text-slate-600">
-            Generación aún no habilitada: falta proveedor y aprobación de
-            referencias y presupuesto.
-          </p>
-        </div>
+        )}
       </div>
+      <footer className="form-footer">
+        <p>La generación de imágenes aún no está habilitada.</p>
+        <div>
+          <Button onClick={download}>Exportar preparación</Button>
+          <Button variant="primary" onClick={() => void cloud.save()}
+            disabled={cloud.loading || cloud.saving || !cloud.dirty}>
+            {cloud.saving ? "Guardando…" : "Guardar preparación ahora"}
+          </Button>
+        </div>
+      </footer>
     </section>
   );
 }

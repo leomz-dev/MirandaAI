@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { DirectoryProject } from "../lib/teamDirectory";
 import { OwnerFilter } from "../components/OwnerFilter";
 import { measureStatus } from "../lib/visit-position";
+import { SearchField } from "../components/FormUI";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 
@@ -41,19 +42,11 @@ export function ProjectsPage({
           Nuevo proyecto
         </Button>
       </div>
-      <div className="mt-7 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
-        <label className="flex min-w-0 flex-1 items-center gap-2 px-2 text-slate-400">
-          <Icon name="search" size={18} />
-          <input
-            aria-label="Buscar proyectos"
-            placeholder={team ? "Buscar proyecto, cliente, ciudad o asesor" : "Buscar por proyecto, cliente o ciudad"}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="min-w-0 flex-1 py-2 text-sm text-slate-800 outline-none placeholder:text-slate-400"
-          />
-        </label>
+      <div className="directory-filters mt-7">
+        <SearchField label="Buscar proyectos" placeholder={team ? "Proyecto, cliente, ciudad o asesor" : "Proyecto, cliente o ciudad"}
+          value={query} onChange={e => setQuery(e.target.value)} />
         {team && <OwnerFilter owners={owners} value={selected} onChange={setResponsible} />}
-        <span className="px-2 text-xs text-slate-500">
+        <span role="status">
           {visible.length} {visible.length === 1 ? "proyecto" : "proyectos"}
         </span>
       </div>

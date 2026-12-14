@@ -6,9 +6,9 @@ export function OwnerFilter({ owners, value, onChange }: {
   onChange: (id: string) => void;
 }) {
   return (
-    <label className="flex min-w-0 items-center gap-2 px-2 text-sm text-slate-600">
+    <label className="form-field">
       Responsable
-      <select aria-label="Filtrar por responsable" className="min-h-11 min-w-0 max-w-56 rounded-lg border border-slate-300 bg-white px-2 text-slate-900"
+      <select aria-label="Filtrar por responsable"
         value={value} onChange={event => onChange(event.target.value)}>
         <option value="">Todo el equipo</option>
         {Array.from(owners).sort((a,b) => a[1].localeCompare(b[1])).map(([id,label]) =>

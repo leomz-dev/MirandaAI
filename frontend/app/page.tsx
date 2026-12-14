@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { CloudCheckIcon } from "@phosphor-icons/react/dist/csr/CloudCheck";
 import { AppShell, Toast } from "./components/AppShell";
-import { CreateProjectModal } from "./components/CreateProjectModal";
+import { CreateProjectModal, ProjectFields } from "./components/CreateProjectModal";
 import { DashboardPage } from "./pages/DashboardPage";
 import { CatalogPage } from "./pages/CatalogPage";
 import { QuotesPage } from "./pages/QuotesPage";
@@ -16,7 +16,6 @@ import { useTeamDirectory } from "./lib/teamDirectory";
 import { TeamProjectPage } from "./pages/TeamProjectPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import {
-  cities,
   emptyVisit,
   type Project,
   type View,
@@ -372,7 +371,7 @@ function Workspace({ client, user }: { client: SupabaseClient; user: User }) {
                 Actualizar proyectos
               </Button>
               {drafts.recoveries.length > 0 && (
-                <label className="grid gap-1 text-sm">
+                <label className="form-field">
                   Recuperar respaldo de otra pestaña
                   <select
                     defaultValue=""
@@ -381,7 +380,6 @@ function Workspace({ client, user }: { client: SupabaseClient; user: User }) {
                       if (e.target.value) drafts.recover(e.target.value);
                       e.target.value = "";
                     }}
-                    className="w-full rounded-lg border border-slate-300 p-2"
                   >
                     <option value="">Seleccionar respaldo</option>
                     {drafts.recoveries.map((key, i) => (
@@ -543,88 +541,14 @@ function Workspace({ client, user }: { client: SupabaseClient; user: User }) {
             onUpdateVisit={updateVisit}
             persistence={persistence}
             projectEditor={
-              <section
-                className="grid gap-4 pt-3 sm:grid-cols-2 xl:grid-cols-3"
-                aria-label="Editar proyecto"
-              >
-                {(
-                  ["name", "client", "city", "date", "executionDate"] as const
-                ).map((field, index) => {
-                  const value = String(project[field] ?? "");
-                  const invalid = field !== "executionDate" && !value.trim();
-                  const onChange = (next: string) =>
-                    setProjects((old) =>
-                      old.map((p) =>
-                        p.id === project.id
-                          ? { ...p, [field]: next, updatedAt: new Date().toISOString(), dirty: true }
-                          : p,
-                      ),
-                    );
-                  return (
-                    <label key={field} className="text-sm">
-                      {
-                        [
-                          "Nombre",
-                          "Cliente",
-                          "Ciudad",
-                          "Fecha de visita",
-                          "Fecha prevista de ejecución",
-                        ][index]
-                      }
-                      {field === "city" ? (
-                        <select
-                          required
-                          aria-invalid={invalid}
-                          aria-describedby={
-                            invalid ? `project-${field}` : undefined
-                          }
-                          className="mt-1 block w-full rounded border p-2"
-                          value={value}
-                          onChange={(e) => onChange(e.target.value)}
-                        >
-                          <option value="" disabled>
-                            Selecciona una ciudad
-                          </option>
-                          {[
-                            ...new Set([
-                              ...(project.city ? [project.city] : []),
-                              ...cities,
-                            ]),
-                          ].map((city) => (
-                            <option key={city} value={city}>
-                              {city}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          id={`edit-project-${field}`}
-                          required={field !== "executionDate"}
-                          aria-invalid={invalid}
-                          aria-describedby={
-                            invalid ? `project-${field}` : undefined
-                          }
-                          className="mt-1 block w-full rounded border p-2"
-                          type={
-                            field === "date" || field === "executionDate"
-                              ? "date"
-                              : "text"
-                          }
-                          value={value}
-                          onChange={(e) => onChange(e.target.value)}
-                        />
-                      )}
-                      {invalid && (
-                        <span
-                          id={`project-${field}`}
-                          className="mt-1 block text-sm text-red-800"
-                        >
-                          Completa este campo.
-                        </span>
-                      )}
-                    </label>
-                  );
-                })}
+              <section className="form-panel mt-3" aria-label="Editar proyecto">
+                <ProjectFields values={project} onChange={(field, value) => {
+                  setProjects(old => old.map(p =>
+                    p.id === project.id
+                      ? { ...p, [field]: value, updatedAt: new Date().toISOString(), dirty: true }
+                      : p,
+                  ));
+                }} />
               </section>
             }
           />

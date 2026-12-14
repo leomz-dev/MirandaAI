@@ -4,13 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { EnvelopeSimpleIcon } from "@phosphor-icons/react/dist/csr/EnvelopeSimple";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
-import { UserSwitchIcon } from "@phosphor-icons/react/dist/csr/UserSwitch";
-import { UserPlusIcon } from "@phosphor-icons/react/dist/csr/UserPlus";
 import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
-import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
 import { integrationRequest } from "../lib/integration";
 import type { WorkspaceRole as Role } from "../../../backend/src/access";
 import { Dialog } from "./Dialog";
+import { EmailField, FormHeading, SearchField } from "./FormUI";
 import { Icon } from "./Icon";
 import { Button } from "./Button";
 import styles from "../pages/settings.module.css";
@@ -53,17 +51,16 @@ export function TeamSettings({ client, userId, members, loading, onRefresh, onCh
   return (
     <section className={styles.directory} aria-label="Personas del equipo">
       <div className={styles.tools}>
-        <div className={styles.search}>
-          <Icon name="search" />
-          <input type="search" aria-label="Buscar por correo" placeholder="Buscar por correo" value={search}
-            onChange={e => setSearch(e.target.value)} />
-        </div>
-        <select aria-label="Filtrar equipo" value={filter} onChange={e => setFilter(e.target.value)}>
-          <option value="">Todo el equipo{members && " (" + members.length + ")"}</option>
-          <option value="administrador">Administradores</option>
-          <option value="asesor">Asesores</option>
-          <option value="pending">Invitaciones pendientes</option>
-        </select>
+        <SearchField label="Buscar por correo" placeholder="nombre@empresa.com" value={search}
+          onChange={e => setSearch(e.target.value)} />
+        <label className="form-field">Filtrar equipo
+          <select aria-label="Filtrar equipo" value={filter} onChange={e => setFilter(e.target.value)}>
+            <option value="">Todo el equipo{members && " (" + members.length + ")"}</option>
+            <option value="administrador">Administradores</option>
+            <option value="asesor">Asesores</option>
+            <option value="pending">Invitaciones pendientes</option>
+          </select>
+        </label>
         <button type="button" className={styles.refresh} aria-label="Actualizar equipo" title="Actualizar equipo"
           disabled={loading} onClick={onRefresh}>
           <ArrowClockwiseIcon aria-hidden="true" size={20} />
@@ -100,7 +97,7 @@ export function TeamSettings({ client, userId, members, loading, onRefresh, onCh
               </div>
               <label className={styles.role}>
                 <span>Rol</span>
-                <select aria-label={"Rol de " + (member.email || member.id)} value={member.role} disabled={loading}
+                <select className="form-control" aria-label={"Rol de " + (member.email || member.id)} value={member.role} disabled={loading}
                   onChange={e => {
                     const next = e.target.value as Role;
                     if (next === member.role) return;
@@ -151,16 +148,20 @@ function RoleDialog({ client, change: { member, next }, self, onClose, onSaved }
     }
   }
   return (
-    <Dialog titleId="role-heading" onClose={() => { if (!busy) onClose(); }}>
-      <div className={styles.dialog}>
-        <h2 id="role-heading"><UserSwitchIcon size={26} weight="duotone" aria-hidden="true" /> Cambiar rol</h2>
-        <p>Vas a cambiar el rol de <strong>{member.email || "esta cuenta"}</strong> de {roleNames[member.role]} a <strong>{roleNames[next]}</strong>.</p>
-        <p className={styles.hint}>{self ? "Perderás el acceso a Ajustes y a los proyectos del resto del equipo." : permissions[next]}</p>
-        {error && <p className={styles.error} role="alert">{error}</p>}
-        <div className={styles.actions}>
-          <Button disabled={busy} onClick={onClose}>Cancelar</Button>
-          <Button variant="primary" disabled={busy} onClick={confirm}>{busy ? "Guardando…" : "Confirmar cambio"}</Button>
+    <Dialog className="form-dialog" titleId="role-heading" onClose={() => { if (!busy) onClose(); }}>
+      <div className="form-editor">
+        <FormHeading context="Equipo" detail="Permisos" id="role-heading" title="Cambiar rol" onClose={onClose} busy={busy} />
+        <div className="form-body form-block form-stack text-sm">
+          <p>Vas a cambiar el rol de <strong>{member.email || "esta cuenta"}</strong> de {roleNames[member.role]} a <strong>{roleNames[next]}</strong>.</p>
+          <p className={styles.hint}>{self ? "Perderás el acceso a Ajustes y a los proyectos del resto del equipo." : permissions[next]}</p>
+          {error && <p className={styles.error} role="alert">{error}</p>}
         </div>
+        <footer className="form-footer">
+          <div>
+            <Button disabled={busy} onClick={onClose}>Cancelar</Button>
+            <Button variant="primary" disabled={busy} onClick={confirm}>{busy ? "Guardando…" : "Confirmar cambio"}</Button>
+          </div>
+        </footer>
       </div>
     </Dialog>
   );
@@ -208,65 +209,62 @@ export function InviteDialog({ client, member, onClose, onCreated }: {
 
   const title = link ? "Enlace de activación" : member ? "Reenviar invitación" : "Crear usuario";
   return (
-    <Dialog titleId="invite-heading" onClose={() => { if (!busy) onClose(); }}>
-      <div className={styles.dialog}>
-        <h2 id="invite-heading">
-          {link ? <LinkSimpleIcon size={26} aria-hidden="true" /> :
-            <UserPlusIcon size={26} weight="duotone" aria-hidden="true" />}
-          {title}
-        </h2>
-        {link ? <>
-          <p>Comparte este enlace de un solo uso únicamente con <strong>{email}</strong>.</p>
-          {["localhost", "127.0.0.1"].includes(window.location.hostname) &&
-            <p className={styles.hint}>Esta dirección local solo funciona en este equipo.</p>}
-          <input readOnly aria-label="Enlace de activación" value={link}
-            ref={linkInput}
-            onFocus={e => e.target.select()} />
-          {error && <p role="alert" className={styles.error}>{error}</p>}
-          <div className={styles.actions}>
-            <Button onClick={onClose}>Cerrar</Button>
-            <Button variant="primary" onClick={async () => {
-              try { await navigator.clipboard.writeText(link); setCopied(true); setError(""); }
-              catch { setError("Selecciona el enlace y cópialo manualmente."); }
-            }}>
-              <CopyIcon size={18} aria-hidden="true" /> <span aria-live="polite">{copied ? "Copiado" : "Copiar enlace"}</span>
-            </Button>
-          </div>
-        </> : (
-          <form onSubmit={submit}>
-            <label>Correo electrónico
-              <input required type="email" maxLength={254} autoComplete="off" value={email}
-                disabled={busy || !!member} placeholder="nombre@empresa.com" onChange={e => setEmail(e.target.value)} />
+    <Dialog className="form-dialog" titleId="invite-heading" onClose={() => { if (!busy) onClose(); }}>
+      <form className="form-editor" onSubmit={link ? e => e.preventDefault() : submit}>
+        <FormHeading context="Equipo" detail={link ? "Enlace" : "Invitación"} id="invite-heading"
+          title={title} onClose={onClose} closeLabel="Cerrar invitación" busy={busy} />
+        <div className="form-body form-block form-stack text-sm">
+          {link ? <>
+            <p>Comparte este enlace de un solo uso únicamente con <strong>{email}</strong>.</p>
+            <label className="form-field">
+              Enlace de activación
+              <input readOnly value={link} ref={linkInput} onFocus={e => e.target.select()} />
             </label>
+            {["localhost", "127.0.0.1"].includes(window.location.hostname) &&
+              <p className={styles.hint}>Esta dirección local solo funciona en este equipo.</p>}
+          </> : <>
+            <EmailField label="Correo electrónico" maxLength={254} autoComplete="off" value={email}
+              disabled={busy || !!member} onChange={e => setEmail(e.target.value)} />
             <div>
-              <label>Rol del usuario
+              <label className="form-field">Rol del usuario
                 <select disabled={busy || !!member} value={role} aria-describedby="role-details"
                   onChange={e => setRole(e.target.value as Role)}>
                   <option value="asesor">Asesor</option>
                   <option value="administrador">Administrador</option>
                 </select>
               </label>
-              <p id="role-details" aria-live="polite">{permissions[role]}</p>
+              <p id="role-details" className="form-help" aria-live="polite">{permissions[role]}</p>
             </div>
             <div>
-              <label>Activación de la cuenta
+              <label className="form-field">Activación de la cuenta
                 <select disabled={busy} value={delivery} aria-describedby="activation-details" onChange={e => setDelivery(e.target.value)}>
                   <option value="email">Enviar invitación por correo</option>
                   <option value="link">Generar enlace para compartir</option>
                 </select>
               </label>
-              <p id="activation-details">La persona creará su contraseña al abrir el enlace.{member && " El nuevo enlace reemplazará al anterior."}</p>
+              <p className="form-help" id="activation-details">La persona creará su contraseña al abrir el enlace.{member && " El nuevo enlace reemplazará al anterior."}</p>
             </div>
-            {error && <p role="alert" className={styles.error}>{error}</p>}
-            <div className={styles.actions}>
-              <Button type="button" disabled={busy} onClick={onClose}>Cancelar</Button>
+          </>}
+          {error && <p role="alert" className={styles.error}>{error}</p>}
+        </div>
+        <footer className="form-footer">
+          <div>
+            <Button type="button" disabled={busy} onClick={onClose}>{link ? "Cerrar" : "Cancelar"}</Button>
+            {link ? (
+              <Button type="button" variant="primary" onClick={async () => {
+                try { await navigator.clipboard.writeText(link); setCopied(true); setError(""); }
+                catch { setError("Selecciona el enlace y cópialo manualmente."); }
+              }}>
+                <CopyIcon size={18} aria-hidden="true" /> <span aria-live="polite">{copied ? "Copiado" : "Copiar enlace"}</span>
+              </Button>
+            ) : (
               <Button type="submit" disabled={busy} variant="primary">
                 {busy ? "Procesando…" : delivery === "email" ? "Enviar invitación" : "Generar enlace"}
               </Button>
-            </div>
-          </form>
-        )}
-      </div>
+            )}
+          </div>
+        </footer>
+      </form>
     </Dialog>
   );
 }

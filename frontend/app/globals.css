@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./forms.css";
 
 /* Superficies cálidas de Miranda, ajustadas durante la revisión UI/UX. */
 @theme {
@@ -170,11 +171,11 @@ fieldset {
   font-family: Montserrat, Arial, sans-serif;
 }
 .brand-logo { width: 5rem; height: auto; }
-.brand-primary, .studio-access-panel button:not([type=button]) {
+.brand-primary {
   background: var(--brand-action); color: #081827; border-radius: 5px;
   font-weight: 700; letter-spacing: .025em; text-transform: uppercase; font-size: .82rem;
 }
-.brand-primary:hover, .studio-access-panel button:not([type=button]):hover { background: #ffcd5a; }
+.brand-primary:hover { background: #ffcd5a; }
 .studio-sidebar { background: var(--brand-navy); color: #fff; border-color: #253748; }
 .studio-sidebar :focus-visible, .studio-access-panel :focus-visible, .studio-hero :focus-visible { outline-color: #ffd769; }
 .studio-sidebar nav button { font-weight: 600; }
@@ -322,9 +323,7 @@ fieldset {
   .studio-access-art { align-self: stretch; background: linear-gradient(0deg,#08182780,transparent), url('/studio/hero.webp') center / cover; }
   .studio-access-panel { width: min(100%, 34rem); padding: clamp(1.5rem,4vw,3.5rem); margin: auto; color: white; }
   .studio-access-panel h1 { margin-bottom: 2rem; }
-  .studio-access-panel form h2 { font-size: clamp(2rem,3vw,3rem); color: white; margin-bottom: .5rem; }
-  .studio-access-panel label { font-size: .9rem; font-weight: 600; }
-  .studio-access-panel input { margin-top: .35rem; padding: .75rem; border: 1px solid #97a8b7; border-radius: 5px; background: white; color: var(--brand-navy); }
+  .studio-access .studio-access-panel h2 { font-size: clamp(1.875rem,3vw,2.625rem); color: white; margin-bottom: .5rem; }
   .studio-access-panel button:disabled { opacity: .65; }
 }
 @media screen and (min-width: 72rem) {
@@ -405,11 +404,10 @@ fieldset {
 .quote-list li { display:grid; align-items:center; gap:1rem; grid-template-columns:auto minmax(10rem,2fr) minmax(8rem,1fr) minmax(6rem,.8fr) auto; padding:1rem 1.25rem; }
 .quote-list li+li { border-top:1px solid #e0e5e7; }
 .quote-list strong,.quote-list small { display:block; overflow-wrap:anywhere; }
-.quote-list small,.quote-conditions small { font-size:.8rem; color:#506574; }
+.quote-list small { font-size:.8rem; color:#506574; }
 .quote-symbol { display:grid;place-items:center;width:44px;height:44px;background:#fbf2d9;border-radius:10px;color:#604a18; }
 .quote-empty { padding:3rem 1rem;text-align:center; }.quote-empty svg {margin:0 auto .8rem;}
-.quote-feedback,.quote-conditions,.quote-scope { padding:1rem; margin-top:1rem;border-radius:10px;background:#f4f6f7; }
-.quote-conditions summary { cursor:pointer; min-height:44px;align-content:center;font-weight:650; }.quote-conditions small {margin-left:.5rem;}
+.quote-feedback { padding:1rem; margin-top:1rem;border-radius:10px;background:#f4f6f7; }
 .quote-scope h3,.quote-empty h2 { font-weight:700; }
 .quote-scope ul { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }.quote-scope button { display:flex; align-items:center; gap:8px; min-height:44px;padding:8px 12px;border:1px solid #bac8d1;border-radius:6px;background:white; }
 .quote-logo { height:48px;background:#091a28;padding:6px 10px;border-radius:4px;margin-bottom:12px; }
@@ -419,7 +417,6 @@ fieldset {
 
 .project-directory {max-width:88rem;margin:auto;padding:clamp(1rem,3vw,3rem);}
 .project-directory h1 {letter-spacing:-.045em;}
-.project-directory label:focus-within {outline:2px solid #95691c;outline-offset:2px;border-radius:6px;}
 .project-line,.project-columns {display:grid;grid-template-columns:minmax(12rem,2fr) minmax(10rem,1fr) minmax(8rem,1fr) auto;align-items:center;gap:1.2rem;padding:1rem 1.25rem;}
 .project-columns {background:#eef2f3;font-size:.76rem;font-weight:700;color:#425667;}
 .project-line {width:100%;text-align:left;background:white;border-top:1px solid #e1e7ea;color:#10283a;}
@@ -453,13 +450,12 @@ section[data-quiet=true][aria-label="Persistencia del borrador"] p[role=status] 
   .quote-switch button { flex: 1; padding-inline: .5rem; font-size: .875rem; }
 }
 
-.material-types,.material-context,.material-search {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:14px 0;}
-.material-types button,.material-context button,.material-search button,.material-choice>button,.material-compare button {min-height:44px;padding:8px 14px;border:1px solid #bfccd3;border-radius:8px;font-size:.86rem;font-weight:600;background:white;}
+.material-search {margin:14px 0;}
+.material-types,.material-context {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:14px 0;}
+.material-types button,.material-context button,.material-choice>button,.material-compare button {min-height:44px;padding:8px 14px;border:1px solid #bfccd3;border-radius:8px;font-size:.86rem;font-weight:600;background:white;}
 .material-types [aria-pressed=true],.material-choice>[aria-pressed=true]{background:#112a3a;color:white;}
 .material-choice>button:disabled{opacity:.5;}
 .material-context,.material-compare {background:#f2f5f6;padding:14px;border-radius:10px;}
-.material-context select,.material-search input,.material-quantity input {background:white;border:1px solid #a6b7c1;border-radius:6px;min-height:44px;padding:8px 12px;max-width:100%;}
-.material-search {align-items:end;}.material-search label{flex:1 1 12rem;}.material-search input,.material-quantity input{display:block;width:100%;margin-top:4px;}
 .material-line {border:1px solid #ccd7de;border-radius:8px;padding:8px 12px;}
 .material-line summary,.material-photo summary {cursor:pointer;min-height:44px;align-content:center;}
 .material-line summary span {float:right;text-decoration:underline;}.material-photo summary{display:flex;align-items:center;gap:8px;width:fit-content;font-size:.85rem;}

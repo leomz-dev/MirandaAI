@@ -48,7 +48,14 @@ test("admin creates an invitation and the recipient sets a password with isolate
   await page.goto("about:blank");
   await page.goto(link);
   await page.getByLabel("Nueva contraseña").fill("example-password");
-  await page.getByLabel("Confirma la contraseña").fill("example-password");
+  const confirm = page.getByLabel("Confirma la contraseña");
+  await confirm.fill("different-value");
+  await page.getByRole("button",{name:"Activar cuenta"}).click();
+  await expect(confirm).toBeFocused();
+  await expect(confirm).toHaveAccessibleDescription("Las contraseñas no coinciden.");
+  expect(changed).toBe(false);
+  await confirm.fill("example-password");
+  await expect(confirm).toHaveAttribute("aria-invalid", "false");
   await page.getByRole("button",{name:"Activar cuenta"}).click();
   await expect(page.getByText("Cuenta activada")).toBeVisible();
   expect(changed).toBe(true);

@@ -202,6 +202,95 @@ test("advisors can use a published floor and the saved dimensions of their own v
   await expect(page.getByText(/Configuración confirmada en servidor/)).toBeVisible({timeout:10000});
 });
 
+test("project form keeps input and focuses linked errors on narrow screens", async ({ page }, info) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("/?view=Proyectos");
+  const email = page.getByLabel("Correo", { exact: true });
+  await email.fill("correo-incompleto");
+  await email.press("Tab");
+  await expect(email).toHaveAttribute("aria-invalid", "true");
+  await email.fill(first.user.email);
+  await expect(email).toHaveAttribute("aria-invalid", "false");
+  await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
+  await expect(email).toHaveValue(first.user.email);
+  await page.getByRole("button", { name: "Volver al inicio de sesión" }).click();
+  await page.getByRole("button", { name: "Mostrar contraseña" }).click();
+  await expect(page.getByLabel("Contraseña", { exact: true })).toHaveAttribute("type", "text");
+  await page.getByRole("button", { name: "Ocultar contraseña" }).click();
+  await login(page, first);
+  await page.getByRole("button", { name: /Nuevo proyecto/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Crear proyecto" });
+  const save = dialog.getByRole("button", { name: "Crear proyecto" });
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: info.outputPath("project-mobile.png") });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(0);
+  await dialog.getByLabel("Cliente", { exact: true }).fill("Cliente de prueba");
+  await save.click();
+  const summary = dialog.getByRole("alert");
+  await expect(summary).toBeFocused();
+  await summary.getByRole("button", { name: "Nombre del proyecto" }).click();
+  const name = dialog.getByLabel("Nombre del proyecto");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAccessibleDescription("Escribe el nombre del proyecto.");
+  await name.fill("   ");
+  await dialog.getByLabel("Ciudad").selectOption("Bogotá");
+  await save.click();
+  await expect(name).toBeFocused();
+  await expect(dialog.getByLabel("Cliente", { exact: true })).toHaveValue("Cliente de prueba");
+  await name.fill("Casa del parque");
+  await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(0);
+  for (const [width, height] of [[320, 650], [667, 375], [768, 920], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await dialog.locator(".form-body").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await save.scrollIntoViewIfNeeded();
+    await expect(save).toBeInViewport({ ratio: 1 });
+  }
+  await page.screenshot({ path: info.outputPath("project-desktop.png") });
+});
+
+test("room measurements and independent tax and discount validation work on mobile", async ({ page }, info) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  const room = page.getByRole("region", { name: "Medidas de Cocina" });
+  await expect(room).toContainText("6 m²");
+  await expect(room).toContainText("24 m²");
+  await room.screenshot({ path: info.outputPath("measure-mobile.png") });
+  await page.getByText("Editar datos del proyecto").click();
+  await expect(page.getByLabel("Nombre del proyecto")).toHaveValue(first.project.name);
+  await page.getByText("Editar datos del proyecto").click();
+  await page.getByRole("button", { name: "Cotización", exact: true }).click();
+  const studio = page.getByRole("region", { name: "Cotización del proyecto" });
+  await studio.getByText("Condiciones comerciales").click();
+  const preview = studio.getByRole("button", { name: "Calcular vista previa" });
+  await studio.getByLabel("Descuento", { exact: true }).selectOption("percent");
+  const discount = studio.getByLabel("Valor del descuento (%)");
+  await discount.fill("10,5");
+  await studio.getByLabel("Incluir IVA").check();
+  const rate = studio.getByLabel("Tarifa (%)");
+  await rate.fill("101");
+  await expect(rate).toHaveAttribute("aria-invalid", "true");
+  await expect(discount).toHaveAttribute("aria-invalid", "false");
+  await expect(preview).toBeDisabled();
+  await rate.fill("19");
+  await discount.fill("100.01");
+  await expect(rate).toHaveAttribute("aria-invalid", "false");
+  await expect(preview).toBeDisabled();
+  await discount.fill("10,5");
+  await expect(preview).toBeEnabled();
+  await studio.screenshot({ path: info.outputPath("quote-mobile.png") });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  const outgoing = page.waitForRequest(request => request.url().endsWith("/quotations/preview"));
+  await preview.click();
+  expect((await outgoing).postDataJSON()).toMatchObject({
+    discount: { type: "percent", value: "10.5" },
+    iva: { enabled: true, rate: "19" },
+  });
+});
+
 test.describe("mobile navigation", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: {width: 375, height: 812} });
 

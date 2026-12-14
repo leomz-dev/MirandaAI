@@ -7,10 +7,10 @@ import {
   CatalogEditor,
   type EditableProduct,
 } from "../components/CatalogEditor";
+import { SearchField } from "../components/FormUI";
 import { Button } from "../components/Button";
 import { ProductCard } from "../components/ProductCard";
 import { Dialog } from "../components/Dialog";
-import { Icon } from "../components/Icon";
 type Product = EditableProduct & {
   description: string;
   review_required?: boolean;
@@ -220,25 +220,16 @@ export function CatalogPage({
         </section>
       )}
       <form
-        className="surface mt-5"
+        className="catalog-filters mt-5"
         onSubmit={(e) => {
           e.preventDefault();
           void search();
         }}
       >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <label className="min-w-0 w-full flex-1 text-sm font-semibold sm:w-auto">
-            Buscar referencia
-            <input
-              maxLength={120}
-              value={filters.query}
-              onChange={(e) => patch("query", e.target.value)}
-              placeholder="Nombre, código o acabado"
-              className="mt-2 block w-full rounded-lg border border-slate-300 p-3 font-normal"
-            />
-          </label>
-          <Button className="w-full sm:w-auto" disabled={busy} type="submit">
-            <Icon name="search" size={18} />
+        <div className="catalog-search">
+          <SearchField label="Buscar referencia" maxLength={120} value={filters.query}
+            onChange={e => patch("query", e.target.value)} placeholder="Nombre, código o acabado" />
+          <Button className="form-search-action" disabled={busy} type="submit">
             {busy ? "Buscando…" : "Buscar"}
           </Button>
         </div>
@@ -264,13 +255,12 @@ export function CatalogPage({
           className={`${filtersOpen ? "grid" : "hidden"} mt-4 gap-3 sm:grid sm:grid-cols-2 xl:grid-cols-5`}
         >
           {(["category", "material", "finish"] as const).map((key, i) => (
-            <label key={key} className="text-sm">
+            <label key={key} className="form-field">
               {["Categoría", "Material", "Acabado"][i]}
               <select
                 aria-label={["Categoría", "Material", "Acabado"][i]}
                 value={filters[key]}
                 onChange={(e) => patch(key, e.target.value)}
-                className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-2"
               >
                 <option value="">Todos</option>
                 {facets[key]?.map((v) => (
@@ -279,24 +269,22 @@ export function CatalogPage({
               </select>
             </label>
           ))}
-          <label className="text-sm">
+          <label className="form-field">
             Revisión de imágenes
             <select
               value={filters.review}
               onChange={(e) => patch("review", e.target.value)}
-              className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-2"
             >
               <option value="">Todas</option>
               <option value="issues">Con incidencias</option>
               <option value="clear">Sin incidencias detectadas</option>
             </select>
           </label>
-          <label className="text-sm">
+          <label className="form-field">
             Ordenar
             <select
               value={filters.sort}
               onChange={(e) => patch("sort", e.target.value)}
-              className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-2"
             >
               <option value="name">Nombre</option>
               <option value="sku">Código</option>

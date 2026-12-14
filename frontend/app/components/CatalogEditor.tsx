@@ -11,6 +11,7 @@ import { TagIcon } from "@phosphor-icons/react/dist/csr/Tag";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { Button } from "./Button";
+import { FormHeading } from "./FormUI";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { ProductPhoto, type ProductCardData } from "./ProductCard";
@@ -128,7 +129,7 @@ export function CatalogEditor({
     requestAnimationFrame(() => {
       const node = formRef.current?.querySelector<HTMLElement>(`#catalog-${id}`);
       node?.focus({ preventScroll: true });
-      const target = showRate ? node?.closest("fieldset") : node?.closest(`.${styles.field}`) ?? node;
+      const target = showRate ? node?.closest("fieldset") : node?.closest(".form-field") ?? node;
       target?.scrollIntoView({ block: "nearest" });
     });
   }
@@ -139,7 +140,7 @@ export function CatalogEditor({
     return {
       label: (
         <label htmlFor={id}>
-          {label}{required && <span aria-hidden="true" className={styles.required}> *</span>}
+          {label}{required && <span aria-hidden="true" className="form-required"> *</span>}
         </label>
       ),
       attrs: {
@@ -148,7 +149,7 @@ export function CatalogEditor({
         "aria-describedby": error ? `${id}-error` : undefined,
         onBlur: () => setTouched((current) => ({ ...current, [key]: true })),
       },
-      hint: error && <span className={styles.hint} id={`${id}-error`}>{error}</span>,
+      hint: error && <span className="form-error" id={`${id}-error`}>{error}</span>,
     };
   }
 
@@ -186,10 +187,10 @@ export function CatalogEditor({
     : cloud.message;
 
   return (
-    <Dialog className={styles.dialog} titleId="edit-product-title" onClose={close}>
+    <Dialog className="form-dialog form-dialog-catalog" titleId="edit-product-title" onClose={close}>
       <form
         ref={formRef}
-        className={styles.editor}
+        className="form-editor"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
@@ -202,22 +203,19 @@ export function CatalogEditor({
           void cloud.save();
         }}
       >
-        <header className={styles.heading}>
-          <div className={styles.title}>
-            <p>
-              <span className={styles.catalog}>Catálogo</span>
-              <span className={styles.mobileDraft}>Borrador privado</span>
-              <span aria-hidden="true">/</span> <strong>{product.sku}</strong>
-            </p>
-            <h2 id="edit-product-title">Editar ficha y precios</h2>
-          </div>
+        <FormHeading
+          id="edit-product-title"
+          title="Editar ficha y precios"
+          context={<><span className={styles.catalog}>Catálogo</span><span className={styles.mobileDraft}>Borrador privado</span></>}
+          detail={product.sku}
+          closeLabel="Cerrar editor"
+          busy={cloud.saving}
+          onClose={close}
+        >
           <span className={styles.private}><LockSimpleIcon size={16} aria-hidden /> Borrador privado</span>
-          <button type="button" aria-label="Cerrar editor" disabled={cloud.saving} onClick={close}>
-            <Icon name="close" size={22} />
-          </button>
-        </header>
+        </FormHeading>
 
-        <div className={styles.body}>
+        <div className="form-body">
           {submitted && errors.length > 1 && (
             <div id="catalog-errors" tabIndex={-1} className={styles.alert} role="alert">
               <strong>Revisa {errors.length} campos antes de guardar</strong>
@@ -240,7 +238,7 @@ export function CatalogEditor({
               {fields.map(([key, label, placeholder]) => {
                 const input = field(key, label, key === "name" || key === "category");
                 return (
-                  <div className={styles.field} key={key}>
+                  <div className="form-field" key={key}>
                     {input.label}
                     <input {...input.attrs} maxLength={500} placeholder={placeholder} value={draft[key]}
                       onChange={(e) => cloud.setValue({ ...draft, [key]: e.target.value })} />
@@ -271,7 +269,7 @@ export function CatalogEditor({
               return (
                 <fieldset key={index} className={styles.rate}>
                   <legend>Tarifa {number}</legend>
-                  <div className={`${styles.field} ${styles.city}`}>
+                  <div className={`form-field ${styles.city}`}>
                     {city.label}
                     <select {...city.attrs}
                       value={cities.includes(price.city) ? price.city : ""}
@@ -281,7 +279,7 @@ export function CatalogEditor({
                     </select>
                     {city.hint}
                   </div>
-                  <div className={styles.field}>
+                  <div className="form-field">
                     {unit.label}
                     <select {...unit.attrs} value={price.unit}
                       onChange={(e) => patchPrice(index, { unit: e.target.value as Price["unit"] })}>
@@ -290,7 +288,7 @@ export function CatalogEditor({
                       <option value="ml">Metro lineal (ml)</option>
                     </select>
                   </div>
-                  <div className={styles.field}>
+                  <div className="form-field">
                     {amount.label}
                     <div className={styles.money}>
                       <span aria-hidden="true">$</span>
@@ -302,13 +300,13 @@ export function CatalogEditor({
                     </div>
                     {amount.hint}
                   </div>
-                  <div className={styles.field}>
+                  <div className="form-field">
                     {from.label}
                     <input {...from.attrs} type="date" value={price.valid_from}
                       onChange={(e) => patchPrice(index, { valid_from: e.target.value })} />
                     {from.hint}
                   </div>
-                  <div className={styles.field}>
+                  <div className="form-field">
                     {until.label}
                     <input {...until.attrs} type="date" min={price.valid_from} value={shiftDate(price.valid_until, -1)}
                       onChange={(e) => patchPrice(index, { valid_until: shiftDate(e.target.value, 1) })} />
@@ -352,7 +350,7 @@ export function CatalogEditor({
           )}
         </div>
 
-        <footer className={styles.footer}>
+        <footer className="form-footer">
           <p role="status" aria-atomic="true">
             {cloud.conflicted || (submitted && errors.length > 0)
               ? <WarningCircleIcon aria-hidden size={20} />

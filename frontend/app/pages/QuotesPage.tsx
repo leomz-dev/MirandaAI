@@ -7,6 +7,7 @@ import { ownerLabel, readTeamPages, type DirectoryProject, type Owner } from "..
 import { integrationRequest } from "../lib/integration";
 import { QuotationDocument, formatMinor, type QuotationSnapshot } from "../components/QuotationDocument";
 import { Icon } from "../components/Icon";
+import { SearchField } from "../components/FormUI";
 import { Button } from "../components/Button";
 
 type Summary = { id: string; folio: string; issued_at: string; totals: {total_minor: string} | null };
@@ -105,10 +106,12 @@ export function QuotesPage({client, projects, team, onOpen, onCreate}: Props) {
       <div><h1 className="mt-2 text-3xl font-bold">Cotizaciones</h1><p className="mt-2 text-sm text-slate-500">{team ? "Prepara tus propuestas y consulta las cotizaciones de todo el equipo." : "Prepara una propuesta o consulta las cotizaciones emitidas a tus clientes."}</p></div>
       <Button variant="primary" onClick={onCreate}><Icon name="plus" size={18}/> Nuevo proyecto</Button>
     </div>
-    <div className="mt-7 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
-      <label className="flex min-w-0 flex-1 items-center gap-2 px-2 text-slate-400"><Icon name="search" size={18}/><input className="min-w-0 flex-1 py-2 text-sm text-slate-800 outline-none placeholder:text-slate-400" aria-label="Buscar cotizaciones" placeholder={team ? "Buscar cliente, proyecto, asesor o folio" : issued?"Buscar por cliente, proyecto o folio":"Buscar por proyecto, cliente o ciudad"} type="search" value={query} onChange={e=>{setQuery(e.target.value);update("quotesSearch",e.target.value);}}/></label>
+    <div className="directory-filters mt-7">
+      <SearchField label="Buscar cotizaciones"
+        placeholder={team ? "Cliente, proyecto, asesor o folio" : issued ? "Cliente, proyecto o folio" : "Proyecto, cliente o ciudad"}
+        value={query} onChange={e => { setQuery(e.target.value); update("quotesSearch", e.target.value); }} />
       {team && <OwnerFilter owners={owners} value={selected} onChange={setResponsible} />}
-      <span className="px-2 text-xs text-slate-500">{issued ? `${docs.length} ${docs.length === 1 ? "cotización" : "cotizaciones"}` : `${list.length} ${list.length === 1 ? "proyecto" : "proyectos"}`}</span>
+      <span role="status">{issued ? `${docs.length} ${docs.length === 1 ? "cotización" : "cotizaciones"}` : `${list.length} ${list.length === 1 ? "proyecto" : "proyectos"}`}</span>
     </div>
     <div className="quote-switch mt-4" aria-label="Vista de cotizaciones">{["Por preparar","Emitidas"].map((label,i)=><button key={label} aria-pressed={issued===Boolean(i)} onClick={()=>{setIssued(Boolean(i));update("quotesTab",i?"issued":"");}}>{label}</button>)}</div>
     <section className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white">
