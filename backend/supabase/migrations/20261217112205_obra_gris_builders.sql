@@ -32,7 +32,9 @@ create policy builder_projects_read_team on public.builder_projects for select t
   using (active and public.current_user_role() is not null
          and exists (select 1 from public.builders b where b.id = builder_id and b.active));
 
--- Los 12 proyectos actuales son Remodelación; los valores retirados no tienen filas.
+-- Los proyectos marcados con otro tipo antes de esta corrección no tienen constructora:
+-- pasan a Remodelación (autorizado el 2026-12-17) y pueden volver a Obra gris desde la app.
+update public.projects set project_type = 'remodelacion' where project_type <> 'remodelacion';
 alter table public.projects drop constraint projects_project_type_check;
 alter table public.projects
   add constraint projects_project_type_check check (project_type in ('remodelacion', 'obra_gris')),
