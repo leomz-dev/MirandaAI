@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { getSupabase } from "./supabase";
 
 let probe: Promise<boolean> | undefined;
-/** Comprueba si la base admite projects.project_type (migración 20261217100000). */
+/** Comprueba si la base admite projects.project_type (migración 20261217110020). */
 export async function projectTypesSupported(): Promise<boolean> {
   try {
     const client = getSupabase();
