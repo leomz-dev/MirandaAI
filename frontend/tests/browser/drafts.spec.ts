@@ -155,6 +155,8 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
       };
       return send(null, 201);
     }
+    // Listas de constructoras: vacías en este escenario.
+    if (!rows[table]) return send([]);
     const id = url.searchParams.get("id")?.replace("eq.", "");
     if (id) return send(rows[table][id]);
     const projectId = url.searchParams

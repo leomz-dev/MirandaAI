@@ -5,19 +5,19 @@ import { validRoomConfiguration } from '../src/room-configuration.ts';
 
 const ids = (list) => list.map((e) => e.id);
 
-test('the four project types are recognised and existing projects read as Remodelación', () => {
-  for (const id of ['remodelacion', 'obra_gris', 'constructora', 'proyecto_inmobiliario']) assert.equal(isProjectType(id), true);
-  assert.equal(isProjectType('invento'), false);
+test('only Remodelación and Obra gris are project types; existing projects read as Remodelación', () => {
+  for (const id of ['remodelacion', 'obra_gris']) assert.equal(isProjectType(id), true);
+  for (const id of ['constructora', 'proyecto_inmobiliario', 'invento']) assert.equal(isProjectType(id), false);
   assert.equal(projectTypeLabel(undefined), 'Remodelación');
-  assert.equal(projectTypeLabel('proyecto_inmobiliario'), 'Proyecto inmobiliario');
+  assert.equal(projectTypeLabel('obra_gris'), 'Obra gris');
 });
 
 test('each space lists the elements agreed in the meeting and nothing else', () => {
   assert.deepEqual(ids(roomElements('remodelacion', 'Sala')), ['centro_entretenimiento', 'iluminacion', 'piso', 'techo']);
   assert.deepEqual(ids(roomElements(undefined, 'Zona de Labores')), ['puerta', 'mueble', 'baldosa', 'altura_enchape', 'cielo_raso']);
   assert.deepEqual(ids(roomElements('remodelacion', 'Cocina')), ['cielo_raso']);
-  assert.deepEqual(ids(roomElements('obra_gris', 'Habitación')), ['cielo_raso']);
-  assert.deepEqual(ids(roomElements('proyecto_inmobiliario', 'Cocina')), ['piso', 'muros', 'pintura', 'cielo_raso']);
+  assert.deepEqual(ids(roomElements('remodelacion', 'Habitación')), ['cielo_raso']);
+  assert.deepEqual(ids(roomElements('obra_gris', 'Cocina')), ['piso', 'muros', 'pintura', 'cielo_raso']);
   // Sin referencia en el catálogo: no se asocia a ninguna categoría ni precio.
   assert.equal(roomElements('remodelacion', 'Sala')[0].category, undefined);
   assert.deepEqual(ceilingOptions.map((o) => o.label), ['Estuco', 'Drywall liso', 'Drywall perimetral', 'Sin intervención']);

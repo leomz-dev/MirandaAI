@@ -14,6 +14,7 @@ import { RoomConfigurator } from "../components/RoomConfigurator";
 import { ImageStudio } from "../components/ImageStudio";
 import { QuotationStudio } from "../components/QuotationStudio";
 import { projectTypeLabel } from "../../../backend/src/project-scope";
+import { useBuilders } from "../lib/useProjectTypes";
 
 type Props = {
   client: SupabaseClient;
@@ -52,6 +53,9 @@ export function ProjectDetailPage({
   useEffect(() => {
     if (visit && !quoteOpen) rememberVisitPosition(`visit-room:${userId}:${project.id}`, visit.id);
   }, [project.id, visit?.id, userId, quoteOpen]);
+  const { catalog: builderCatalog } = useBuilders(project.projectType === "obra_gris");
+  const builderName = builderCatalog?.builders.find(b => b.id === project.builderId)?.name;
+  const builderProjectName = builderCatalog?.projects.find(p => p.id === project.builderProjectId)?.name;
   return (
     <div className="project-workspace mx-auto max-w-6xl space-y-5 px-4 py-5 md:px-8">
       <header className="visit-heading">
@@ -69,7 +73,8 @@ export function ProjectDetailPage({
           {project.name}
         </h1>
         <p className="mt-2 text-sm text-slate-700">
-          {project.projectType ? projectTypeLabel(project.projectType) + " · " : ""}{project.client} · {project.city || "Ciudad pendiente"} · Ejecución:{" "}
+          {project.projectType ? projectTypeLabel(project.projectType) + " · " : ""}
+          {builderName ? `${builderName}${builderProjectName ? " · " + builderProjectName : ""} · ` : ""}{project.client} · {project.city || "Ciudad pendiente"} · Ejecución:{" "}
           {dateLabel(project.executionDate ?? "")}
         </p>
         <details id="project-data-editor" className="mt-2">

@@ -4,8 +4,6 @@
 export const projectTypes = [
   { id: 'remodelacion', label: 'Remodelación' },
   { id: 'obra_gris', label: 'Obra gris' },
-  { id: 'constructora', label: 'Constructora' },
-  { id: 'proyecto_inmobiliario', label: 'Proyecto inmobiliario' },
 ] as const;
 export type ProjectType = (typeof projectTypes)[number]['id'];
 export const DEFAULT_PROJECT_TYPE: ProjectType = 'remodelacion';
@@ -68,6 +66,7 @@ const spaceElements: Record<string, RoomElement[]> = {
   Baño: [ceiling],
   Comedor: [ceiling],
 };
+// Obra gris: proyecto de una constructora, con acabados base por espacio.
 const realEstateElements: RoomElement[] = [
   { id: 'piso', label: 'Piso', category: 'Piso' },
   { id: 'muros', label: 'Muros', category: 'Pared' },
@@ -75,9 +74,9 @@ const realEstateElements: RoomElement[] = [
   ceiling,
 ];
 
-/** Proyecto inmobiliario usa acabados base; el resto conserva los elementos del espacio. */
+/** Obra gris usa acabados base; Remodelación conserva los elementos del espacio. */
 export function roomElements(projectType: string | undefined, space: string): RoomElement[] {
-  if (projectType === 'proyecto_inmobiliario') return realEstateElements;
+  if (projectType === 'obra_gris') return realEstateElements;
   return spaceElements[space] ?? [ceiling];
 }
 

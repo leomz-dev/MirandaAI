@@ -638,7 +638,7 @@ export function RoomConfigurator({
         </div>}
         <section className="room-elements" aria-labelledby="room-elements-heading">
           <h3 id="room-elements-heading" className="font-bold">
-            {project.projectType==="proyecto_inmobiliario" ? "Acabados base" : `Elementos de ${space || "este espacio"}`}
+            {project.projectType==="obra_gris" ? "Acabados base" : `Elementos de ${space || "este espacio"}`}
             {project.projectType && <small> · {projectTypeLabel(project.projectType)}</small>}
           </h3>
           <ul>
@@ -674,7 +674,7 @@ export function RoomConfigurator({
               </li>;
             })}
           </ul>
-          {space && !["Sala","Zona de Labores"].includes(space) && project.projectType!=="proyecto_inmobiliario" &&
+          {space && !["Sala","Zona de Labores"].includes(space) && project.projectType!=="obra_gris" &&
             <p className="text-sm text-slate-600">Los demás elementos de {space.toLowerCase()} se eligen por categoría del catálogo.</p>}
         </section>
         <div role="group" className="material-types" aria-label="Categoría de materiales">

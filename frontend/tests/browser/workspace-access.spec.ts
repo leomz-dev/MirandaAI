@@ -66,6 +66,15 @@ test.beforeEach(async ({ page }) => {
       return route.fulfill({ contentType: "application/json", body: JSON.stringify("asesor") });
     }
     expect(request.method()).toBe("GET");
+    // Listas compartidas del equipo (ficticias): no se filtran por propietario.
+    if (pathname === "/rest/v1/builders") return route.fulfill({ json: [
+      { id: "16000000-0000-4000-8000-000000000001", name: "Constructora Uno" },
+      { id: "16000000-0000-4000-8000-000000000002", name: "Constructora Dos" },
+    ] });
+    if (pathname === "/rest/v1/builder_projects") return route.fulfill({ json: [
+      { id: "17000000-0000-4000-8000-000000000001", builder_id: "16000000-0000-4000-8000-000000000001", name: "Torre Norte", city: "Cali" },
+      { id: "17000000-0000-4000-8000-000000000002", builder_id: "16000000-0000-4000-8000-000000000001", name: "Parque Sur", city: null },
+    ] });
     expect(searchParams.get("owner_id")).toBe("eq." + user.id);
     if (pathname === "/rest/v1/projects") {
       const id = searchParams.get("id");
@@ -282,8 +291,25 @@ test("project form keeps input and focuses linked errors on narrow screens", asy
   await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(0);
   const type = dialog.getByLabel(/Tipo de proyecto/);
   await expect(type).toHaveValue("remodelacion");
-  await expect(type.locator("option")).toHaveText(["Remodelación","Obra gris","Constructora","Proyecto inmobiliario"]);
-  await type.selectOption("proyecto_inmobiliario");
+  await expect(type.locator("option")).toHaveText(["Remodelación","Obra gris"]);
+  await expect(dialog.getByLabel(/^Constructora/)).toHaveCount(0);
+  await type.selectOption("obra_gris");
+  const builder = dialog.getByLabel(/^Constructora/);
+  const builderProject = dialog.getByLabel(/Proyecto de la constructora/);
+  await expect(builderProject).toBeDisabled();
+  await save.click();
+  const missing = dialog.getByRole("alert");
+  await expect(missing).toBeFocused();
+  await expect(missing.getByRole("button")).toHaveText(["Constructora", "Proyecto de la constructora"]);
+  await missing.getByRole("button", { name: "Constructora", exact: true }).click();
+  await expect(builder).toBeFocused();
+  await expect(builder).toHaveAccessibleDescription("Selecciona la constructora.");
+  await builder.selectOption({ label: "Constructora Dos" });
+  await expect(builderProject.locator("option")).toHaveText(["Sin proyectos cargados para esta constructora"]);
+  await builder.selectOption({ label: "Constructora Uno" });
+  await expect(builderProject.locator("option:not([disabled])")).toHaveText(["Torre Norte · Cali", "Parque Sur"]);
+  await builderProject.selectOption({ label: "Parque Sur" });
+  await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(0);
   for (const [width, height] of [[320, 650], [667, 375], [768, 920], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);

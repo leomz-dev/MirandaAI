@@ -253,6 +253,7 @@ function WorkspaceContent({ client, user, access }: {
       date: String(form.get("date")),
       executionDate: String(form.get("executionDate")),
       ...(form.get("projectType") ? { projectType: String(form.get("projectType")) } : {}),
+      ...(form.get("projectType") === "obra_gris" ? { builderId: String(form.get("builderId")), builderProjectId: String(form.get("builderProjectId")) } : {}),
       visits: [firstVisit],
       updatedAt: now,
     };
