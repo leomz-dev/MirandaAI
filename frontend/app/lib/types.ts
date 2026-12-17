@@ -26,6 +26,8 @@ export type Project = {
   city: string;
   date: string;
   executionDate?: string;
+  /** Ausente mientras la base no admita tipos; equivale a Remodelación. */
+  projectType?: string;
   visits: Visit[];
   updatedAt: string;
 };

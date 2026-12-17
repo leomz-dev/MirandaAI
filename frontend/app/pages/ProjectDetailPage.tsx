@@ -13,6 +13,7 @@ import { Icon } from "../components/Icon";
 import { RoomConfigurator } from "../components/RoomConfigurator";
 import { ImageStudio } from "../components/ImageStudio";
 import { QuotationStudio } from "../components/QuotationStudio";
+import { projectTypeLabel } from "../../../backend/src/project-scope";
 
 type Props = {
   client: SupabaseClient;
@@ -68,7 +69,7 @@ export function ProjectDetailPage({
           {project.name}
         </h1>
         <p className="mt-2 text-sm text-slate-700">
-          {project.client} · {project.city || "Ciudad pendiente"} · Ejecución:{" "}
+          {project.projectType ? projectTypeLabel(project.projectType) + " · " : ""}{project.client} · {project.city || "Ciudad pendiente"} · Ejecución:{" "}
           {dateLabel(project.executionDate ?? "")}
         </p>
         <details id="project-data-editor" className="mt-2">
@@ -131,6 +132,7 @@ export function ProjectDetailPage({
             project={project}
             visit={visit}
             onUpdateVisit={onUpdateVisit}
+            onQuote={() => onSectionChange(true)}
           />
         ) : (
           <p className="mt-4 text-sm">
@@ -152,8 +154,10 @@ function RoomWorkspace({
   project,
   visit,
   onUpdateVisit,
+  onQuote,
 }: Pick<Props, "client" | "userId" | "project" | "onUpdateVisit"> & {
   visit: Visit;
+  onQuote: () => void;
 }) {
   type Tool = "measures" | "materials" | "visual";
   const positionKey = `visit-task:${userId}:${project.id}:${visit.id}`;
@@ -275,6 +279,7 @@ function RoomWorkspace({
           userId={userId}
           project={project}
           visit={visit}
+          onQuote={onQuote}
         />
       </div>
       <div hidden={tool !== "visual"}>

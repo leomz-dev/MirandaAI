@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { categoryOptions } from "../../../backend/src/catalog-taxonomy";
+import { categoryOptions, roomSelection } from "../../../backend/src/catalog-taxonomy";
+import { ceilingLabel, ceilingOptions, emptyFinishes, floorTypeOf, floorTypes, normalizeFinishes, projectTypeLabel, roomElements, type RoomElement, type RoomFinishes } from "../../../backend/src/project-scope";
 import { roomAreas } from "../lib/room-areas";
 import { FormHeading, PhotoInput, SearchField } from "./FormUI";
 import { Button } from "./Button";
@@ -22,6 +23,7 @@ type Draft = {
   source_revision: number;
   selection: Selection[];
   photo_key: string | null;
+  finishes: RoomFinishes;
 };
 type Product = Omit<ProductCardData, "prices"> & {
   id: string;
@@ -39,7 +41,7 @@ type Remote = {
   record: null | {
     revision: number;
     source_revision: number;
-    snapshot: { selection: Selection[]; photo_key: string | null };
+    snapshot: { selection: Selection[]; photo_key: string | null; finishes?: Partial<RoomFinishes> };
   };
   photo_url: string | null;
 };
@@ -49,12 +51,14 @@ export function RoomConfigurator({
   project,
   visit,
   visible,
+  onQuote,
 }: {
   client: SupabaseClient;
   userId: string;
   project: Project;
   visit: Visit;
   visible: boolean;
+  onQuote?: () => void;
 }) {
   const previewUrl = useRef<string | null>(null);
   useEffect(
@@ -84,7 +88,8 @@ export function RoomConfigurator({
   function sameConfiguration(a: Draft, b: Draft) {
     return (
       JSON.stringify(a.selection) === JSON.stringify(b.selection) &&
-      a.photo_key === b.photo_key
+      a.photo_key === b.photo_key &&
+      JSON.stringify(normalizeFinishes(a.finishes)) === JSON.stringify(normalizeFinishes(b.finishes))
     );
   }
   function clearBackup(sent: Draft) {
@@ -102,6 +107,7 @@ export function RoomConfigurator({
     source_revision: visit.revision ?? 0,
     selection: [],
     photo_key: null,
+    finishes: emptyFinishes(),
   });
   const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -120,7 +126,8 @@ export function RoomConfigurator({
   const paused = useRef(false);
   const attempts = useRef(0);
   const operation = useRef(false);
-  const valid = draft.selection.every(
+  const tileHeightValid = !draft.finishes.tile_height || (/^\d{1,2}(\.\d{1,3})?$/.test(draft.finishes.tile_height) && Number(draft.finishes.tile_height) > 0);
+  const valid = tileHeightValid && draft.selection.every(
     (s) => validQuantity(s) && !!s.target.trim(),
   );
   const width = Number(visit.width), length = Number(visit.length), height = Number(visit.wallHeight);
@@ -144,16 +151,23 @@ export function RoomConfigurator({
   const original = draft.selection.find(line=>line.product_id===editing);
   const surface = category==="Pared" ? "Paredes" : category==="Piso" ? "Piso" : null;
   const capacity = surface ? remainingArea(surface,"") : "";
-  const measuredQuantity = scope==="Completo" ? capacity : custom;
+  const tileHeight = Number(draft.finishes.tile_height);
+  // Misma superficie bruta de los cuatro muros, limitada a la altura del enchape.
+  const tileArea = width>0 && length>0 && tileHeight>0 ? String(Number((2*(width+length)*Math.min(tileHeight, height>0 ? height : tileHeight)).toFixed(3))) : "";
+  const measuredQuantity = scope==="Completo" ? capacity : scope==="Enchape" ? tileArea : custom;
   const proposedQuantity = original && operationType==="replace" ? original.quantity : original || surface ? measuredQuantity : "1";
   const splitOK = !original || operationType!=="split" || (Number(custom)>0 && Number(custom)<Number(original.quantity));
-  function chooseCategory(name:string) {
-    setCategory(name);setBrowse(true);setScope("Completo");setCustom("");setCompare([]);setQuery("");setTerm("");setEditing("");
+  const [floorFilter,setFloorFilter] = useState("");
+  function chooseCategory(name:string, search = "") {
+    setCategory(name);setBrowse(true);setScope("Completo");setCustom("");setCompare([]);setQuery(search);setTerm(search);setEditing("");
+    setFloorFilter(name==="Piso" ? draft.finishes.floor_type ?? "" : "");
   }
   function editLine(line:Selection, split:boolean) {
     const name = /^(pared(es)?|muros?)$/i.test(line.target) ? "Pared" : /^pisos?$/i.test(line.target) ? "Piso" :
       categoryOptions([items.find(p=>p.id===line.product_id)?.category || ""])[0] || "";
     chooseCategory(name);setEditing(line.product_id);setOperationType(split?"split":"replace");
+    // Al sustituir o repartir un piso se parte del mismo tipo que la referencia original.
+    if(name==="Piso") setFloorFilter(floorTypeOf(items.find(p=>p.id===line.product_id)?.material) || draft.finishes.floor_type || "otros");
     if(split) setScope("Parte");
     requestAnimationFrame(()=>document.getElementById("material-picker")?.focus());
   }
@@ -181,13 +195,19 @@ export function RoomConfigurator({
         {...row,quantity:String(Number((Number(original.quantity)-Number(custom)).toFixed(3)))});
       if(operationType==="split") selection.push(line);
     }
-    change({selection});setEditing("");setCompare([]);setExpanded(product.id);
+    // Una referencia de piso y pared usada en muros no cambia el tipo de piso.
+    const floor = target==="Piso";
+    change({selection, ...(floor ? {finishes:{...draft.finishes, floor_type: floorTypeOf(product.material) || null}} : {})});
+    setEditing("");setCompare([]);setExpanded(product.id);
     requestAnimationFrame(()=>document.getElementById(`selection-${product.id}`)?.focus());
   }
   function estimate(product:Product) {
     const date=project.executionDate;
     const rates=product.prices?.filter(r=>date && r.city===project.city && r.unit===unitFor(product) && r.valid_from<=date && (!r.valid_until || date<=r.valid_until));
-    if(catalogMode!=="published" || rates?.length!==1 || !Number.isFinite(Number(rates[0].amount_cop)) || !(Number(proposedQuantity)>0)) return "Importe pendiente";
+    if(catalogMode!=="published" || product.id.includes(":")) return "Sin precio aprobado · referencia en revisión";
+    if(!date) return "Importe pendiente · falta fecha de ejecución";
+    if(rates?.length!==1 || !Number.isFinite(Number(rates[0].amount_cop))) return `Sin precio aprobado para ${project.city || "la ciudad"} en esa fecha`;
+    if(!(Number(proposedQuantity)>0)) return "Importe pendiente · falta cantidad";
     const amount=Number(rates[0].amount_cop)*Number(proposedQuantity);
     return new Intl.NumberFormat("es-CO",{style:"currency",currency:"COP",maximumFractionDigits:0}).format(amount);
   }
@@ -217,6 +237,7 @@ export function RoomConfigurator({
               expected_revision: r.record.revision,
               source_revision: r.record.source_revision,
               ...r.record.snapshot,
+              finishes: normalizeFinishes(r.record.snapshot.finishes),
             }
           : {
               ...currentDraft.current,
@@ -305,14 +326,49 @@ export function RoomConfigurator({
   const [term,setTerm] = useState("");
   const categories = categoryOptions(items.map(p=>p.category || "").filter(Boolean));
   const normalize = (v:string)=>v.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+  const floorItems = items.filter(p=>categoryOptions([p.category || ""]).includes("Piso"));
+  const floorStep = category==="Piso" && !floorFilter;
   const results = items.filter(p=>(!category || categoryOptions([p.category || ""]).includes(category)) &&
+    (category!=="Piso" || !floorFilter || (floorFilter==="otros" ? !floorTypeOf(p.material) : floorTypeOf(p.material)===floorFilter)) &&
     normalize([p.name,p.sku,p.material,p.finish,p.category].join(" ")).includes(normalize(term.trim())));
+  const space = roomSelection(visit.space) || visit.space;
+  const elements = roomElements(project.projectType, space);
+  function lineHeadings(line: Selection) {
+    const product = items.find(p=>p.id===line.product_id);
+    if (product) return categoryOptions([product.category || ""]);
+    const target = line.target.trim();
+    return /^pisos?$/i.test(target) ? ["Piso"] : /^(pared(es)?|muros?)$/i.test(target) ? ["Pared"] : [target];
+  }
+  function elementLines(element: RoomElement) {
+    if (!element.category) return [];
+    return draft.selection.filter(line => {
+      const inCategory = lineHeadings(line).includes(element.category!) || normalize(line.target)===normalize(element.label);
+      if (!inCategory) return false;
+      const painted = /pintura/i.test(line.name ?? "");
+      return element.match ? painted : !(elements.some(e => e.match && e.category===element.category) && painted);
+    });
+  }
+  const pendingElements = elements.filter(element =>
+    element.kind==="ceiling" ? !draft.finishes.ceiling :
+    element.kind==="tileHeight" ? !draft.finishes.tile_height :
+    element.category ? !elementLines(element).length : false);
 
   const disabled =
     !visit.revision || !!visit.dirty || !!project.dirty || loading;
+  // Cualquier cambio deja la selección pendiente de volver a confirmar en el resumen.
   function change(patch: Partial<Draft>) {
     setDirty(true);
-    setDraft((d) => ({ ...d, ...patch }));
+    setDraft((d) => ({ ...d, ...patch, finishes: { ...d.finishes, ...patch.finishes, confirmed: false } }));
+  }
+  function changeFinishes(patch: Partial<RoomFinishes>) {
+    change({ finishes: { ...draft.finishes, ...patch } });
+  }
+  function confirmSelection() {
+    if (disabled || busy || !valid) return;
+    paused.current = false;
+    setDirty(true);
+    setDraft((d) => ({ ...d, finishes: { ...d.finishes, confirmed: true } }));
+    setMessage("Selección confirmada. Se guarda automáticamente en el servidor.");
   }
   async function load(replace = false) {
     setLoading(true);
@@ -332,7 +388,7 @@ export function RoomConfigurator({
             Array.isArray(parsed.selection) &&
             typeof parsed.expected_revision === "number"
           )
-            saved = parsed;
+            saved = { ...parsed, finishes: normalizeFinishes(parsed.finishes) };
         } catch {}
       }
       setDraft(
@@ -342,6 +398,7 @@ export function RoomConfigurator({
             result.record?.source_revision ?? visit.revision ?? 0,
           selection: result.record?.snapshot.selection ?? [],
           photo_key: result.record?.snapshot.photo_key ?? null,
+          finishes: normalizeFinishes(result.record?.snapshot.finishes),
         },
       );
       setDirty(!!saved);
@@ -378,7 +435,7 @@ export function RoomConfigurator({
           Array.isArray(saved.selection) &&
           typeof saved.expected_revision === "number"
         ) {
-          setDraft(saved);
+          setDraft({ ...saved, finishes: normalizeFinishes(saved.finishes) });
           setDirty(true);
         }
       } catch {}
@@ -579,6 +636,47 @@ export function RoomConfigurator({
               : "Puedes comparar y guardar estas referencias. Para cotizar, cámbialas por materiales con tarifa publicada."}
           </p>
         </div>}
+        <section className="room-elements" aria-labelledby="room-elements-heading">
+          <h3 id="room-elements-heading" className="font-bold">
+            {project.projectType==="proyecto_inmobiliario" ? "Acabados base" : `Elementos de ${space || "este espacio"}`}
+            {project.projectType && <small> · {projectTypeLabel(project.projectType)}</small>}
+          </h3>
+          <ul>
+            {elements.map(element => {
+              if (element.kind==="ceiling") return <li key={element.id}>
+                <fieldset disabled={disabled} className="measure-options">
+                  <legend className="form-caption">{element.label}</legend>
+                  <div>{ceilingOptions.map(option => <button type="button" key={option.id} aria-pressed={draft.finishes.ceiling===option.id}
+                    onClick={()=>changeFinishes({ceiling: draft.finishes.ceiling===option.id ? null : option.id})}>
+                    {draft.finishes.ceiling===option.id && <Icon name="check" size={16}/>}{option.label}</button>)}</div>
+                  <small className="form-help">El costo del cielo raso y sus excepciones están pendientes de definición comercial.</small>
+                </fieldset></li>;
+              if (element.kind==="tileHeight") {
+                const value = draft.finishes.tile_height ?? "";
+                return <li key={element.id}><label className="form-field">{element.label}
+                  <span className="form-affix"><input type="number" inputMode="decimal" min="0.01" step="0.01" disabled={disabled}
+                    aria-invalid={!tileHeightValid} aria-describedby={!tileHeightValid ? "tile-height-error" : "tile-height-help"} value={value}
+                    onChange={e=>changeFinishes({tile_height: e.target.value.trim() || null})}/><span aria-hidden>m</span></span>
+                  {!tileHeightValid ? <span id="tile-height-error" className="form-error">Usa una altura mayor que cero con hasta 3 decimales.</span> :
+                    <small id="tile-height-help" className="form-help">{tileArea ? `Cuatro muros hasta esa altura · ${Number(tileArea).toLocaleString("es-CO")} m² brutos, sin descontar vanos.` : "Con ancho y largo del ambiente se calcula el área bruta a enchapar."}</small>}
+                </label></li>;
+              }
+              const lines = elementLines(element);
+              const available = !!element.category && items.some(p=>categoryOptions([p.category || ""]).includes(element.category!) && (!element.match || element.match.test(p.name)));
+              return <li key={element.id} className="room-element">
+                <span><strong>{element.label}</strong>
+                  <small>{lines.length ? lines.map(line=>line.name || line.sku).join(", ") :
+                    !element.category ? "Sin referencias en el catálogo actual" :
+                    available ? "Sin elegir" : searching ? "Consultando catálogo…" : "Sin referencias en el catálogo para este ambiente"}</small></span>
+                {element.category && <button type="button" disabled={!available}
+                  onClick={()=>{chooseCategory(element.category!, element.match ? "pintura" : "");requestAnimationFrame(()=>document.getElementById("material-picker")?.focus());}}>
+                  {lines.length ? "Cambiar" : "Elegir"} {element.label.toLowerCase()}</button>}
+              </li>;
+            })}
+          </ul>
+          {space && !["Sala","Zona de Labores"].includes(space) && project.projectType!=="proyecto_inmobiliario" &&
+            <p className="text-sm text-slate-600">Los demás elementos de {space.toLowerCase()} se eligen por categoría del catálogo.</p>}
+        </section>
         <div role="group" className="material-types" aria-label="Categoría de materiales">
           {categories.length>0 && <button type="button" aria-pressed={browse && !category} onClick={()=>chooseCategory("")}>Todos</button>}
           {categories.map(name=><button type="button" key={name} aria-pressed={category===name}
@@ -695,13 +793,29 @@ export function RoomConfigurator({
             <button onClick={()=>{setEditing("");setCompare([]);}}>Cancelar</button></div>}
           {surface && !original && <div className="material-context"><label className="form-field">Cobertura <select value={scope} onChange={e=>{setScope(e.target.value);setCustom("");}}>
             <option value="Completo">{surface==="Piso"?"Todo el piso":"Cuatro muros"} · {capacity || 0} m² disponibles</option>
-            {surface==="Paredes" && <option>Una pared</option>}<option value="Parte">{surface==="Piso"?"Parte del piso":"Franja o área personalizada"}</option></select></label>
+            {surface==="Paredes" && <option>Una pared</option>}
+            {surface==="Paredes" && tileArea && <option value="Enchape">Hasta la altura del enchape ({draft.finishes.tile_height} m) · {tileArea} m² brutos</option>}<option value="Parte">{surface==="Piso"?"Parte del piso":"Franja o área personalizada"}</option></select></label>
             {scope==="Una pared" && <div className="material-types">{[...new Set([width,length])].filter(n=>n>0 && height>0).map(n=><button key={n} onClick={()=>setCustom(String(Number((n*height).toFixed(3))))}>{n} × {height} m</button>)}</div>}
           </div>}
           {((surface && !original && scope!=="Completo") || (original && operationType==="split")) && <label className="form-field material-quantity">
             {original ? `Área para la segunda referencia (de ${original.quantity} m²)` : "Área a revestir (m²)"}
             <input type="number" inputMode="decimal" min="0.001" step="0.001" value={custom}
               aria-invalid={!!custom && !splitOK} aria-describedby={custom && !splitOK ? "area-error" : undefined} onChange={e=>setCustom(e.target.value)}/></label>}
+          {category==="Piso" && <fieldset className="material-context">
+            <legend className="form-caption">1. Tipo de piso · 2. Referencia</legend>
+            <div role="group" aria-label="Tipo de piso" className="material-types">
+              {floorTypes.map(type => {
+                const count = floorItems.filter(p=>floorTypeOf(p.material)===type.id).length;
+                return <button type="button" key={type.id} aria-pressed={floorFilter===type.id} disabled={!count}
+                  onClick={()=>setFloorFilter(type.id)}>{type.label} · {count ? `${count} ${count===1?"referencia":"referencias"}` : "sin referencias"}</button>;
+              })}
+              {floorItems.some(p=>!floorTypeOf(p.material)) && <button type="button" aria-pressed={floorFilter==="otros"} onClick={()=>setFloorFilter("otros")}>
+                Otros pisos del catálogo · {floorItems.filter(p=>!floorTypeOf(p.material)).length}</button>}
+            </div>
+            {floorStep ? <p className="text-sm">Elige primero el tipo de piso para ver sus referencias. El precio sale de la referencia elegida.</p> :
+              <p className="text-sm">El precio corresponde a la referencia elegida, según ciudad y fecha de ejecución.</p>}
+            {!floorItems.some(p=>floorTypeOf(p.material)==="gran_formato") && <p className="text-xs text-slate-600">Gran formato: el catálogo aún no clasifica referencias con ese tipo.</p>}
+          </fieldset>}
           {surface && !original && !capacity && <p className="text-sm">{areas[surface] ? "El área medida ya está asignada. Puedes cambiar la referencia o dividir la superficie." : "Introduce las medidas del ambiente o elige un área personalizada."}</p>}
           {original && operationType==="split" && custom && !splitOK && <p role="alert" id="area-error" className="form-error">El área debe ser mayor que cero y menor que la cantidad de la referencia original.</p>}
           <form className="material-search" onSubmit={e=>{e.preventDefault();setBrowse(true);setTerm(query);}}>
@@ -711,13 +825,13 @@ export function RoomConfigurator({
           </form>
           {searchMessage && <p role="alert">{searchMessage} <button onClick={()=>void search()}>Reintentar</button></p>}
           {searching && <p role="status">Consultando catálogo…</p>}
-          {browse && !searching && !searchMessage && !results.length && <p role="status">No hay referencias para esta selección.</p>}
+          {browse && !floorStep && !searching && !searchMessage && !results.length && <p role="status">No hay referencias para esta selección.</p>}
           {compare.length>0 && <section className="material-compare"><h3>Comparación · {proposedQuantity || "—"} {unitFor(compare[0])==="m2"?"m²":unitFor(compare[0])==="unit"?"ud.":"ml"}</h3>
             <div>{compare.map(p=><article key={p.id}>{p.images?.[0]?.url && <img src={p.images[0].url} alt={p.name}/>}
             <strong>{p.name}</strong><p>{[p.dimensions,p.finish].filter(Boolean).join(" · ")}</p><b>{estimate(p)}</b>
             <button disabled={!allowed(p) || draft.selection.some(s=>s.product_id===p.id)} onClick={()=>addProduct(p)}>Elegir acabado</button>
             <button onClick={()=>setCompare(old=>old.filter(v=>v.id!==p.id))}>Quitar de comparación</button></article>)}</div></section>}
-          {browse && <div className="catalog-grid">{results.map(p=><div className="material-choice" key={p.id}>
+          {browse && !floorStep && <div className="catalog-grid">{results.map(p=><div className="material-choice" key={p.id}>
             <ProductCard variant="room" product={p} catalogMode={catalogMode} action={original?"Elegir esta referencia":category==="Piso"?"Usar este piso":category==="Pared"?"Usar este enchape":category?"Elegir referencia":"Añadir al ambiente"}
               selected={draft.selection.some(s=>s.product_id===p.id)} disabled={!allowed(p)} onAction={()=>addProduct(p)}/>
             <button aria-pressed={compare.some(v=>v.id===p.id)} disabled={!compare.some(v=>v.id===p.id) && (compare.length>=2 || (compare.length>0 && unitFor(compare[0])!==unitFor(p)))}
@@ -725,6 +839,27 @@ export function RoomConfigurator({
           </div>)}</div>}
         </section>
       </div>
+      <section className="room-summary form-block" aria-labelledby="room-summary-heading">
+        <h3 id="room-summary-heading" className="form-subtitle"><Icon name="check" /> Resumen para confirmar</h3>
+        <dl>
+          {project.projectType && <div><dt>Tipo de proyecto</dt><dd>{projectTypeLabel(project.projectType)}</dd></div>}
+          {elements.some(e=>e.kind==="ceiling") && <div><dt>Cielo raso</dt><dd>{ceilingLabel(draft.finishes.ceiling) || "Sin definir"}{draft.finishes.ceiling && draft.finishes.ceiling!=="sin_intervencion" ? " · costo pendiente de definir" : ""}</dd></div>}
+          {elements.some(e=>e.kind==="tileHeight") && <div><dt>Altura del enchape</dt><dd>{draft.finishes.tile_height ? `${draft.finishes.tile_height} m` : "Sin definir"}</dd></div>}
+          {draft.finishes.floor_type && <div><dt>Tipo de piso</dt><dd>{floorTypes.find(t=>t.id===draft.finishes.floor_type)?.label}</dd></div>}
+        </dl>
+        {draft.selection.length ? <ul>{draft.selection.map(line => <li key={line.product_id}>
+          <strong>{line.target || "Zona pendiente"}</strong> · {line.name || line.sku} · {line.quantity || "—"} {line.unit==="unit"?"ud.":line.unit==="m2"?"m²":"ml"}
+          <small>{line.product_id.includes(":") ? " · En revisión, sin precio aprobado" : " · Precio de esta referencia según ciudad y fecha de ejecución"}</small>
+        </li>)}</ul> : <p className="text-sm">Todavía no hay materiales elegidos.</p>}
+        {pendingElements.length>0 && <p className="text-sm text-amber-800">Pendiente: {pendingElements.map(e=>e.label).join(", ")}.</p>}
+        <div className="material-types">
+          {draft.finishes.confirmed ? <span role="status" className="form-status"><Icon name={dirty || busy ? "clock" : "check"} size={18}/>
+            {dirty || busy ? "Selección confirmada, guardando…" : "Selección confirmada"}</span> :
+            <Button disabled={disabled || busy || !valid} onClick={confirmSelection}>Confirmar selección</Button>}
+          {draft.finishes.confirmed && !dirty && !busy && onQuote && <Button variant="primary" onClick={onQuote}>Continuar a cotización <Icon name="arrow" size={16}/></Button>}
+        </div>
+        {!draft.finishes.confirmed && <p className="form-help">Revisa los cambios antes de continuar o cotizar. Cualquier cambio posterior pide confirmar de nuevo.</p>}
+      </section>
       <footer className="form-footer material-actions">
         <Button variant="primary"
           disabled={disabled || busy || !dirty || !valid}

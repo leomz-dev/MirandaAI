@@ -11,14 +11,15 @@ export class DraftError extends Error {
   id?: string;
   constructor(status: string, id?: string) { super(status); this.status = status; this.id = id; }
 }
-export const projectPayload = (p: Project): Row => ({ name: p.name, client: p.client, city: p.city, base_date: p.date, execution_date: p.executionDate || null });
+// project_type solo viaja cuando el proyecto ya lo conoce, para no exigir la columna en bases sin migrar.
+export const projectPayload = (p: Project): Row => ({ name: p.name, client: p.client, city: p.city, base_date: p.date, execution_date: p.executionDate || null, ...(p.projectType ? { project_type: p.projectType } : {}) });
 export const visitPayload = (v: Visit): Row => ({ name: v.name, space: v.space, width: v.width, length: v.length, wall_height: v.wallHeight, plumbing: v.plumbing, floor: v.floor, lighting: v.lighting, photo_name: v.photoName });
 export const samePayload = (a: Row, b: Row) => Object.keys(a).every(k => (a[k] ?? '') === (b[k] ?? ''));
 export const validPhotoName = (name: string) => !(/[\\/\u0000-\u001f\u007f]/u.test(name) || ['.', '..'].includes(name) || new TextEncoder().encode(name).length > 255);
 export const localDate = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const str = (r: Row, k: string) => String(r[k] ?? '');
 export const readVisit = (r: Row): Visit => ({ id: str(r, 'id'), revision: Number(r.revision), name: str(r, 'name'), space: str(r, 'space'), width: str(r, 'width'), length: str(r, 'length'), wallHeight: str(r, 'wall_height'), plumbing: str(r, 'plumbing'), floor: str(r, 'floor'), lighting: str(r, 'lighting'), photoName: str(r, 'photo_name'), dirty: false });
-export const readProject = (r: Row, visits: Visit[] = []): Project => ({ id: str(r, 'id'), revision: Number(r.revision), name: str(r, 'name'), client: str(r, 'client'), city: str(r, 'city'), date: str(r, 'base_date'), executionDate: str(r, 'execution_date'), updatedAt: str(r, 'updated_at'), visits, dirty: false });
+export const readProject = (r: Row, visits: Visit[] = []): Project => ({ id: str(r, 'id'), revision: Number(r.revision), name: str(r, 'name'), client: str(r, 'client'), city: str(r, 'city'), date: str(r, 'base_date'), executionDate: str(r, 'execution_date'), ...(typeof r.project_type === 'string' ? { projectType: r.project_type } : {}), updatedAt: str(r, 'updated_at'), visits, dirty: false });
 export const PROJECT_PAGE_SIZE = 25;
 export async function listDrafts(api: DraftApi, offset = 0): Promise<Project[]> {
   const rows = await api.list('projects', undefined, offset);

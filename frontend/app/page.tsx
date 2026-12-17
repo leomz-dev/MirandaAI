@@ -252,6 +252,7 @@ function WorkspaceContent({ client, user, access }: {
       city: String(form.get("city")).trim(),
       date: String(form.get("date")),
       executionDate: String(form.get("executionDate")),
+      ...(form.get("projectType") ? { projectType: String(form.get("projectType")) } : {}),
       visits: [firstVisit],
       updatedAt: now,
     };

@@ -2,6 +2,7 @@ import { uuid } from './domain.ts';
 import { isAllowedSupabaseOrigin } from './config.ts';
 import { sanitizeImage } from './image-processing.ts';
 import { createHash } from 'node:crypto';
+import { normalizeFinishes, validFinishes, type RoomFinishes } from './project-scope.ts';
 
 export type RoomSelection = { product_id: string; quantity: string; unit: 'unit' | 'm2' | 'ml'; target: string };
 export type RoomConfiguration = {
@@ -10,6 +11,8 @@ export type RoomConfiguration = {
   expected_project_revision: number;
   selection: RoomSelection[];
   photo_key: string | null;
+  /** Cielo raso, altura de enchape, tipo de piso y confirmación del resumen. */
+  finishes?: RoomFinishes;
 };
 
 export class RoomError extends Error {
@@ -39,6 +42,7 @@ export function validRoomConfiguration(v: unknown): v is RoomConfiguration {
     Number.isSafeInteger(d.source_revision) &&
     d.source_revision > 0 &&
     (d.photo_key === null || typeof d.photo_key === 'string') &&
+    validFinishes(d.finishes) &&
     Array.isArray(d.selection) &&
     d.selection.length <= 20 &&
     new Set(d.selection.map((s) => s?.product_id)).size === d.selection.length &&
@@ -209,6 +213,7 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
           photo_key: input.photo_key,
           photo_asset_id: photoAssetId,
           selection,
+          finishes: normalizeFinishes(input.finishes),
           project_revision: project.revision,
           city: project.city,
           execution_date: project.execution_date,

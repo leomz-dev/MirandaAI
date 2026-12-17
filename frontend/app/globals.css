@@ -452,6 +452,19 @@ section[data-quiet=true][aria-label="Persistencia del borrador"] p[role=status] 
 
 .material-search {margin:14px 0;}
 .material-types,.material-context {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:14px 0;}
+.room-elements {margin-top:16px;padding:14px;border:1px solid #d8e0e6;border-radius:10px;background:white;}
+.room-elements h3 small {font-weight:500;color:#506274;}
+.room-elements ul {display:grid;gap:10px;margin-top:10px;}
+.room-element {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;}
+.room-element>span {display:grid;}
+.room-element small {color:#506274;}
+.room-element button {min-height:44px;padding:8px 14px;border:1px solid #bfccd3;border-radius:8px;font-size:.86rem;font-weight:600;background:white;}
+.room-element button:disabled {opacity:.55;}
+.room-summary dl {display:grid;gap:4px;margin:8px 0;}
+.room-summary dl>div {display:flex;gap:8px;flex-wrap:wrap;}
+.room-summary dt {font-weight:700;}
+.room-summary ul {display:grid;gap:6px;margin:8px 0;font-size:.9rem;}
+.room-summary small {color:#506274;}
 .material-types button,.material-context button,.material-choice>button,.material-compare button {min-height:44px;padding:8px 14px;border:1px solid #bfccd3;border-radius:8px;font-size:.86rem;font-weight:600;background:white;}
 .material-types [aria-pressed=true],.material-choice>[aria-pressed=true]{background:#112a3a;color:white;}
 .material-choice>button:disabled{opacity:.5;}

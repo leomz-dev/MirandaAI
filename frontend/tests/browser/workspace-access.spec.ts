@@ -29,6 +29,7 @@ function advisor(number: number, name: string) {
 const first = advisor(1, "Casa del río");
 const second = advisor(2, "Apartamento del parque");
 const accounts = [first, second];
+let roomPosts: { selection: { product_id: string }[]; finishes?: Record<string, unknown> }[] = [];
 
 async function login(page: Page, account: typeof first) {
   await page.getByLabel("Correo", { exact: true }).fill(account.user.email);
@@ -38,6 +39,7 @@ async function login(page: Page, account: typeof first) {
 }
 
 test.beforeEach(async ({ page }) => {
+  roomPosts = [];
   // Derive the account from each request, even while switching users in the same tab.
   function authenticated(header: string) {
     const account = accounts.find(a => header === "Bearer " + a.token);
@@ -99,9 +101,12 @@ test.beforeEach(async ({ page }) => {
     if (pathname === `/api/v1/rooms/${visit.id}/configuration` ||
         pathname === `/api/v1/drafts/image_plan/${visit.id}`) {
       if (request.method() === "POST" && pathname.includes("/rooms/")) {
-        const {selection,source_revision} = request.postDataJSON();
-        expect(selection[0]).toMatchObject({product_id:"90000000-0000-4000-8000-000000000001",unit:"m2",quantity:"6"});
-        return route.fulfill({json:{record:{revision:1,source_revision,snapshot:{selection,photo_key:null}},photo_url:null}});
+        const body = request.postDataJSON();
+        const {selection,source_revision,finishes} = body;
+        roomPosts.push(body);
+        if (selection.some((line: {product_id: string}) => !line.product_id.includes(":")))
+          expect(selection[0]).toMatchObject({product_id:"90000000-0000-4000-8000-000000000001",unit:"m2",quantity:"6"});
+        return route.fulfill({json:{record:{revision:roomPosts.length,source_revision,snapshot:{selection,photo_key:null,finishes}},photo_url:null}});
       }
       return route.fulfill({ json: { record: null, photo_url: null } });
     }
@@ -197,9 +202,44 @@ test("advisors can use a published floor and the saved dimensions of their own v
   await page.getByRole("button", {name:"Foto y materiales",exact:true}).click();
   await page.getByRole("button", {name:"Con tarifa publicada"}).click();
   await page.getByRole("button", {name:/^Piso · 6/}).click();
+  // Primero el tipo de piso; la referencia publicada sin material queda en «Otros».
+  await expect(page.getByRole("button", {name:"Usar este piso"})).toHaveCount(0);
+  await page.getByRole("button", {name:/^Otros pisos del catálogo/}).click();
   await page.getByRole("button", {name:"Usar este piso"}).click();
   await expect(page.getByLabel("Cantidad", {exact:true})).toHaveValue("6");
   await expect(page.getByText(/Configuración confirmada en servidor/)).toBeVisible({timeout:10000});
+});
+
+test("each room records ceiling, floor type and a confirmed summary before quoting", async ({page})=>{
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", {name:/Casa del río/}).click();
+  await page.getByRole("button", {name:"Foto y materiales",exact:true}).click();
+  const room = page.getByRole("region", {name:"Configuración persistente del ambiente"});
+  await expect(room.getByRole("heading", {name:"Elementos de Cocina"})).toBeVisible();
+  const ceiling = room.getByRole("group", {name:"Cielo raso"});
+  await expect(ceiling.getByRole("button")).toHaveText(["Estuco","Drywall liso","Drywall perimetral","Sin intervención"]);
+  await ceiling.getByRole("button", {name:"Drywall perimetral"}).click();
+  await room.getByRole("button", {name:/^Piso · 6/}).click();
+  const types = room.getByRole("group", {name:"Tipo de piso"});
+  await expect(types.getByRole("button", {name:/^Cerámica/})).toBeDisabled();
+  await expect(types.getByRole("button", {name:/^Gran formato/})).toBeDisabled();
+  await expect(room.getByRole("button", {name:"Usar este piso"})).toHaveCount(0);
+  await types.getByRole("button", {name:/^Porcelanato · 1 referencia/}).click();
+  await room.getByRole("button", {name:"Usar este piso"}).click();
+  const summary = room.getByRole("region", {name:"Resumen para confirmar"});
+  await expect(summary).toContainText("Drywall perimetral · costo pendiente de definir");
+  await expect(summary).toContainText("Porcelanato");
+  await expect(summary).toContainText("En revisión, sin precio aprobado");
+  await summary.getByRole("button", {name:"Confirmar selección"}).click();
+  await expect(summary.getByText("Selección confirmada", {exact:true})).toBeVisible({timeout:10000});
+  expect(roomPosts.at(-1)?.finishes).toEqual({ceiling:"drywall_perimetral",tile_height:null,floor_type:"porcelanato",confirmed:true});
+  await summary.getByRole("button", {name:"Continuar a cotización"}).click();
+  await expect(page.getByRole("button", {name:"Cotización", exact:true})).toHaveAttribute("aria-pressed", "true");
+  // Un cambio posterior vuelve a pedir confirmación.
+  await page.getByRole("button", {name:/^Ambientes/}).click();
+  await ceiling.getByRole("button", {name:"Estuco"}).click();
+  await expect(summary.getByRole("button", {name:"Confirmar selección"})).toBeVisible();
 });
 
 test("project form keeps input and focuses linked errors on narrow screens", async ({ page }, info) => {
@@ -240,6 +280,10 @@ test("project form keeps input and focuses linked errors on narrow screens", asy
   await expect(dialog.getByLabel("Cliente", { exact: true })).toHaveValue("Cliente de prueba");
   await name.fill("Casa del parque");
   await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(0);
+  const type = dialog.getByLabel(/Tipo de proyecto/);
+  await expect(type).toHaveValue("remodelacion");
+  await expect(type.locator("option")).toHaveText(["Remodelación","Obra gris","Constructora","Proyecto inmobiliario"]);
+  await type.selectOption("proyecto_inmobiliario");
   for (const [width, height] of [[320, 650], [667, 375], [768, 920], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);

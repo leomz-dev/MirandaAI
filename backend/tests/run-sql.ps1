@@ -21,6 +21,8 @@ try {
   }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'draft-contract.sql')
   if ($LASTEXITCODE -ne 0) { throw 'contract tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'project-types.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'project type tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'price-contract.sql')
   if ($LASTEXITCODE -ne 0) { throw 'price tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'room-configuration.sql')

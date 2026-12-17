@@ -97,3 +97,14 @@ test('missing schema is distinct from network, validation and permission errors'
  assert.equal(dataErrorStatus('23514',400),'validation_error');
  assert.equal(dataErrorStatus(undefined,503),'network_or_schema_error');
 });
+
+test('project type only travels once the project knows it', async () => {
+  const base = fixture()[0];
+  assert.equal('project_type' in projectPayload(base), false);
+  assert.equal(projectPayload({ ...base, projectType: 'proyecto_inmobiliario' }).project_type, 'proyecto_inmobiliario');
+  const api = fake();
+  await saveDrafts(api, [{ ...base, projectType: 'obra_gris' }], () => {});
+  assert.equal(api.rows.projects.get('project-1').project_type, 'obra_gris');
+  const legacy = await listDrafts({ async list(table) { return table === 'projects' ? [{ id: 'p', revision: 1, name: 'n', client: 'c', city: 'Cali', base_date: '2026-12-17' }] : []; } });
+  assert.equal(legacy[0].projectType, undefined);
+});

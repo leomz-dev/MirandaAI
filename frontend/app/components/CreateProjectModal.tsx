@@ -4,6 +4,8 @@ import { useState, type FormEvent } from "react";
 import { CalendarBlankIcon } from "@phosphor-icons/react/dist/csr/CalendarBlank";
 import { localDate } from "../lib/drafts";
 import { cities, type Project } from "../lib/types";
+import { DEFAULT_PROJECT_TYPE, projectTypes } from "../../../backend/src/project-scope";
+import { useProjectTypes } from "../lib/useProjectTypes";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { FormHeading } from "./FormUI";
@@ -15,6 +17,7 @@ const fields = {
   city: ["Ciudad", "Selecciona una ciudad."],
   date: ["Fecha de visita", "Indica la fecha de la visita."],
   executionDate: ["Fecha prevista de ejecución", ""],
+  projectType: ["Tipo de proyecto", ""],
 } as const;
 type Field = keyof typeof fields;
 type Values = Pick<Project, Field>;
@@ -30,6 +33,7 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
   submitted?: boolean;
 }) {
   const errors = issues(values);
+  const typesReady = useProjectTypes(!!values.projectType);
   const id = (key: Field) => (creating ? "new" : "edit") + "-project-" + key;
 
   function field(key: Field, wide = false) {
@@ -48,7 +52,11 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
           {label}
           {required ? <span aria-hidden className="form-required" /> : <span className="form-optional"> (opcional)</span>}
         </label>
-        {key === "city" ? (
+        {key === "projectType" ? (
+          <select {...attrs} value={values.projectType || DEFAULT_PROJECT_TYPE}>
+            {projectTypes.map(type => <option key={type.id} value={type.id}>{type.label}</option>)}
+          </select>
+        ) : key === "city" ? (
           <select {...attrs}>
             <option value="" disabled>Selecciona una ciudad</option>
             {values.city && !cities.includes(values.city) && <option>{values.city}</option>}
@@ -79,7 +87,13 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
         {field("name", true)}
         {field("client")}
         {field("city")}
+        {typesReady && field("projectType")}
       </div>
+      {typesReady && (
+        <p id={id("projectType") + "-help"} className="form-help">
+          Remodelación conserva el recorrido actual por espacio. Proyecto inmobiliario se centra en pisos, muros, pintura y cielo raso.
+        </p>
+      )}
       <section className="form-block">
         <h3 className="form-subtitle"><CalendarBlankIcon size={21} aria-hidden /> Visita y ejecución</h3>
         <div className="form-grid">
