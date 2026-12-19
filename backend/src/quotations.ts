@@ -148,8 +148,11 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
   }
   async function buildSnapshot(owner: string, request: QuotationRequest): Promise<QuotationSnapshot> {
     if (!uuid(owner) || !validQuotationRequest(request)) throw new QuotationError(400, 'INVALID_QUOTATION');
-    const project = (await api(`/rest/v1/projects?id=eq.${request.project_id}&owner_id=eq.${owner}&select=id,name,client,city,execution_date&limit=1`))[0];
+    const project = (await api(`/rest/v1/projects?id=eq.${request.project_id}&owner_id=eq.${owner}&select=id,name,client,city,execution_date,project_type&limit=1`))[0];
     if (!project) throw new QuotationError(404, 'NOT_FOUND');
+    // Obra gris se cotiza con precio cerrado por metraje del apartamento, no con tarifas por m².
+    // Esos valores están en revisión comercial: hasta tenerlos no se emite un importe.
+    if (project.project_type === 'obra_gris') throw new QuotationError(422, 'AREA_PRICE_PENDING');
     if (!project.city) throw new QuotationError(422, 'CITY_REQUIRED');
     if (!project.execution_date || !validDate(project.execution_date)) throw new QuotationError(422, 'EXECUTION_DATE_REQUIRED');
     const visits = await api(`/rest/v1/project_visits?project_id=eq.${request.project_id}&owner_id=eq.${owner}&select=id&limit=1001`);

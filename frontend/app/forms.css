@@ -502,3 +502,22 @@ button.form-search-action:hover { background: #1c3b53; border-color: #1c3b53; }
 .builder-plan figcaption { font-size: .85rem; color: #3d4957; }
 .builder-plan-empty { margin: 0; padding: 1rem; border: 1px dashed #b8c1cc; border-radius: 6px; font-size: .9rem; color: #3d4957; }
 .builder-plan-section { display: grid; gap: .5rem; }
+/* Plano interactivo de Obra gris: las zonas se dibujan con coordenadas relativas a la imagen. */
+.plan-canvas { position: relative; width: min(100%, 56rem); border: 1px solid #d9dee5; border-radius: 6px; background: #fff; overflow: hidden; }
+.plan-canvas img { display: block; width: 100%; height: auto; }
+.plan-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.plan-canvas-drawing svg { cursor: crosshair; }
+.plan-zone polygon, .plan-zone polyline { fill: rgb(30 58 95 / .12); stroke: var(--brand-navy, #1e3a5f); stroke-width: 2px; cursor: pointer; }
+.plan-zone polyline { fill: none; stroke-dasharray: 4 3; }
+.plan-zone polygon:hover, .plan-zone polygon:focus-visible { fill: rgb(217 119 6 / .25); outline: none; stroke: #b45309; }
+.plan-zone.is-configured polygon { fill: rgb(22 101 52 / .14); stroke: #166534; }
+.plan-zone.is-active polygon, .plan-zone.is-active polyline { fill: rgb(217 119 6 / .3); stroke: #b45309; stroke-width: 3px; }
+.plan-zone.is-active circle { fill: #b45309; }
+.plan-zone-label { position: absolute; transform: translate(-50%, -50%); padding: .1rem .4rem; border-radius: 4px; background: rgb(255 255 255 / .9); color: #10233d; font-size: .75rem; font-weight: 700; white-space: nowrap; pointer-events: none; }
+.plan-zone-list { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.plan-zone-list button { display: inline-flex; align-items: center; gap: .35rem; min-height: 2.75rem; padding: .4rem .9rem; border: 1px solid #c8d0da; border-radius: 6px; background: #fff; font-size: .9rem; font-weight: 600; }
+.plan-zone-list button[aria-pressed="true"] { border-color: #b45309; background: #fff7ed; }
+.plan-zone-list li { display: inline-flex; align-items: center; gap: .5rem; padding: .3rem .6rem; border: 1px solid #d9dee5; border-radius: 6px; font-size: .9rem; }
+.plan-zone-list li button { min-height: 2.25rem; padding: .2rem .6rem; }
+.plan-zone-editor { display: grid; gap: .75rem; }
+.plan-zone-editor-tools { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }

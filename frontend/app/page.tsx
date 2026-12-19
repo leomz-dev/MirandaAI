@@ -243,7 +243,9 @@ function WorkspaceContent({ client, user, access }: {
       setNotice("Completa nombre, cliente y ciudad con texto válido.");
       return;
     }
-    const firstVisit = emptyVisit(1);
+    // Obra gris empieza en el plano: cada zona elegida crea su ambiente.
+    const zoned = form.get("projectType") === "obra_gris";
+    const firstVisit = zoned ? null : emptyVisit(1);
     const next: Project = {
       dirty: true,
       id: crypto.randomUUID(),
@@ -254,7 +256,7 @@ function WorkspaceContent({ client, user, access }: {
       executionDate: String(form.get("executionDate")),
       ...(form.get("projectType") ? { projectType: String(form.get("projectType")) } : {}),
       ...(form.get("projectType") === "obra_gris" ? { builderId: String(form.get("builderId")), builderProjectId: String(form.get("builderProjectId")), builderUnitId: String(form.get("builderUnitId")) } : {}),
-      visits: [firstVisit],
+      visits: firstVisit ? [firstVisit] : [],
       updatedAt: now,
     };
     setProjects((old) => [next, ...old]);
@@ -263,8 +265,8 @@ function WorkspaceContent({ client, user, access }: {
     setEntryTarget("overview");
     setFromQuotes(false);
     setActiveProject(next.id);
-    setActiveVisit(firstVisit.id);
-    location("Proyectos", next.id, firstVisit.id);
+    setActiveVisit(firstVisit?.id ?? null);
+    location("Proyectos", next.id, firstVisit?.id ?? null);
   };
   const updateVisit = (patch: Partial<Visit>) => {
     if (!project || !visit) return;
@@ -283,6 +285,15 @@ function WorkspaceContent({ client, user, access }: {
             },
       ),
     );
+  };
+  const openZone = (zone: { label: string; space: string }) => {
+    if (!project) return;
+    const existing = project.visits.find(v => v.name.trim().toLowerCase() === zone.label.toLowerCase());
+    const room = existing ?? { ...emptyVisit(project.visits.length + 1), name: zone.label, space: zone.space };
+    if (!existing) setProjects(old => old.map(item => item.id === project.id
+      ? { ...item, visits: [...item.visits, room], updatedAt: new Date().toISOString() } : item));
+    setActiveVisit(room.id);
+    location("Proyectos", project.id, room.id, null, fromQuotes);
   };
   const addVisit = () => {
     if (!project) return;
@@ -556,6 +567,8 @@ function WorkspaceContent({ client, user, access }: {
             }
             onBack={() => navigate(fromQuotes ? "Cotizaciones" : "Proyectos")}
             onAddVisit={addVisit}
+            onOpenZone={openZone}
+            isAdmin={access.canEditCatalog}
             onSelectVisit={(id) => {
               setActiveVisit(id);
               location("Proyectos", project.id, id, null, fromQuotes);

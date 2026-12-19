@@ -39,6 +39,7 @@ export const integrationMessages: Record<string,string> = {
  NO_SELECTION:'Añade productos a los ambientes del proyecto antes de cotizar.',
  CATALOG_NOT_PUBLISHED:'Aún no hay productos publicados para cotizar.',
  PRODUCT_NOT_PUBLISHED:'Hay referencias en revisión. Sustitúyelas por productos publicados antes de cotizar.',
+ AREA_PRICE_PENDING:'Obra gris se cotiza con precio cerrado por metraje. Esos precios están en revisión y se cargarán cuando estén aprobados.',
  PRICE_NOT_FOUND:'No hay tarifa publicada para la ciudad y la fecha de ejecución del proyecto.',
  TRANSPORT_NOT_FOUND:'No hay tarifa de transporte publicada para la ciudad y la fecha de ejecución.',
  AMBIGUOUS_TRANSPORT:'Hay más de una tarifa de transporte vigente para esa ciudad y fecha.',

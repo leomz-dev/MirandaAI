@@ -102,3 +102,36 @@ export function useBuilders(enabled: boolean) {
   }, [enabled]);
   return { catalog: value, failed };
 }
+
+/** Zona marcada sobre el plano: puntos relativos a la imagen (0 a 1). */
+export type PlanZone = { id?: string; space: string; label: string; points: [number, number][] };
+
+/** Zonas predefinidas del plano de un metraje; reload tras guardarlas un administrador. */
+export function usePlanZones(unitId: string | null | undefined) {
+  const [state, setState] = useState<{ unitId: string; zones: PlanZone[] | null; failed: boolean } | null>(null);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    if (!unitId) return;
+    let active = true;
+    const client = getSupabase();
+    const request = !client ? Promise.resolve(null) : Promise.resolve(client.from("builder_plan_zones")
+      .select("id,space,label,points").eq("unit_id", unitId).order("sort"))
+      .then(({ data, error }) => (error ? null : (data as PlanZone[])), () => null);
+    void request.then(zones => { if (active) setState({ unitId, zones, failed: !zones }); });
+    return () => { active = false; };
+  }, [unitId, version]);
+  const current = unitId && state?.unitId === unitId ? state : null;
+  return { zones: current?.zones ?? null, failed: !!current?.failed, reload: () => setVersion(v => v + 1) };
+}
+
+/** Reemplaza todas las zonas del metraje. Solo lo admite la base para administradores. */
+export async function savePlanZones(unitId: string, zones: PlanZone[]): Promise<string> {
+  const client = getSupabase();
+  if (!client) return "unavailable";
+  const { data, error } = await client.rpc("save_plan_zones", {
+    p_unit_id: unitId,
+    p_zones: zones.map(({ space, label, points }) => ({ space, label, points })),
+  });
+  if (error) return "unavailable";
+  return typeof data?.status === "string" ? data.status : "unavailable";
+}

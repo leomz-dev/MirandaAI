@@ -130,6 +130,9 @@ export function RoomConfigurator({
   const valid = tileHeightValid && draft.selection.every(
     (s) => validQuantity(s) && !!s.target.trim(),
   );
+  // Obra gris: el precio se cierra por metraje del apartamento, así que solo se eligen
+  // referencias y acabados, sin medidas ni cantidades por espacio.
+  const fixed = project.projectType === "obra_gris";
   const width = Number(visit.width), length = Number(visit.length), height = Number(visit.wallHeight);
   const areas = roomAreas(visit);
   type Surface = keyof typeof areas;
@@ -149,7 +152,7 @@ export function RoomConfigurator({
   const [operationType,setOperationType] = useState<"replace"|"split">("replace");
   const [compare,setCompare] = useState<Product[]>([]);
   const original = draft.selection.find(line=>line.product_id===editing);
-  const surface = category==="Pared" ? "Paredes" : category==="Piso" ? "Piso" : null;
+  const surface = fixed ? null : category==="Pared" ? "Paredes" : category==="Piso" ? "Piso" : null;
   const capacity = surface ? remainingArea(surface,"") : "";
   const tileHeight = Number(draft.finishes.tile_height);
   // Misma superficie bruta de los cuatro muros, limitada a la altura del enchape.
@@ -176,6 +179,7 @@ export function RoomConfigurator({
   }
   function allowed(product:Product) {
     if(disabled || !splitOK || (draft.selection.length>=20 && (!original || operationType==="split"))) return false;
+    if(fixed) return true;
     if(original && original.unit!==unitFor(product)) return false;
     if(original && operationType==="split") return validQuantity({...original,quantity:custom});
     return !(surface && unitFor(product)==="m2" && !original) || (validQuantity({unit:"m2",quantity:measuredQuantity} as Selection) &&
@@ -183,17 +187,18 @@ export function RoomConfigurator({
   }
   function addProduct(product:Product) {
     if(!allowed(product) || draft.selection.some(line=>line.product_id===product.id)) return;
-    const unit = unitFor(product);
+    const unit = fixed ? "unit" : unitFor(product);
     const headings = categoryOptions([product.category || ""]);
     const target = original?.target || surface || category || (headings.length===1 ? (headings[0]==="Pared"?"Paredes":headings[0]) : "");
-    const quantity = original ? (operationType==="split"?custom:original.quantity) : surface && unit==="m2" ? measuredQuantity :
+    // En Obra gris la línea registra la referencia elegida (1 ud.); el importe sale del metraje.
+    const quantity = fixed ? "1" : original ? (operationType==="split"?custom:original.quantity) : surface && unit==="m2" ? measuredQuantity :
       unit==="m2" ? (target==="Piso" || target==="Paredes" ? remainingArea(target,product.id) : "") : "1";
     const line = {product_id:product.id,sku:product.sku,name:product.name,target,unit,quantity};
     let selection = [...draft.selection,line];
     if(original) {
-      selection = draft.selection.map(row=>row.product_id!==editing ? row : operationType==="replace" ? line :
+      selection = draft.selection.map(row=>row.product_id!==editing ? row : fixed || operationType==="replace" ? line :
         {...row,quantity:String(Number((Number(original.quantity)-Number(custom)).toFixed(3)))});
-      if(operationType==="split") selection.push(line);
+      if(!fixed && operationType==="split") selection.push(line);
     }
     // Una referencia de piso y pared usada en muros no cambia el tipo de piso.
     const floor = target==="Piso";
@@ -202,6 +207,7 @@ export function RoomConfigurator({
     requestAnimationFrame(()=>document.getElementById(`selection-${product.id}`)?.focus());
   }
   function estimate(product:Product) {
+    if(fixed) return "Precio cerrado por metraje del apartamento";
     const date=project.executionDate;
     const rates=product.prices?.filter(r=>date && r.city===project.city && r.unit===unitFor(product) && r.valid_from<=date && (!r.valid_until || date<=r.valid_until));
     if(catalogMode!=="published" || product.id.includes(":")) return "Sin precio aprobado · referencia en revisión";
@@ -686,9 +692,9 @@ export function RoomConfigurator({
         <div className="mt-4 space-y-3">
           {draft.selection.map((s, i) => (
             <div key={s.product_id} className="material-line"><div className="material-line-head">
-              <button type="button" id={`selection-${s.product_id}`} aria-expanded={expanded===s.product_id} onClick={()=>setExpanded(expanded===s.product_id?"":s.product_id)}><strong>{s.target || "Zona pendiente"}</strong> · {s.name || s.sku} · {s.quantity || "—"} {s.unit==="unit"?"ud.":s.unit==="m2"?"m²":"ml"} {s.product_id.includes(":") && <strong className="text-amber-900"> · En revisión, sin tarifa</strong>} <span>Editar</span></button>
+              <button type="button" id={`selection-${s.product_id}`} aria-expanded={expanded===s.product_id} onClick={()=>setExpanded(expanded===s.product_id?"":s.product_id)}><strong>{s.target || "Zona pendiente"}</strong> · {s.name || s.sku}{fixed ? "" : ` · ${s.quantity || "—"} ${s.unit==="unit"?"ud.":s.unit==="m2"?"m²":"ml"}`} {s.product_id.includes(":") && <strong className="text-amber-900"> · En revisión, sin tarifa</strong>} <span>Editar</span></button>
               <div className="material-types"><button disabled={disabled} onClick={()=>editLine(s,false)}>Cambiar referencia</button>
-              {s.unit==="m2" && Number(s.quantity)>0 && <button disabled={disabled} onClick={()=>editLine(s,true)}>Dividir superficie</button>}</div></div>
+              {!fixed && s.unit==="m2" && Number(s.quantity)>0 && <button disabled={disabled} onClick={()=>editLine(s,true)}>Dividir superficie</button>}</div></div>
             <fieldset hidden={expanded!==s.product_id} style={expanded!==s.product_id?{display:"none"}:undefined}
               disabled={disabled}
               key={s.product_id}
@@ -697,7 +703,7 @@ export function RoomConfigurator({
               <legend className="sr-only">
                 {s.sku} · {s.name}
               </legend>
-              {s.unit === "m2" && <div className="col-span-full text-sm">
+              {!fixed && s.unit === "m2" && <div className="col-span-full text-sm">
                 <p>Usa las medidas del ambiente o ajusta la cantidad para un revestimiento parcial.</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {(["Piso", "Paredes"] as const).map(surface => {
@@ -713,7 +719,7 @@ export function RoomConfigurator({
                 </div>
                 <p className="mt-2 text-xs text-slate-600">Piso = ancho × largo. Paredes = perímetro × altura de los cuatro muros, antes de descontar puertas y ventanas.</p>
               </div>}
-              <label className="form-field">
+              {!fixed && <label className="form-field">
                 Cantidad
                 <input
                   inputMode="decimal"
@@ -741,8 +747,8 @@ export function RoomConfigurator({
                       : "Usa una cantidad positiva con hasta 3 decimales."}
                   </span>
                 )}
-              </label>
-              <label className="form-field">
+              </label>}
+              {!fixed && <label className="form-field">
                 Unidad
                 <select
                   disabled={!s.product_id.includes(":") && !items.some(p => p.id === s.product_id && p.unit && p.unit !== s.unit)}
@@ -761,7 +767,7 @@ export function RoomConfigurator({
                   <option value="m2">m²</option>
                   <option value="ml">ml</option>
                 </select>
-              </label>
+              </label>}
               <label className="form-field material-zone">
                 Zona de aplicación
                 <input
@@ -826,7 +832,7 @@ export function RoomConfigurator({
           {searchMessage && <p role="alert">{searchMessage} <button onClick={()=>void search()}>Reintentar</button></p>}
           {searching && <p role="status">Consultando catálogo…</p>}
           {browse && !floorStep && !searching && !searchMessage && !results.length && <p role="status">No hay referencias para esta selección.</p>}
-          {compare.length>0 && <section className="material-compare"><h3>Comparación · {proposedQuantity || "—"} {unitFor(compare[0])==="m2"?"m²":unitFor(compare[0])==="unit"?"ud.":"ml"}</h3>
+          {compare.length>0 && <section className="material-compare"><h3>Comparación{fixed ? "" : ` · ${proposedQuantity || "—"} ${unitFor(compare[0])==="m2"?"m²":unitFor(compare[0])==="unit"?"ud.":"ml"}`}</h3>
             <div>{compare.map(p=><article key={p.id}>{p.images?.[0]?.url && <img src={p.images[0].url} alt={p.name}/>}
             <strong>{p.name}</strong><p>{[p.dimensions,p.finish].filter(Boolean).join(" · ")}</p><b>{estimate(p)}</b>
             <button disabled={!allowed(p) || draft.selection.some(s=>s.product_id===p.id)} onClick={()=>addProduct(p)}>Elegir acabado</button>

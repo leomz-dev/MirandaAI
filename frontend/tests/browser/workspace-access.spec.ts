@@ -28,7 +28,14 @@ function advisor(number: number, name: string) {
 
 const first = advisor(1, "Casa del río");
 const second = advisor(2, "Apartamento del parque");
-const accounts = [first, second];
+// Obra gris con metraje y plano: los ambientes salen de las zonas marcadas.
+const third = advisor(3, "Apartamento obra gris");
+Object.assign(third.project, {
+  project_type: "obra_gris", builder_id: "16000000-0000-4000-8000-000000000001",
+  builder_project_id: "17000000-0000-4000-8000-000000000001", builder_unit_id: "18000000-0000-4000-8000-000000000001",
+});
+Object.assign(third.visit, { name: "Cocina", width: "", length: "", wall_height: "" });
+const accounts = [first, second, third];
 let roomPosts: { selection: { product_id: string }[]; finishes?: Record<string, unknown> }[] = [];
 
 async function login(page: Page, account: typeof first) {
@@ -90,6 +97,13 @@ test.beforeEach(async ({ page }) => {
       { id: "18000000-0000-4000-8000-000000000001", builder_project_id: "17000000-0000-4000-8000-000000000001", area_m2: 52, plan_path: "18000000-0000-4000-8000-000000000001.webp", plan_label: "Apartamento tipo 52" },
       { id: "18000000-0000-4000-8000-000000000002", builder_project_id: "17000000-0000-4000-8000-000000000001", area_m2: 56.5, plan_path: null, plan_label: null },
     ] });
+    if (pathname === "/rest/v1/builder_plan_zones") {
+      expect(searchParams.get("unit_id")).toBe("eq.18000000-0000-4000-8000-000000000001");
+      return route.fulfill({ json: [
+        { id: "19000000-0000-4000-8000-000000000001", space: "Cocina", label: "Cocina", points: [[0, 0], [0.5, 0], [0.5, 0.5], [0, 0.5]] },
+        { id: "19000000-0000-4000-8000-000000000002", space: "Sala", label: "Sala", points: [[0.5, 0], [1, 0], [1, 1], [0.5, 1]] },
+      ] });
+    }
     expect(searchParams.get("owner_id")).toBe("eq." + user.id);
     if (pathname === "/rest/v1/projects") {
       const id = searchParams.get("id");
@@ -464,4 +478,26 @@ test("a removed advisor cannot resume a project from an open tab", async ({page}
   await expect(page.getByText("Acceso retirado")).toBeVisible();
   await expect(page.getByText(/Casa del río/)).toHaveCount(0);
   await expect(page.getByRole("navigation")).toHaveCount(0);
+});
+
+test("obra gris opens the zones of the official plan without per-room measurements", async ({ page }, info) => {
+  await page.goto("/?view=Proyectos");
+  await login(page, third);
+  await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
+  const plan = page.getByRole("figure", { name: "Plano Torre Norte · 52 m²" });
+  await expect(plan.getByRole("img", { name: "Plano Torre Norte · 52 m²" })).toBeVisible();
+  await expect(page.getByText(/precio cerrado del metraje 52 m²/)).toBeVisible();
+  const areas = plan.getByRole("group", { name: "Áreas del apartamento" });
+  await expect(areas.getByRole("button")).toHaveText(["Cocina", "Sala"]);
+  await expect(plan.getByRole("button", { name: "Configurar Sala" })).toHaveCount(1);
+  // Sin medidas por espacio ni botón genérico de "Añadir ambiente".
+  await expect(page.getByRole("button", { name: "Medidas y condiciones" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Añadir ambiente" })).toHaveCount(0);
+  await plan.getByRole("button", { name: "Configurar Cocina" }).click();
+  await expect(areas.getByRole("button", { name: "Cocina" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Acabados de Cocina" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("heading", { name: /Acabados base/ })).toBeVisible();
+  // El asesor no ve el editor de zonas.
+  await expect(page.getByRole("button", { name: /zonas del plano/ })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("obra-gris-plan.png") });
 });

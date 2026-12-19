@@ -14,8 +14,8 @@ import { RoomConfigurator } from "../components/RoomConfigurator";
 import { ImageStudio } from "../components/ImageStudio";
 import { QuotationStudio } from "../components/QuotationStudio";
 import { projectTypeLabel } from "../../../backend/src/project-scope";
-import { areaLabel, useBuilders } from "../lib/useProjectTypes";
-import { BuilderPlan } from "../components/BuilderPlan";
+import { areaLabel, useBuilders, usePlanZones } from "../lib/useProjectTypes";
+import { PlanCanvas, PlanZoneEditor, zonePresets } from "../components/PlanZones";
 
 type Props = {
   client: SupabaseClient;
@@ -27,6 +27,9 @@ type Props = {
   onBack: () => void;
   onSectionChange: (quote: boolean) => void;
   onAddVisit: () => void;
+  /** Obra gris: abre (o crea) el ambiente de la zona del plano elegida. */
+  onOpenZone: (zone: { label: string; space: string }) => void;
+  isAdmin: boolean;
   onSelectVisit: (id: string) => void;
   onUpdateVisit: (patch: Partial<Visit>) => void;
   projectEditor: ReactNode;
@@ -46,6 +49,8 @@ export function ProjectDetailPage({
   onSectionChange,
   onBack,
   onAddVisit,
+  onOpenZone,
+  isAdmin,
   onSelectVisit,
   onUpdateVisit,
   projectEditor,
@@ -58,6 +63,14 @@ export function ProjectDetailPage({
   const builderName = builderCatalog?.builders.find(b => b.id === project.builderId)?.name;
   const builderProjectName = builderCatalog?.projects.find(p => p.id === project.builderProjectId)?.name;
   const builderUnit = builderCatalog?.units.find(u => u.id === project.builderUnitId);
+  // Obra gris con metraje: los ambientes son las zonas del plano y no se miden.
+  // No depende de que cargue el catálogo de constructoras, para no mostrar medidas un instante.
+  const planned = project.projectType === "obra_gris" && !!project.builderUnitId;
+  const { zones, failed: zonesFailed, reload: reloadZones } = usePlanZones(planned ? project.builderUnitId : null);
+  const [editingZones, setEditingZones] = useState(false);
+  const zoneLabels = (zones?.length ? zones : zonePresets).map(z => z.label.toLowerCase());
+  const visitFor = (label: string) => project.visits.find(v => v.name.trim().toLowerCase() === label.toLowerCase());
+  const otherVisits = planned ? project.visits.filter(v => !zoneLabels.includes(v.name.trim().toLowerCase())) : project.visits;
   return (
     <div className="project-workspace mx-auto max-w-6xl space-y-5 px-4 py-5 md:px-8">
       <header className="visit-heading">
@@ -86,13 +99,6 @@ export function ProjectDetailPage({
         </details>
       </header>
       {persistence}
-      {project.projectType === "obra_gris" && builderUnit && (
-        <section aria-labelledby="builder-plan-heading" className="builder-plan-section">
-          <h2 id="builder-plan-heading" className="text-xl font-bold">Plano del apartamento</h2>
-          <p className="text-sm text-slate-700">Plano oficial de la constructora. Úsalo como base para configurar cada ambiente y verifica las medidas en la visita.</p>
-          <BuilderPlan unit={builderUnit} projectName={builderProjectName} />
-        </section>
-      )}
       <nav
         aria-label="Secciones del proyecto"
         className="flex gap-1 border-b border-slate-200 pb-2"
@@ -113,19 +119,31 @@ export function ProjectDetailPage({
         </button>
       </nav>
       <section hidden={quoteOpen} aria-label="Visita y ambientes">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xl font-bold">Ambientes del proyecto</h2>
-          <Button onClick={onAddVisit}>
+        {planned && <section aria-labelledby="builder-plan-heading" className="builder-plan-section mb-4">
+          <h2 id="builder-plan-heading" className="text-xl font-bold">Plano del apartamento</h2>
+          <p className="text-sm text-slate-700">Elige un área en el plano para configurarla. Muros, pintura, piso y cielo raso se cotizan con el precio cerrado del metraje{builderUnit ? " " + areaLabel(builderUnit.area_m2) : ""}: aquí solo se eligen acabados y productos.</p>
+          {!builderUnit ? <p className="builder-plan-empty" aria-live="polite">Cargando plano…</p> : editingZones && zones ? (
+            <PlanZoneEditor unit={builderUnit} projectName={builderProjectName} zones={zones}
+              onCancel={() => setEditingZones(false)} onSaved={() => { setEditingZones(false); reloadZones(); }} />
+          ) : (
+            <PlanCanvas unit={builderUnit} projectName={builderProjectName} zones={zones} failed={zonesFailed}
+              active={visit?.name} configured={label => !!visitFor(label)} onSelect={onOpenZone}
+              onEdit={isAdmin && builderUnit.plan_path && zones ? () => setEditingZones(true) : undefined} />
+          )}
+        </section>}
+        {(!planned || otherVisits.length > 0) && <><div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xl font-bold">{planned ? "Otros ambientes guardados" : "Ambientes del proyecto"}</h2>
+          {!planned && <Button onClick={onAddVisit}>
             <Icon name="plus" size={16} />
             Añadir ambiente
-          </Button>
+          </Button>}
         </div>
         <div
           role="group"
           aria-label="Ambientes del proyecto"
           className="flex flex-wrap gap-2"
         >
-          {project.visits.map((item) => (
+          {otherVisits.map((item) => (
             <button
               key={item.id}
               aria-pressed={visit?.id === item.id}
@@ -133,10 +151,10 @@ export function ProjectDetailPage({
               className="visit-room-card"
             >
               <Icon name="room"/>
-              <span><strong>{item.space || item.name}</strong><small>{item.space ? item.name + " · " : ""}{measureStatus(item)}</small></span>
+              <span><strong>{item.space || item.name}</strong><small>{item.space ? item.name + " · " : ""}{planned ? "Sin zona en el plano" : measureStatus(item)}</small></span>
             </button>
           ))}
-        </div>
+        </div></>}
 
         {visit ? (
           <RoomWorkspace
@@ -147,11 +165,12 @@ export function ProjectDetailPage({
             visit={visit}
             onUpdateVisit={onUpdateVisit}
             onQuote={() => onSectionChange(true)}
+            fixed={planned}
           />
         ) : (
           <p className="mt-4 text-sm">
-            Añade el primer ambiente para registrar sus medidas, foto y
-            materiales.
+            {planned ? "Elige un área del plano para elegir sus acabados y productos." :
+              "Añade el primer ambiente para registrar sus medidas, foto y materiales."}
           </p>
         )}
       </section>
@@ -169,21 +188,25 @@ function RoomWorkspace({
   visit,
   onUpdateVisit,
   onQuote,
+  fixed,
 }: Pick<Props, "client" | "userId" | "project" | "onUpdateVisit"> & {
   visit: Visit;
   onQuote: () => void;
+  /** Obra gris con metraje: sin paso de medidas, el precio sale del metraje. */
+  fixed: boolean;
 }) {
   type Tool = "measures" | "materials" | "visual";
   const positionKey = `visit-task:${userId}:${project.id}:${visit.id}`;
-  const [tool, selectTool] = useState<Tool>(() => {
+  const [selected, selectTool] = useState<Tool>(() => {
     const last = readVisitPosition(positionKey);
-    return last === "materials" || last === "visual" ? last : "measures";
+    return last === "materials" || last === "visual" ? last : fixed ? "materials" : "measures";
   });
   function setTool(next: Tool) {
     rememberVisitPosition(positionKey,next);
     selectTool(next);
   }
   const areas = roomAreas(visit);
+  const tool = fixed && selected === "measures" ? "materials" : selected;
   return (
     <div className="mt-5">
       <div
@@ -194,10 +217,10 @@ function RoomWorkspace({
         {(
           [
             ["measures", "Medidas y condiciones"],
-            ["materials", "Foto y materiales"],
+            ["materials", fixed ? `Acabados de ${visit.name}` : "Foto y materiales"],
             ["visual", "Preparar visualización"],
           ] as const
-        ).map(([id, label]) => (
+        ).filter(([id]) => !fixed || id !== "measures").map(([id, label]) => (
           <button
             key={id}
             aria-pressed={tool === id}
@@ -208,7 +231,7 @@ function RoomWorkspace({
           </button>
         ))}
       </div>
-      <section hidden={tool !== "measures"} className="form-panel" aria-labelledby="measures-heading">
+      {!fixed && <section hidden={tool !== "measures"} className="form-panel" aria-labelledby="measures-heading">
         <FormHeading context="Visita" detail="Medición" id="measures-heading" title={`Medidas de ${visit.space || visit.name}`}>
           <dl className="measure-total" aria-live="polite">
             <div><dt>Piso</dt><dd>{areas.Piso ? areas.Piso.toLocaleString("es-CO") + " m²" : "—"}</dd></div>
@@ -285,7 +308,7 @@ function RoomWorkspace({
             Continuar con foto y materiales <Icon name="arrow" size={16} />
           </Button>
         </footer>
-      </section>
+      </section>}
       <div hidden={tool !== "materials"}>
         <RoomConfigurator
           visible={tool === "materials"}

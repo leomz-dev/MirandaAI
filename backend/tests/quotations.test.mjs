@@ -149,3 +149,18 @@ test('published options use the advisor session, published COP rates and inclusi
   assert.equal(data.items[0].prices[0].amount_cop,'1000');
   assert.equal(data.items[0].prices[0].valid_until,'2027-12-31');
 });
+test('obra gris waits for the closed price per area instead of pricing by m2',async()=>{
+ const original=globalThis.fetch;
+ const calls=[];
+ globalThis.fetch=async(url)=>{
+  const u=String(url); calls.push(u);
+  if(u.includes('/rest/v1/projects?')) return Response.json([{...meta,project_type:'obra_gris'}]);
+  throw new Error(`unexpected ${u}`);
+ };
+ try {
+  const service=quotationService('http://127.0.0.1:54321','sb_secret_test');
+  await assert.rejects(service.preview(owner,{project_id:project,discount:null,iva:null}),/AREA_PRICE_PENDING/);
+  assert.equal(calls.length,1);
+  assert.match(calls[0],/project_type/);
+ } finally { globalThis.fetch=original; }
+});
