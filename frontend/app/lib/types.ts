@@ -28,9 +28,10 @@ export type Project = {
   executionDate?: string;
   /** Ausente mientras la base no admita tipos; equivale a Remodelación. */
   projectType?: string;
-  /** Solo en Obra gris: constructora y proyecto de esa constructora. */
+  /** Solo en Obra gris: constructora, proyecto de esa constructora y metraje elegido. */
   builderId?: string;
   builderProjectId?: string;
+  builderUnitId?: string;
   visits: Visit[];
   updatedAt: string;
 };

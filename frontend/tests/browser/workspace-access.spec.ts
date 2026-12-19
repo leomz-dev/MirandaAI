@@ -59,6 +59,16 @@ test.beforeEach(async ({ page }) => {
         token_type: "bearer", expires_in: 3600, user: account.user,
       } });
     }
+    // Plano privado: enlace firmado ficticio y una imagen mínima.
+    if (pathname.startsWith("/storage/v1/object/sign/builder-plans/")) {
+      if (request.method() === "POST") {
+        authenticated(request.headers().authorization);
+        return route.fulfill({ json: { signedURL: pathname.replace("/storage/v1", "") + "?token=local" } });
+      }
+      // La imagen se pide con el token del enlace firmado, sin cabecera de sesión.
+      expect(searchParams.get("token")).toBe("local");
+      return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64") });
+    }
     const { user, project, visit } = authenticated(request.headers().authorization);
     if (pathname === "/auth/v1/user") return route.fulfill({ json: user });
     if (pathname === "/auth/v1/logout") return route.fulfill({ status: 204 });
@@ -74,6 +84,11 @@ test.beforeEach(async ({ page }) => {
     if (pathname === "/rest/v1/builder_projects") return route.fulfill({ json: [
       { id: "17000000-0000-4000-8000-000000000001", builder_id: "16000000-0000-4000-8000-000000000001", name: "Torre Norte", city: "Cali" },
       { id: "17000000-0000-4000-8000-000000000002", builder_id: "16000000-0000-4000-8000-000000000001", name: "Parque Sur", city: null },
+    ] });
+    if (pathname === "/rest/v1/builder_project_units") return route.fulfill({ json: [
+      { id: "18000000-0000-4000-8000-000000000003", builder_project_id: "17000000-0000-4000-8000-000000000002", area_m2: 48, plan_path: null, plan_label: null },
+      { id: "18000000-0000-4000-8000-000000000001", builder_project_id: "17000000-0000-4000-8000-000000000001", area_m2: 52, plan_path: "18000000-0000-4000-8000-000000000001.webp", plan_label: "Apartamento tipo 52" },
+      { id: "18000000-0000-4000-8000-000000000002", builder_project_id: "17000000-0000-4000-8000-000000000001", area_m2: 56.5, plan_path: null, plan_label: null },
     ] });
     expect(searchParams.get("owner_id")).toBe("eq." + user.id);
     if (pathname === "/rest/v1/projects") {
@@ -296,11 +311,13 @@ test("project form keeps input and focuses linked errors on narrow screens", asy
   await type.selectOption("obra_gris");
   const builder = dialog.getByLabel(/^Constructora/);
   const builderProject = dialog.getByLabel(/Proyecto de la constructora/);
+  const unit = dialog.getByLabel(/^Metraje/);
   await expect(builderProject).toBeDisabled();
+  await expect(unit).toBeDisabled();
   await save.click();
   const missing = dialog.getByRole("alert");
   await expect(missing).toBeFocused();
-  await expect(missing.getByRole("button")).toHaveText(["Constructora", "Proyecto de la constructora"]);
+  await expect(missing.getByRole("button")).toHaveText(["Constructora", "Proyecto de la constructora", "Metraje"]);
   await missing.getByRole("button", { name: "Constructora", exact: true }).click();
   await expect(builder).toBeFocused();
   await expect(builder).toHaveAccessibleDescription("Selecciona la constructora.");
@@ -308,7 +325,19 @@ test("project form keeps input and focuses linked errors on narrow screens", asy
   await expect(builderProject.locator("option")).toHaveText(["Sin proyectos cargados para esta constructora"]);
   await builder.selectOption({ label: "Constructora Uno" });
   await expect(builderProject.locator("option:not([disabled])")).toHaveText(["Torre Norte · Cali", "Parque Sur"]);
+  // Un solo metraje: se elige solo; sin plano cargado se avisa.
   await builderProject.selectOption({ label: "Parque Sur" });
+  await expect(unit).toHaveValue("18000000-0000-4000-8000-000000000003");
+  await expect(dialog.getByText("Este metraje aún no tiene plano oficial cargado.")).toBeVisible();
+  // Varios metrajes: hay que elegir uno y aparece su plano.
+  await builderProject.selectOption({ label: "Torre Norte · Cali" });
+  await expect(unit).toHaveValue("");
+  await expect(unit.locator("option:not([disabled])")).toHaveText(["52 m²", "56,5 m² · sin plano"]);
+  await unit.selectOption({ label: "52 m²" });
+  const plan = dialog.getByRole("img", { name: "Plano Torre Norte · 52 m²" });
+  await plan.scrollIntoViewIfNeeded();
+  await expect(plan).toBeVisible();
+  await expect(plan).toHaveAttribute("src", /builder-plans\/18000000-0000-4000-8000-000000000001\.webp/);
   await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(0);
   for (const [width, height] of [[320, 650], [667, 375], [768, 920], [1440, 900]]) {
     await page.setViewportSize({ width, height });

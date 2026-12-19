@@ -5,7 +5,8 @@ import { CalendarBlankIcon } from "@phosphor-icons/react/dist/csr/CalendarBlank"
 import { localDate } from "../lib/drafts";
 import { cities, type Project } from "../lib/types";
 import { DEFAULT_PROJECT_TYPE, projectTypes } from "../../../backend/src/project-scope";
-import { useBuilders, useProjectTypes } from "../lib/useProjectTypes";
+import { areaLabel, useBuilders, useProjectTypes } from "../lib/useProjectTypes";
+import { BuilderPlan } from "./BuilderPlan";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { FormHeading } from "./FormUI";
@@ -20,13 +21,14 @@ const fields = {
   projectType: ["Tipo de proyecto", ""],
   builderId: ["Constructora", "Selecciona la constructora."],
   builderProjectId: ["Proyecto de la constructora", "Selecciona el proyecto de la constructora."],
+  builderUnitId: ["Metraje", "Selecciona el metraje del apartamento."],
 } as const;
 type Field = keyof typeof fields;
 type Values = Pick<Project, Field>;
 
-const builderFields: Field[] = ["builderId", "builderProjectId"];
+const builderFields: Field[] = ["builderId", "builderProjectId", "builderUnitId"];
 function issues(values: Values) {
-  // Constructora y proyecto solo se exigen en Obra gris.
+  // Constructora, proyecto y metraje solo se exigen en Obra gris.
   return (Object.keys(fields) as Field[]).filter(key => fields[key][1] && !values[key]?.trim() &&
     (!builderFields.includes(key) || values.projectType === "obra_gris"));
 }
@@ -41,32 +43,52 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
   const typesReady = useProjectTypes(values.builderId !== undefined);
   const { catalog, failed } = useBuilders(typesReady);
   const id = (key: Field) => (creating ? "new" : "edit") + "-project-" + key;
-  // Al editar, Obra gris solo se guarda cuando ya hay constructora y proyecto:
+  // Al editar, Obra gris solo se guarda cuando ya hay constructora, proyecto y metraje:
   // mientras tanto la elección queda en este formulario y el autoguardado no la envía.
-  const [pending, setPending] = useState<null | { builderId: string }>(null);
-  const shown: Values = pending ? { ...values, projectType: "obra_gris", builderId: pending.builderId, builderProjectId: "" } : values;
+  const [pending, setPending] = useState<null | { builderId: string; builderProjectId: string }>(null);
+  const shown: Values = pending
+    ? { ...values, projectType: "obra_gris", builderId: pending.builderId, builderProjectId: pending.builderProjectId, builderUnitId: "" }
+    : values;
   const type = shown.projectType || DEFAULT_PROJECT_TYPE;
   const builders = catalog?.builders ?? [];
   const builderProjects = (catalog?.projects ?? []).filter(p => p.builder_id === shown.builderId);
+  const unitsOf = (projectId?: string) => (catalog?.units ?? []).filter(u => u.builder_project_id === projectId);
+  const units = unitsOf(shown.builderProjectId);
+  const unit = units.find(u => u.id === shown.builderUnitId);
   const obraGrisReady = builders.length > 0;
 
+  function commit(builderId: string, builderProjectId: string, builderUnitId: string) {
+    onChange("projectType", "obra_gris");
+    onChange("builderId", builderId);
+    onChange("builderProjectId", builderProjectId);
+    onChange("builderUnitId", builderUnitId);
+    setPending(null);
+  }
+
   function choose(key: Field, value: string) {
+    // Si el proyecto tiene un solo metraje, se elige solo.
+    const only = key === "builderProjectId" ? unitsOf(value) : [];
+    const single = only.length === 1 ? only[0].id : "";
     if (key === "projectType") {
-      if (value === "obra_gris" && !creating) return setPending({ builderId: "" });
+      if (value === "obra_gris" && !creating) return setPending({ builderId: "", builderProjectId: "" });
       setPending(null);
       onChange("projectType", value);
       onChange("builderId", "");
       onChange("builderProjectId", "");
+      onChange("builderUnitId", "");
+    } else if (pending) {
+      if (key === "builderId") return setPending({ builderId: value, builderProjectId: "" });
+      if (key === "builderProjectId") {
+        return single ? commit(pending.builderId, value, single) : setPending({ ...pending, builderProjectId: value });
+      }
+      if (key === "builderUnitId" && value) commit(pending.builderId, pending.builderProjectId, value);
     } else if (key === "builderId") {
-      if (pending) return setPending({ builderId: value });
       onChange("builderId", value);
       onChange("builderProjectId", "");
-    } else if (key === "builderProjectId" && pending) {
-      if (!value) return;
-      onChange("projectType", "obra_gris");
-      onChange("builderId", pending.builderId);
+      onChange("builderUnitId", "");
+    } else if (key === "builderProjectId") {
       onChange("builderProjectId", value);
-      setPending(null);
+      onChange("builderUnitId", single);
     } else onChange(key, value);
   }
 
@@ -104,6 +126,11 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
             <option value="" disabled>{!shown.builderId ? "Elige primero la constructora" : builderProjects.length ? "Selecciona el proyecto" : "Sin proyectos cargados para esta constructora"}</option>
             {builderProjects.map(p => <option key={p.id} value={p.id}>{p.name}{p.city ? ` · ${p.city}` : ""}</option>)}
           </select>
+        ) : key === "builderUnitId" ? (
+          <select {...attrs} disabled={!shown.builderProjectId}>
+            <option value="" disabled>{!shown.builderProjectId ? "Elige primero el proyecto" : units.length ? "Selecciona el metraje" : "Sin metrajes cargados para este proyecto"}</option>
+            {units.map(u => <option key={u.id} value={u.id}>{areaLabel(u.area_m2)}{u.plan_path ? "" : " · sin plano"}</option>)}
+          </select>
         ) : key === "city" ? (
           <select {...attrs}>
             <option value="" disabled>Selecciona una ciudad</option>
@@ -138,13 +165,19 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
         {typesReady && field("projectType")}
         {typesReady && type === "obra_gris" && field("builderId")}
         {typesReady && type === "obra_gris" && field("builderProjectId")}
+        {typesReady && type === "obra_gris" && field("builderUnitId")}
       </div>
+      {typesReady && type === "obra_gris" && unit && (
+        <div className="form-block">
+          <BuilderPlan compact unit={unit} projectName={builderProjects.find(p => p.id === shown.builderProjectId)?.name} />
+        </div>
+      )}
       {typesReady && (
         <p id={id("projectType") + "-help"} className="form-help">
-          Remodelación conserva el recorrido actual por espacio. Obra gris pide la constructora y uno de sus proyectos, y se centra en pisos, muros, pintura y cielo raso.
+          Remodelación conserva el recorrido actual por espacio. Obra gris pide la constructora, uno de sus proyectos y el metraje, muestra el plano oficial y se centra en pisos, muros, pintura y cielo raso.
           {failed ? " No se pudo leer la lista de constructoras; inténtalo de nuevo más tarde." :
             catalog && !obraGrisReady ? " La lista de constructoras aún no está cargada." :
-            pending ? " El cambio a Obra gris se guarda al elegir el proyecto." : ""}
+            pending ? " El cambio a Obra gris se guarda al elegir el metraje." : ""}
         </p>
       )}
       <section className="form-block">

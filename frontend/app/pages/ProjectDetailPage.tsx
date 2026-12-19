@@ -14,7 +14,8 @@ import { RoomConfigurator } from "../components/RoomConfigurator";
 import { ImageStudio } from "../components/ImageStudio";
 import { QuotationStudio } from "../components/QuotationStudio";
 import { projectTypeLabel } from "../../../backend/src/project-scope";
-import { useBuilders } from "../lib/useProjectTypes";
+import { areaLabel, useBuilders } from "../lib/useProjectTypes";
+import { BuilderPlan } from "../components/BuilderPlan";
 
 type Props = {
   client: SupabaseClient;
@@ -56,6 +57,7 @@ export function ProjectDetailPage({
   const { catalog: builderCatalog } = useBuilders(project.projectType === "obra_gris");
   const builderName = builderCatalog?.builders.find(b => b.id === project.builderId)?.name;
   const builderProjectName = builderCatalog?.projects.find(p => p.id === project.builderProjectId)?.name;
+  const builderUnit = builderCatalog?.units.find(u => u.id === project.builderUnitId);
   return (
     <div className="project-workspace mx-auto max-w-6xl space-y-5 px-4 py-5 md:px-8">
       <header className="visit-heading">
@@ -74,7 +76,7 @@ export function ProjectDetailPage({
         </h1>
         <p className="mt-2 text-sm text-slate-700">
           {project.projectType ? projectTypeLabel(project.projectType) + " · " : ""}
-          {builderName ? `${builderName}${builderProjectName ? " · " + builderProjectName : ""} · ` : ""}{project.client} · {project.city || "Ciudad pendiente"} · Ejecución:{" "}
+          {builderName ? `${builderName}${builderProjectName ? " · " + builderProjectName : ""}${builderUnit ? " · " + areaLabel(builderUnit.area_m2) : ""} · ` : ""}{project.client} · {project.city || "Ciudad pendiente"} · Ejecución:{" "}
           {dateLabel(project.executionDate ?? "")}
         </p>
         <details id="project-data-editor" className="mt-2">
@@ -84,6 +86,13 @@ export function ProjectDetailPage({
         </details>
       </header>
       {persistence}
+      {project.projectType === "obra_gris" && builderUnit && (
+        <section aria-labelledby="builder-plan-heading" className="builder-plan-section">
+          <h2 id="builder-plan-heading" className="text-xl font-bold">Plano del apartamento</h2>
+          <p className="text-sm text-slate-700">Plano oficial de la constructora. Úsalo como base para configurar cada ambiente y verifica las medidas en la visita.</p>
+          <BuilderPlan unit={builderUnit} projectName={builderProjectName} />
+        </section>
+      )}
       <nav
         aria-label="Secciones del proyecto"
         className="flex gap-1 border-b border-slate-200 pb-2"

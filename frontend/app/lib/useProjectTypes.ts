@@ -3,11 +3,13 @@ import { useEffect, useState } from "react";
 import { getSupabase } from "./supabase";
 
 export type Builder = { id: string; name: string };
-export type BuilderProject = { id: string; builder_id: string; name: string; city: string | null };
-export type BuilderCatalog = { builders: Builder[]; projects: BuilderProject[] };
+export type BuilderProject = { id: string; builder_id: string; name: string; city: string | null; plan_group: number | null };
+/** Metraje disponible de un proyecto de constructora, con su plano oficial si existe. */
+export type BuilderUnit = { id: string; builder_project_id: string; area_m2: number; plan_path: string | null; plan_label: string | null };
+export type BuilderCatalog = { builders: Builder[]; projects: BuilderProject[]; units: BuilderUnit[] };
 
 let probe: Promise<boolean> | undefined;
-/** Comprueba si la base admite Obra gris con constructora (migración de constructoras). */
+/** Comprueba si la base admite Obra gris con constructora y metraje (migración de metrajes). */
 export async function projectTypesSupported(): Promise<boolean> {
   try {
     const client = getSupabase();
@@ -17,7 +19,7 @@ export async function projectTypesSupported(): Promise<boolean> {
     if (!owner) return false;
     // El esquema es común a todas las cuentas: basta una comprobación con sesión.
     // Misma forma que las lecturas de borradores, siempre acotada al propietario.
-    probe ??= Promise.resolve(client.from("projects").select("project_type,builder_project_id").eq("owner_id", owner).limit(1))
+    probe ??= Promise.resolve(client.from("projects").select("project_type,builder_project_id,builder_unit_id").eq("owner_id", owner).limit(1))
       .then(({ error }) => !error, () => false);
     const supported: boolean = await probe;
     if (!supported) probe = undefined;
@@ -42,15 +44,49 @@ let catalog: Promise<BuilderCatalog | null> | undefined;
 async function loadBuilders(): Promise<BuilderCatalog | null> {
   const client = getSupabase();
   if (!client) return null;
-  const [builders, projects] = await Promise.all([
+  const [builders, projects, units] = await Promise.all([
     client.from("builders").select("id,name").order("name"),
-    client.from("builder_projects").select("id,builder_id,name,city").order("name"),
+    client.from("builder_projects").select("id,builder_id,name,city,plan_group").order("name"),
+    client.from("builder_project_units").select("id,builder_project_id,area_m2,plan_path,plan_label").order("area_m2"),
   ]);
-  if (builders.error || projects.error) return null;
-  return { builders: builders.data as Builder[], projects: projects.data as BuilderProject[] };
+  if (builders.error || projects.error || units.error) return null;
+  return {
+    builders: builders.data as Builder[],
+    projects: projects.data as BuilderProject[],
+    units: (units.data as BuilderUnit[]).map(u => ({ ...u, area_m2: Number(u.area_m2) })),
+  };
 }
 
-/** Constructoras y proyectos activos; null mientras carga o si no se pudieron leer. */
+/** Metraje en texto: 52 m², 55,5 m². */
+export const areaLabel = (area: number) => `${area.toLocaleString("es-CO", { maximumFractionDigits: 2 })} m²`;
+
+const planUrls = new Map<string, Promise<string | null>>();
+/** Enlace firmado y temporal al plano oficial guardado en el bucket privado builder-plans. */
+export function usePlanUrl(path: string | null | undefined) {
+  const [result, setResult] = useState<{ path: string; url: string | null } | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    let active = true;
+    let request = planUrls.get(path);
+    if (!request) {
+      const client = getSupabase();
+      request = !client ? Promise.resolve(null) : client.storage.from("builder-plans").createSignedUrl(path, 3600)
+        .then(({ data, error }) => (error ? null : data?.signedUrl ?? null), () => null);
+      planUrls.set(path, request);
+      // El enlace caduca a la hora: se vuelve a pedir pasados 50 minutos.
+      setTimeout(() => planUrls.delete(path), 50 * 60 * 1000);
+    }
+    void request.then(url => {
+      if (!url) planUrls.delete(path);
+      if (active) setResult({ path, url });
+    });
+    return () => { active = false; };
+  }, [path]);
+  const current = path && result?.path === path ? result : null;
+  return { url: current?.url ?? null, failed: !!current && !current.url };
+}
+
+/** Constructoras, proyectos y metrajes activos; null mientras carga o si no se pudieron leer. */
 export function useBuilders(enabled: boolean) {
   const [value, setValue] = useState<BuilderCatalog | null>(null);
   const [failed, setFailed] = useState(false);

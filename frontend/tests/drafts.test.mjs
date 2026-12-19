@@ -103,18 +103,22 @@ test('project type only travels once the project knows it', async () => {
   assert.equal('project_type' in projectPayload(base), false);
   // Antes de la migración de constructoras no viajan campos de constructora.
   assert.deepEqual(Object.keys(projectPayload({ ...base, projectType: 'remodelacion' })).filter(k => k.startsWith('builder')), []);
-  const obra = { ...base, projectType: 'obra_gris', builderId: 'b-1', builderProjectId: 'bp-1' };
+  const obra = { ...base, projectType: 'obra_gris', builderId: 'b-1', builderProjectId: 'bp-1', builderUnitId: 'u-1' };
   assert.equal(projectPayload(obra).builder_project_id, 'bp-1');
+  assert.equal(projectPayload(obra).builder_unit_id, 'u-1');
   // Volver a Remodelación limpia el vínculo con la constructora.
-  const back = projectPayload({ ...obra, projectType: 'remodelacion', builderId: '', builderProjectId: '' });
+  const back = projectPayload({ ...obra, projectType: 'remodelacion', builderId: '', builderProjectId: '', builderUnitId: '' });
   assert.equal(back.builder_id, null);
   assert.equal(back.builder_project_id, null);
+  assert.equal(back.builder_unit_id, null);
   const api = fake();
   await saveDrafts(api, [obra], () => {});
   assert.equal(api.rows.projects.get('project-1').project_type, 'obra_gris');
   assert.equal(api.rows.projects.get('project-1').builder_id, 'b-1');
-  const migrated = await listDrafts({ async list(table) { return table === 'projects' ? [{ id: 'p', revision: 1, name: 'n', client: 'c', city: 'Cali', base_date: '2026-12-17', project_type: 'obra_gris', builder_id: 'b-1', builder_project_id: 'bp-1' }] : []; } });
+  assert.equal(api.rows.projects.get('project-1').builder_unit_id, 'u-1');
+  const migrated = await listDrafts({ async list(table) { return table === 'projects' ? [{ id: 'p', revision: 1, name: 'n', client: 'c', city: 'Cali', base_date: '2026-12-17', project_type: 'obra_gris', builder_id: 'b-1', builder_project_id: 'bp-1', builder_unit_id: 'u-1' }] : []; } });
   assert.equal(migrated[0].builderProjectId, 'bp-1');
+  assert.equal(migrated[0].builderUnitId, 'u-1');
   const legacy = await listDrafts({ async list(table) { return table === 'projects' ? [{ id: 'p', revision: 1, name: 'n', client: 'c', city: 'Cali', base_date: '2026-12-17' }] : []; } });
   assert.equal(legacy[0].projectType, undefined);
 });
