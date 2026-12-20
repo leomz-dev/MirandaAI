@@ -225,12 +225,78 @@ test("switching advisors isolates local backups, project links and issued quotat
   await page.getByRole("button", { name: /Apartamento del parque/ }).click();
   await expect(page).toHaveURL(/step=quote/);
   const studio = page.getByRole("region", { name: "Cotización del proyecto" });
-  await studio.getByRole("button", { name: "Calcular vista previa" }).click();
+  await studio.getByRole("button", { name: "Ver documento detallado" }).click();
   await expect(studio.getByLabel("Documento de cotización")).toContainText(second.project.name);
   await studio.getByRole("button", { name: "Presentar al cliente" }).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: second.project.client })).toBeVisible();
+  await dialog.getByRole("button", { name: "Próximos pasos" }).click();
   await dialog.getByRole("button", { name: "Emitir cotización" }).click();
-  await expect(dialog.getByLabel("Documento de cotización")).toContainText(second.quote.folio);
+  await expect(dialog.getByRole("status")).toContainText(second.quote.folio);
+});
+
+test("the client presentation walks through each room with photos and closes on the total", async ({ page }) => {
+  const product = (n: number) => `91000000-0000-4000-8000-00000000000${n}`;
+  const selection = [
+    { product_id: product(1), sku: "PIS-01", name: "Porcelanato Roble", target: "Piso", unit: "m2", quantity: "6" },
+    { product_id: product(2), sku: "PAR-02", name: "Cerámica Blanca Brillante", target: "Pared", unit: "m2", quantity: "9" },
+  ];
+  const photo = (color: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="${color}"/>` +
+    `<path d="M0 100H400M0 200H400M133 0V300M266 0V300" stroke="#fff" stroke-width="4"/></svg>`;
+  await page.route("**/test-photos/**", route => route.fulfill({ contentType: "image/svg+xml",
+    body: photo(route.request().url().includes("roble") ? "#a47148" : "#e8ecef") }));
+  await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: {
+    record: { revision: 1, source_revision: 1, snapshot: { selection, photo_key: "room.jpg", finishes: { ceiling: "drywall_liso" } } },
+    photo_url: "/studio/hero.webp",
+  } }));
+  await page.route("**/api/v1/catalog/products?*", route => {
+    const sku = new URL(route.request().url()).searchParams.get("q");
+    const line = selection.find(l => l.sku === sku)!;
+    return route.fulfill({ json: { mode: "published", next_offset: null, items: [{
+      id: line.product_id, sku, name: line.name, material: "Porcelanato", finish: "Mate", dimensions: "60 x 60 cm",
+      images: [{ url: `/test-photos/${sku === "PIS-01" ? "roble" : "blanca"}.svg` }],
+    }] } });
+  });
+  await page.route("**/api/v1/quotations/preview", route => route.fulfill({ json: {
+    project: second.project, currency: "COP", minor_unit_scale: 0, discount: { type: "percent", value: "10" }, iva: { enabled: true, rate: "19" },
+    lines: selection.map((l, i) => ({ ...l, unit_amount_minor: "50000", minor_unit_scale: 0, currency: "COP", line_total_minor: i ? "450000" : "300000" })),
+    transport: { city: "Barranquilla", amount_minor: "80000", valid_from: "2027-01-01", valid_until: "2028-01-01" },
+    totals: { subtotal_minor: "750000", discount_minor: "75000", taxable_minor: "675000", iva_minor: "128250", transport_minor: "80000", total_minor: "883250" },
+  } }));
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("/?view=Proyectos");
+  await login(page, second);
+  await page.goto(`/?view=Proyectos&project=${second.project.id}&step=quote`);
+  const studio = page.getByRole("region", { name: "Cotización del proyecto" });
+  await expect(studio.getByRole("button", { name: /Ambiente 1.*2 acabados/ })).toBeVisible();
+  // PROPOSAL_SHOTS=<carpeta> guarda capturas de cada diapositiva para revisar el diseño.
+  const shots = process.env.PROPOSAL_SHOTS;
+  const shot = async (name: string) => {
+    if (!shots) return;
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${shots}/${name}` });
+  };
+  if (shots) await studio.screenshot({ path: `${shots}/0-flujo.png` });
+  await studio.getByRole("button", { name: "Presentar al cliente" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: second.project.client })).toBeVisible();
+  await shot("1-portada.png");
+  await dialog.getByRole("button", { name: "Siguiente" }).click();
+  await expect(dialog.getByRole("heading", { name: "Ambiente 1" })).toBeVisible();
+  await expect(dialog.getByText("Porcelanato Roble")).toBeVisible();
+  await expect(dialog.getByText("Drywall liso")).toBeVisible();
+  await expect(dialog.getByText(/750\.000/).first()).toBeVisible();
+  await shot("2-ambiente.png");
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.getByText(/883\.250/)).toBeVisible();
+  await expect(dialog.getByText("Descuento especial del 10 %")).toBeVisible();
+  await shot("3-resumen.png");
+  await dialog.getByRole("button", { name: "Siguiente" }).click();
+  await expect(dialog.getByRole("heading", { name: "Próximos pasos" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Emitir cotización" })).toBeVisible();
+  await shot("4-pasos.png");
+  await dialog.getByRole("button", { name: "Terminar" }).click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test("advisors can use a published floor and the saved dimensions of their own visit", async ({page})=>{
@@ -377,8 +443,8 @@ test("room measurements and independent tax and discount validation work on mobi
   await page.getByText("Editar datos del proyecto").click();
   await page.getByRole("button", { name: "Cotización", exact: true }).click();
   const studio = page.getByRole("region", { name: "Cotización del proyecto" });
-  await studio.getByText("Condiciones comerciales").click();
-  const preview = studio.getByRole("button", { name: "Calcular vista previa" });
+  await studio.locator("summary", { hasText: "Descuento e IVA" }).click();
+  const preview = studio.getByRole("button", { name: "Ver documento detallado" });
   await studio.getByLabel("Descuento", { exact: true }).selectOption("percent");
   const discount = studio.getByLabel("Valor del descuento (%)");
   await discount.fill("10,5");
@@ -500,4 +566,15 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   // El asesor no ve el editor de zonas.
   await expect(page.getByRole("button", { name: /zonas del plano/ })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("obra-gris-plan.png") });
+  // La propuesta de Obra gris se presenta sin precios: el valor sale del metraje, aún en revisión.
+  await page.getByRole("button", { name: "Cotización", exact: true }).click();
+  await page.getByRole("region", { name: "Cotización del proyecto" }).getByRole("button", { name: "Presentar al cliente" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: third.project.client })).toBeVisible();
+  await expect(dialog.getByText("52 m²")).toBeVisible();
+  await dialog.getByRole("button", { name: "Resumen" }).click();
+  await expect(dialog.getByText("Precio cerrado por metraje")).toBeVisible();
+  await expect(dialog.getByText(/\$/)).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Próximos pasos" }).click();
+  await expect(dialog.getByRole("button", { name: "Emitir cotización" })).toHaveCount(0);
 });

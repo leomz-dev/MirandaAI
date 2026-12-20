@@ -175,7 +175,7 @@ export function ProjectDetailPage({
         )}
       </section>
       <div hidden={!quoteOpen}>
-        <QuotationStudio key={project.id} client={client} project={project} onRoom={id => { onSectionChange(false); onSelectVisit(id); }} />
+        <QuotationStudio key={project.id} client={client} project={project} area={builderUnit ? areaLabel(builderUnit.area_m2) : undefined} onRoom={id => { onSectionChange(false); onSelectVisit(id); }} />
       </div>
     </div>
   );

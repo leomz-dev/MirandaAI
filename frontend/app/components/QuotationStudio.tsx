@@ -4,11 +4,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Project } from "../lib/types";
 import { dateLabel } from "../lib/types";
 import { integrationRequest } from "../lib/integration";
-import { Dialog } from "./Dialog";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { FormHeading } from "./FormUI";
 import { Icon } from "./Icon";
 import { Button } from "./Button";
+import { useProposalRooms } from "../lib/useProposal";
+import { ProposalPresentation } from "./ProposalPresentation";
 import {
   QuotationDocument,
   formatMinor,
@@ -38,10 +39,13 @@ export function QuotationStudio({
   client,
   project,
   onRoom,
+  area,
 }: {
   client: SupabaseClient;
   project: Project;
   onRoom: (id: string) => void;
+  /** Obra gris: metraje del apartamento, que fija el precio cerrado. */
+  area?: string;
 }) {
   const [discountType, setDiscountType] = useState<DiscountType>("none");
   const [discountValue, setDiscountValue] = useState("");
@@ -52,7 +56,10 @@ export function QuotationStudio({
   const [history, setHistory] = useState<IssuedSummary[]>([]);
   const [historyError, setHistoryError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [presenting,setPresenting] = useState(false);
+  const [presenting, setPresenting] = useState<"priced" | "plain" | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const { rooms, failed: roomsFailed, reload: reloadRooms } = useProposalRooms(client, project);
+  const areaMode = project.projectType === "obra_gris";
   const [message, setMessage] = useState("");
 
   // Una emisión conserva su clave mientras el contenido no cambie: reintentar
@@ -61,6 +68,7 @@ export function QuotationStudio({
   const resetKey = () => {
     keyRef.current = "";
     setShown(null);
+    setPreviewFailed(false);
     setMessage("");
   };
 
@@ -104,7 +112,7 @@ export function QuotationStudio({
   }
 
   async function preview() {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true);
     setMessage("Calculando la cotización con tarifas publicadas…");
     try {
@@ -114,10 +122,14 @@ export function QuotationStudio({
         requestBody(),
       );
       setShown(snapshot);
-      setMessage("Vista previa calculada. Revisa antes de emitir.");
+      setPreviewFailed(false);
+      setMessage("Cotización calculada con las tarifas publicadas.");
+      return true;
     } catch (e) {
       setShown(null);
+      setPreviewFailed(true);
       setMessage(errorMessage(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -170,6 +182,25 @@ export function QuotationStudio({
     }
   }
 
+  const priceable = ready && !!project.executionDate && !invalidDiscount && !invalidIva;
+  const configured = rooms?.filter(r => r.items.length).length ?? 0;
+  const roomsReady = rooms !== null && configured > 0;
+  const canPresent = !busy && rooms !== null && (areaMode || priceable);
+
+  async function present() {
+    if (areaMode) return setPresenting("plain");
+    if (shown || await preview()) {
+      setMessage("");
+      setPresenting("priced");
+    }
+  }
+
+  const conditionsSummary = <>
+    {discountType === "none" ? "Sin descuento" : invalidDiscount ? (showDiscountError ? "Revisa el descuento" : "Descuento pendiente") :
+      discountType === "percent" ? `Descuento del ${discountValue} %` : `Descuento de $ ${Number(discount).toLocaleString("es-CO")}`}
+    {", "}{!ivaEnabled ? "sin IVA" : invalidIva ? "revisa el IVA" : `IVA del ${ivaRate} %`}
+  </>;
+
   return (
     <section
       className="form-panel scroll-mt-6"
@@ -183,128 +214,160 @@ export function QuotationStudio({
         </span>
       </FormHeading>
       <div className="form-block">
-        <section className="quote-scope"><h3>Ambientes del proyecto</h3>
-          <ul>{project.visits.map(v=><li key={v.id}><button onClick={()=>onRoom(v.id)}><Icon name="room"/>
-            <span>{v.space || v.name}</span><Icon name="arrow" size={16}/></button></li>)}</ul>
-          {!project.visits.length && <p>Añade un ambiente para seleccionar los materiales.</p>}
-        </section>
-        {!ready && (
-          <p className="status-note mt-4">
-            Guarda el proyecto y sus ambientes en el servidor para habilitar la
-            cotización.
-          </p>
-        )}
-        {ready && !project.executionDate && (
-          <p className="status-note mt-4">
-            Falta la fecha prevista de ejecución para consultar las tarifas.{" "}
-            <button className="font-semibold underline" onClick={() => {
-              const editor = document.querySelector<HTMLDetailsElement>("#project-data-editor");
-              if (editor) editor.open = true;
-              document.getElementById("edit-project-executionDate")?.focus();
-            }}>Añadir fecha</button>
-          </p>
-        )}
-
-        <details className="quote-conditions">
-          <summary>
-            <span>Condiciones comerciales</span>
-            <small>{discountType === "none" ? "Sin descuento" : invalidDiscount ? (showDiscountError ? "Revisa el descuento" : "Descuento pendiente") :
-              discountType === "percent" ? `Descuento del ${discountValue} %` : `Descuento de $ ${Number(discount).toLocaleString("es-CO")}`}
-              {" · "}{!ivaEnabled ? "Sin IVA" : invalidIva ? "Revisa el IVA" : `IVA ${ivaRate} %`}</small>
-            <CaretDownIcon size={18} aria-hidden />
-          </summary>
-          <fieldset disabled={!ready || busy} className="form-grid">
-            <legend className="sr-only">Descuento e IVA</legend>
-            <div className="form-stack">
-              <div className="form-field">
-                <label htmlFor="discount-type">Descuento</label>
-                <select id="discount-type" value={discountType} onChange={e => {
-                  resetKey();
-                  setDiscountTouched(false);
-                  setDiscountType(e.target.value as DiscountType);
-                }}>
-                  <option value="none">Sin descuento</option>
-                  <option value="percent">Porcentaje (%)</option>
-                  <option value="amount">Monto fijo</option>
-                </select>
-              </div>
-              {discountType !== "none" && (
-                <div className="form-field">
-                  <label htmlFor="quote-discount">{discountType === "percent" ? "Valor del descuento (%)" : "Monto del descuento"}</label>
-                  <div className="form-affix">
-                    <input id="quote-discount" inputMode={discountType === "percent" ? "decimal" : "numeric"}
-                      required onBlur={() => setDiscountTouched(true)}
-                      aria-invalid={showDiscountError} aria-describedby={showDiscountError ? "discount-error" : undefined}
-                      placeholder={discountType === "percent" ? "Ej. 10" : "Ej. 50000"}
-                      value={discountValue} maxLength={16} onChange={e => {
-                        resetKey();
-                        setDiscountValue(e.target.value);
-                      }} />
-                    <span aria-hidden>{discountType === "percent" ? "%" : "COP"}</span>
-                  </div>
-                  {showDiscountError && <span id="discount-error" className="form-error">
-                    {discountType === "percent" ? "Usa un porcentaje entre 0 y 100 con hasta dos decimales." : "Usa un monto entero en pesos, sin puntos ni comas."}
-                  </span>}
-                </div>
-              )}
-            </div>
-            <div className="form-stack">
+        <ol className="quote-flow">
+          <li className="quote-flow-step" data-done={roomsReady || undefined}>
+            <div className="quote-flow-head">
+              <span className="quote-flow-mark" aria-hidden>{roomsReady ? <Icon name="check" size={18} /> : 1}</span>
               <div>
-                <span className="form-caption">Impuesto</span>
-                <label className="form-check">
-                  <input type="checkbox" checked={ivaEnabled} onChange={e => {
-                    resetKey();
-                    setIvaEnabled(e.target.checked);
-                  }} />
-                  Incluir IVA
-                </label>
+                <h3>Ambientes de la propuesta</h3>
+                <p>{rooms === null ? "Cargando los acabados guardados…" : project.visits.length === 0
+                  ? (areaMode ? "Elige un área del plano y sus acabados para empezar." : "Añade un ambiente para seleccionar los materiales.")
+                  : `${configured} de ${project.visits.length} ${project.visits.length === 1 ? "ambiente tiene" : "ambientes tienen"} acabados elegidos. Toca uno para ajustarlo.`}</p>
               </div>
-              {ivaEnabled && (
-                <div className="form-field">
-                  <label htmlFor="quote-iva">Tarifa (%)</label>
-                  <div className="form-affix">
-                    <input id="quote-iva" inputMode="decimal"
-                      aria-invalid={invalidIva} aria-describedby={invalidIva ? "iva-error" : undefined}
-                      value={ivaRate} maxLength={6} onChange={e => {
-                        resetKey();
-                        setIvaRate(e.target.value);
-                      }} />
-                    <span aria-hidden>%</span>
-                  </div>
-                  {invalidIva && <span id="iva-error" className="form-error">Usa una tarifa entre 0 y 100 con hasta dos decimales.</span>}
-                </div>
-              )}
             </div>
-          </fieldset>
-        </details>
+            {project.visits.length > 0 && <ul className="quote-rooms">
+              {project.visits.map(v => {
+                const room = rooms?.find(r => r.id === v.id);
+                const thumb = room?.photo ?? room?.items.find(i => i.image)?.image ?? null;
+                const count = room?.items.length ?? 0;
+                return <li key={v.id}><button className="quote-room" data-empty={!count || undefined} onClick={() => onRoom(v.id)}>
+                  <span className="quote-room-thumb">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {thumb ? <img src={thumb} alt="" /> : <Icon name="room" size={26} />}
+                  </span>
+                  <span className="quote-room-text">
+                    <strong>{v.name || v.space}</strong>
+                    <small>{!v.revision ? "Sin guardar" : rooms === null ? "Cargando…" : count ? `${count} ${count === 1 ? "acabado" : "acabados"}` : "Sin acabados"}</small>
+                  </span>
+                  <Icon name={count ? "check" : "arrow"} size={18} />
+                </button></li>;
+              })}
+            </ul>}
+            {roomsFailed && <p role="alert" className="quote-flow-alert">Falta cargar algún ambiente. <button onClick={reloadRooms}>Reintentar</button></p>}
+          </li>
 
-        <div className="no-print mt-4 flex flex-wrap gap-2">
-          <Button
-            variant="primary"
-            disabled={!ready || !project.executionDate || busy || invalidDiscount || invalidIva}
-            onClick={() => void preview()}
-          >
-            {busy ? "Calculando…" : "Calcular vista previa"}
-          </Button>
-          {shown && <Button onClick={()=>setPresenting(true)}>Presentar al cliente <Icon name="arrow" size={16}/></Button>}
-          {shown?.pdf_url && (
-            <a href={shown.pdf_url} target="_blank" rel="noopener noreferrer"
-              className="inline-flex items-center rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">
-              Abrir PDF oficial
-            </a>
-          )}
-          {shown && (
-            <Button disabled={busy} onClick={() => window.print()}>
-              Imprimir o guardar PDF
-            </Button>
-          )}
-        </div>
+          <li className="quote-flow-step">
+            <div className="quote-flow-head">
+              <span className="quote-flow-mark" aria-hidden>2</span>
+              <div>
+                <h3>Condiciones del asesor</h3>
+                <p>{areaMode ? "El precio de Obra gris es cerrado por metraje y está en revisión." : <>El cliente solo verá el resultado: {conditionsSummary}.</>}</p>
+              </div>
+            </div>
+            {!ready && (
+              <p className="status-note mt-3">
+                Guarda el proyecto y sus ambientes en el servidor para habilitar la cotización.
+              </p>
+            )}
+            {ready && !project.executionDate && !areaMode && (
+              <p className="status-note mt-3">
+                Falta la fecha prevista de ejecución para consultar las tarifas.{" "}
+                <button className="font-semibold underline" onClick={() => {
+                  const editor = document.querySelector<HTMLDetailsElement>("#project-data-editor");
+                  if (editor) editor.open = true;
+                  document.getElementById("edit-project-executionDate")?.focus();
+                }}>Añadir fecha</button>
+              </p>
+            )}
+            {!areaMode && <details className="quote-conditions">
+              <summary>
+                <span>Descuento e IVA</span>
+                <small>{conditionsSummary}</small>
+                <CaretDownIcon size={18} aria-hidden />
+              </summary>
+              <fieldset disabled={!ready || busy} className="form-grid">
+                <legend className="sr-only">Descuento e IVA</legend>
+                <div className="form-stack">
+                  <div className="form-field">
+                    <label htmlFor="discount-type">Descuento</label>
+                    <select id="discount-type" value={discountType} onChange={e => {
+                      resetKey();
+                      setDiscountTouched(false);
+                      setDiscountType(e.target.value as DiscountType);
+                    }}>
+                      <option value="none">Sin descuento</option>
+                      <option value="percent">Porcentaje (%)</option>
+                      <option value="amount">Monto fijo</option>
+                    </select>
+                  </div>
+                  {discountType !== "none" && (
+                    <div className="form-field">
+                      <label htmlFor="quote-discount">{discountType === "percent" ? "Valor del descuento (%)" : "Monto del descuento"}</label>
+                      <div className="form-affix">
+                        <input id="quote-discount" inputMode={discountType === "percent" ? "decimal" : "numeric"}
+                          required onBlur={() => setDiscountTouched(true)}
+                          aria-invalid={showDiscountError} aria-describedby={showDiscountError ? "discount-error" : undefined}
+                          placeholder={discountType === "percent" ? "Ej. 10" : "Ej. 50000"}
+                          value={discountValue} maxLength={16} onChange={e => {
+                            resetKey();
+                            setDiscountValue(e.target.value);
+                          }} />
+                        <span aria-hidden>{discountType === "percent" ? "%" : "COP"}</span>
+                      </div>
+                      {showDiscountError && <span id="discount-error" className="form-error">
+                        {discountType === "percent" ? "Usa un porcentaje entre 0 y 100 con hasta dos decimales." : "Usa un monto entero en pesos, sin puntos ni comas."}
+                      </span>}
+                    </div>
+                  )}
+                </div>
+                <div className="form-stack">
+                  <div>
+                    <span className="form-caption">Impuesto</span>
+                    <label className="form-check">
+                      <input type="checkbox" checked={ivaEnabled} onChange={e => {
+                        resetKey();
+                        setIvaEnabled(e.target.checked);
+                      }} />
+                      Incluir IVA
+                    </label>
+                  </div>
+                  {ivaEnabled && (
+                    <div className="form-field">
+                      <label htmlFor="quote-iva">Tarifa (%)</label>
+                      <div className="form-affix">
+                        <input id="quote-iva" inputMode="decimal"
+                          aria-invalid={invalidIva} aria-describedby={invalidIva ? "iva-error" : undefined}
+                          value={ivaRate} maxLength={6} onChange={e => {
+                            resetKey();
+                            setIvaRate(e.target.value);
+                          }} />
+                        <span aria-hidden>%</span>
+                      </div>
+                      {invalidIva && <span id="iva-error" className="form-error">Usa una tarifa entre 0 y 100 con hasta dos decimales.</span>}
+                    </div>
+                  )}
+                </div>
+              </fieldset>
+            </details>}
+          </li>
 
-        {message && (
-          <p role="status" className="no-print status-note mt-4">
-            {message}
-          </p>
-        )}
+          <li className="quote-flow-step quote-flow-present">
+            <div className="quote-flow-head">
+              <span className="quote-flow-mark" aria-hidden>3</span>
+              <div>
+                <h3>Presentar al cliente</h3>
+                <p>Pantalla completa para la tablet: portada, cada ambiente con sus acabados, el resumen y los próximos pasos.</p>
+              </div>
+            </div>
+            <div className="no-print quote-flow-actions">
+              <Button variant="primary" className="quote-present-button" disabled={!canPresent}
+                onClick={() => void present()}>
+                {busy && !presenting ? "Calculando…" : "Presentar al cliente"} <Icon name="arrow" size={18} />
+              </Button>
+              {!areaMode && previewFailed && !shown && <Button disabled={busy || rooms === null} onClick={() => setPresenting("plain")}>
+                Presentar sin precios
+              </Button>}
+              {!areaMode && <Button disabled={!priceable || busy} onClick={() => void preview()}>
+                Ver documento detallado
+              </Button>}
+              {shown?.pdf_url && (
+                <a href={shown.pdf_url} target="_blank" rel="noopener noreferrer" className="quote-link">Abrir PDF oficial</a>
+              )}
+              {shown && <Button disabled={busy} onClick={() => window.print()}>Imprimir o guardar PDF</Button>}
+            </div>
+            {message && !presenting && <p role="status" className="no-print status-note mt-4">{message}</p>}
+          </li>
+        </ol>
 
         {historyError && (
           <div role="alert" className="no-print mt-4 flex flex-wrap items-center gap-3 text-sm text-red-800">
@@ -313,23 +376,15 @@ export function QuotationStudio({
           </div>
         )}
 
-        {shown && presenting && <Dialog wide titleId="present-quote-title" onClose={()=>setPresenting(false)}>
-          <div className="quote-tools no-print"><h2 id="present-quote-title">{shown.folio || "Propuesta para revisión"}</h2>
-          <Button onClick={()=>setPresenting(false)}>Cerrar</Button></div>
-          <QuotationDocument snapshot={shown} folio={shown.folio} issuedAt={shown.issued_at}/>
-          <div className="quote-tools no-print">
-          {!shown.folio ? <><p>Al emitir se fijan los precios de esta propuesta.</p>
-          <Button variant="primary" disabled={busy || !ready} onClick={()=>void issue()}>Emitir cotización</Button></>
-          : shown.pdf_url && <a className="quote-link" target="_blank" rel="noreferrer" href={shown.pdf_url}>Abrir PDF oficial</a>}</div>
-          <p role="status">{message}</p>
-        </Dialog>}
+        {presenting && rooms && <ProposalPresentation project={project} rooms={rooms}
+          snapshot={presenting === "priced" ? shown : null}
+          area={areaMode ? area ?? "Metraje del apartamento" : undefined}
+          folio={shown?.folio} pdfUrl={shown?.pdf_url} busy={busy} message={message}
+          onIssue={presenting === "priced" && ready ? () => void issue() : undefined}
+          onClose={() => setPresenting(null)} />}
         {shown && !presenting && (
           <div className="mt-6">
-            <QuotationDocument
-              snapshot={shown}
-              folio={shown.folio}
-              issuedAt={shown.issued_at}
-            />
+            <QuotationDocument snapshot={shown} folio={shown.folio} issuedAt={shown.issued_at} />
           </div>
         )}
 
@@ -338,29 +393,15 @@ export function QuotationStudio({
             <h3 className="text-sm font-semibold">Cotizaciones emitidas</h3>
             <ul className="mt-3 grid gap-2">
               {history.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm"
-                >
+                <li key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm">
                   <span>
                     <strong>{item.folio}</strong>
-                    <span className="ml-2 text-slate-600">
-                      {dateLabel(item.issued_at.slice(0, 10))}
-                    </span>
+                    <span className="ml-2 text-slate-600">{dateLabel(item.issued_at.slice(0, 10))}</span>
                   </span>
                   <span className="flex items-center gap-3">
-                    {item.totals && (
-                      <strong>
-                        {formatMinor(item.totals.total_minor, 0, "COP")}
-                      </strong>
-                    )}
-                    <Button
-                      className="px-3"
-                      disabled={busy}
-                      onClick={() => void reopen(item.id)}
-                    >
-                      Reabrir
-                    </Button>
+                    {item.totals && <strong>{formatMinor(item.totals.total_minor, 0, "COP")}</strong>}
+                    <Button className="px-3" disabled={busy} onClick={() => void reopen(item.id)}>Reabrir</Button>
                   </span>
                 </li>
               ))}
