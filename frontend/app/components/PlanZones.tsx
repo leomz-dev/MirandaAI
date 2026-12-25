@@ -2,6 +2,7 @@
 
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { areaLabel, savePlanZones, usePlanUrl, type BuilderUnit, type PlanZone } from "../lib/useProjectTypes";
+import { labelPoint } from "../lib/plan-geometry";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 
@@ -20,10 +21,6 @@ export const zonePresets: { label: string; space: string }[] = [
 const spaceOptions = ["Cocina", "Sala", "Comedor", "Zona de Labores", "Baño", "Habitación"];
 
 const toPoints = (points: [number, number][]) => points.map(([x, y]) => `${x},${y}`).join(" ");
-const center = (points: [number, number][]) => [
-  points.reduce((s, p) => s + p[0], 0) / points.length,
-  points.reduce((s, p) => s + p[1], 0) / points.length,
-];
 
 function PlanImage({ unit, title, children, labels = [], onPoint }: {
   unit: BuilderUnit; title: string; children?: ReactNode; labels?: PlanZone[];
@@ -48,7 +45,7 @@ function PlanImage({ unit, title, children, labels = [], onPoint }: {
         {children}
       </svg>
       {labels.map(zone => {
-        const [x, y] = center(zone.points);
+        const [x, y] = labelPoint(zone.points);
         return <span key={zone.label} className="plan-zone-label" aria-hidden style={{ left: `${x * 100}%`, top: `${y * 100}%` }}>{zone.label}</span>;
       })}
     </div>
