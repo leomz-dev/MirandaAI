@@ -15,6 +15,7 @@ import { FormHeading } from "./FormUI";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { ProductPhoto, type ProductCardData } from "./ProductCard";
+import { RateList } from "./RateList";
 import { formatCOP, parseCOP, priceIssues, shiftDate, type Price } from "../lib/price-form";
 import { cities } from "../lib/types";
 import { useCloudDraft } from "../lib/useCloudDraft";
@@ -78,7 +79,7 @@ export function CatalogEditor({
   onSaved,
   userId,
 }: {
-  product: EditableProduct & Pick<ProductCardData, "images">;
+  product: EditableProduct & Pick<ProductCardData, "images" | "rates">;
   client: SupabaseClient;
   onClose: () => void;
   onSaved: (value: EditableProduct) => void;
@@ -259,6 +260,11 @@ export function CatalogEditor({
                 <Icon name="plus" size={18} /> Añadir vigencia
               </button>
             </div>
+            {!!product.rates?.length && <section className="mt-4 rounded-lg bg-slate-50 p-4" aria-labelledby="catalog-current-rates">
+              <h4 id="catalog-current-rates" className="text-sm font-bold">Tarifas que usa la cotización hoy</h4>
+              <RateList rates={product.rates} />
+              <p className="mt-2 text-sm text-slate-600">{product.rates.some(rate => rate.test) && "Son precios de prueba, sin validez comercial. "}Lo que escribas aquí se guarda en tu borrador y no cambia estas tarifas.</p>
+            </section>}
             {draft.prices.map((price, index) => {
               const city = field(`${index}-city`, "Ciudad", true, !!price.city && !cities.includes(price.city));
               const unit = field(`${index}-unit`, "Cobro por");

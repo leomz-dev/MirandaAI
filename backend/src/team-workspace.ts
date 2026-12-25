@@ -7,20 +7,21 @@ import { roomService, type RoomSelection } from './room-configuration.ts';
 const PAGE_SIZE = 50;
 const PROJECT_FIELDS = 'id,owner_id,name,client,city,base_date,execution_date,revision,created_at,updated_at';
 const VISIT_FIELDS = 'id,project_id,owner_id,name,space,width,length,wall_height,plumbing,floor,lighting,photo_name,revision,created_at,updated_at';
-const QUOTE_FIELDS = 'id,owner_id,project_id,folio,created_at,totals:snapshot->totals';
+const QUOTE_FIELDS = 'id,owner_id,project_id,folio,created_at,totals:snapshot->totals,test_prices:snapshot->test_prices';
 const QUOTE_PROJECT = 'project_name:snapshot->project->>name,client:snapshot->project->>client,city:snapshot->project->>city';
 
 type Owned = { id: string; owner_id: string };
 type Visit = Owned & { project_id: string };
 type Quote = Owned & {
   project_id: string; folio: string; created_at: string; totals: Record<string, string> | null;
+  test_prices?: boolean | null;
 };
 type QuoteEntry = Quote & { project_name: string; client: string; city: string };
 type Selection = RoomSelection & { sku: string; name: string };
 type Table = 'projects' | 'project_visits' | 'quotations';
 
 function summary(row: Quote) {
-  return { id: row.id, folio: row.folio, issued_at: row.created_at, totals: row.totals };
+  return { id: row.id, folio: row.folio, issued_at: row.created_at, totals: row.totals, ...(row.test_prices ? { test_prices: true } : {}) };
 }
 
 function checkOffset(offset: number) {

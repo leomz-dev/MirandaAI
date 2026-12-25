@@ -464,12 +464,12 @@ export async function handleApi(
           // In a review workspace the canonical price book remains separate from staging.
           // Use the signed-in user's RLS policies for both tables.
           const params = new URLSearchParams({
-            select: 'id,sku,name,category,description,prices:price_versions!inner(city,unit,unit_amount_minor,minor_unit_scale,valid_from,valid_until)',
+            select: 'id,sku,name,category,description,prices:price_versions!inner(city,unit,unit_amount_minor,minor_unit_scale,valid_from,valid_until,is_test)',
             status: 'eq.published', 'prices.status': 'eq.published', 'prices.currency': 'eq.COP',
             order: 'name.asc,id.asc', offset: String(offset), limit: '26',
           });
           const rows = await upstream('/rest/v1/catalog_products?' + params);
-          type Rate = PriceVersion & { minor_unit_scale: number };
+          type Rate = PriceVersion & { minor_unit_scale: number; is_test?: boolean };
           const items = rows.slice(0, 25).map((p: { prices: Rate[] }) => ({
             ...p, unit: p.prices[0]?.unit, images: [], material: '', finish: '', dimensions: '',
             status: 'published', review_required: false,
@@ -477,12 +477,14 @@ export async function handleApi(
               city: rate.city, unit: rate.unit, valid_from: rate.valid_from,
               valid_until: rate.valid_until && new Date(Date.parse(rate.valid_until) - 86400000).toISOString().slice(0, 10),
               amount_cop: String(Number(rate.unit_amount_minor) / 10 ** rate.minor_unit_scale),
+              ...(rate.is_test ? { test: true } : {}),
             })),
           }));
           return reply({ mode: 'published', items, next_offset: rows.length > 25 ? offset + 25 : null });
         }
         if (deps.catalogPreview) {
-          const editor = permissions.canEditCatalog ? user.id : null;
+          // En un ambiente se ven los datos que cobra la cotización, sin las ediciones privadas del administrador.
+          const editor = permissions.canEditCatalog && search.get('view') !== 'room' ? user.id : null;
           return reply(await deps.catalogPreview(q, offset, editor, filters), 200, requestId);
         }
       } catch (e) {

@@ -10,7 +10,7 @@ import { Icon } from "../components/Icon";
 import { SearchField } from "../components/FormUI";
 import { Button } from "../components/Button";
 
-type Summary = { id: string; folio: string; issued_at: string; totals: {total_minor: string} | null };
+type Summary = { id: string; folio: string; issued_at: string; totals: {total_minor: string} | null; test_prices?: boolean };
 type Entry = Summary & { project: Pick<DirectoryProject,"name"|"city"|"client"|"ownerLabel"|"ownerId"> };
 type TeamEntry = Summary & Owner & {project_name: string; client: string; city: string};
 type Document = QuotationSnapshot & Summary & { pdf_url?: string | null; owner_email?: string | null };
@@ -120,7 +120,7 @@ export function QuotesPage({client, projects, team, onOpen, onCreate}: Props) {
       {issued && loading ? <p role="status" className="quote-empty">Consultando propuestas…</p> :
         issued ? docs.map(e=><button key={e.id} className="project-line" onClick={()=>{update("folio",e.id,true);setId(e.id);}}>
           <span className="project-identity"><Icon name="file" size={22}/><span><strong>{e.folio}</strong><small>{[e.project.client,e.project.name].filter(Boolean).join(" · ")}</small>{e.project.ownerLabel && <small>{e.project.ownerLabel}</small>}</span></span>
-          <time dateTime={e.issued_at}>{dateLabel(e.issued_at.slice(0,10))}</time><span className="project-progress">{e.totals && formatMinor(e.totals.total_minor,0,"COP")}</span>
+          <time dateTime={e.issued_at}>{dateLabel(e.issued_at.slice(0,10))}</time><span className="project-progress">{e.totals && formatMinor(e.totals.total_minor,0,"COP")}{e.test_prices && " · Precios de prueba"}</span>
           <span className="project-resume">Ver propuesta <Icon name="arrow" size={16}/></span></button>) :
         list.map(p=><button key={p.id} className="project-line" onClick={()=>onOpen(p.id)}>
           <span className="project-identity"><Icon name="grid" size={22}/><span><strong>{p.name}</strong><small>{[p.client,p.city].filter(Boolean).join(" · ")}</small>{p.ownerLabel && <small>{p.ownerLabel}</small>}</span></span>

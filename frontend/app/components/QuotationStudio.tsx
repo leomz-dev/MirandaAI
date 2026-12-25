@@ -12,6 +12,7 @@ import { finishCount, useProposalRooms } from "../lib/useProposal";
 import { ProposalPresentation } from "./ProposalPresentation";
 import {
   QuotationDocument,
+  TEST_PRICES_NOTICE,
   formatMinor,
   type QuotationSnapshot,
 } from "./QuotationDocument";
@@ -22,6 +23,7 @@ type IssuedSummary = {
   folio: string;
   issued_at: string;
   totals: QuotationSnapshot["totals"] | null;
+  test_prices?: boolean;
 };
 type Shown = QuotationSnapshot & {
   id?: string;
@@ -135,7 +137,7 @@ export function QuotationStudio({
   async function preview() {
     if (busy) return false;
     setBusy(true);
-    setMessage("Calculando la cotización con tarifas publicadas…");
+    setMessage("Calculando la cotización…");
     const calculated = latest.current;
     try {
       const snapshot = await integrationRequest<Shown>(
@@ -149,7 +151,7 @@ export function QuotationStudio({
       }
       setShown(snapshot);
       setPreviewFailed(false);
-      setMessage("Cotización calculada con las tarifas publicadas.");
+      setMessage(snapshot.test_prices ? `Cotización calculada. ${TEST_PRICES_NOTICE}` : "Cotización calculada con las tarifas vigentes.");
       return true;
     } catch (e) {
       setShown(null);
@@ -210,13 +212,10 @@ export function QuotationStudio({
 
   const priceable = ready && !!project.executionDate && !invalidDiscount && !invalidIva;
   const configured = rooms?.filter(r => finishCount(r)).length ?? 0;
-  // Solo hay acabados sin tarifa (p. ej. estucado): no hay importe que calcular todavía.
-  const unpricedOnly = configured > 0 && !rooms?.some(r => r.items.length);
   const roomsReady = rooms !== null && configured > 0;
-  const canPresent = !busy && rooms !== null && (areaMode || priceable);
+  const canPresent = !busy && rooms !== null && priceable;
 
   async function present() {
-    if (areaMode || unpricedOnly) return setPresenting("plain");
     if (shown || await preview()) {
       setMessage("");
       setPresenting("priced");
@@ -279,7 +278,7 @@ export function QuotationStudio({
               <span className="quote-flow-mark" aria-hidden>2</span>
               <div>
                 <h3>Condiciones del asesor</h3>
-                <p>{areaMode ? "El precio de Obra gris es cerrado por metraje y está en revisión." : <>El cliente solo verá el resultado: {conditionsSummary}.</>}</p>
+                <p>{areaMode && "Piso, muros, pintura y cielo raso tienen precio cerrado por metraje. "}El cliente solo verá el resultado: {conditionsSummary}.</p>
               </div>
             </div>
             {!ready && (
@@ -287,7 +286,7 @@ export function QuotationStudio({
                 Guarda el proyecto y sus ambientes en el servidor para habilitar la cotización.
               </p>
             )}
-            {ready && !project.executionDate && !areaMode && (
+            {ready && !project.executionDate && (
               <p className="status-note mt-3">
                 Falta la fecha prevista de ejecución para consultar las tarifas.{" "}
                 <button className="font-semibold underline" onClick={() => {
@@ -297,7 +296,7 @@ export function QuotationStudio({
                 }}>Añadir fecha</button>
               </p>
             )}
-            {!areaMode && <details className="quote-conditions">
+            <details className="quote-conditions">
               <summary>
                 <span>Descuento e IVA</span>
                 <small>{conditionsSummary}</small>
@@ -366,7 +365,7 @@ export function QuotationStudio({
                   )}
                 </div>
               </fieldset>
-            </details>}
+            </details>
           </li>
 
           <li className="quote-flow-step quote-flow-present">
@@ -382,12 +381,12 @@ export function QuotationStudio({
                 onClick={() => void present()}>
                 {busy && !presenting ? "Calculando…" : "Presentar al cliente"} <Icon name="arrow" size={18} />
               </Button>
-              {!areaMode && previewFailed && !shown && <Button disabled={busy || rooms === null} onClick={() => setPresenting("plain")}>
+              {(areaMode && !priceable || previewFailed) && !shown && <Button disabled={busy || rooms === null} onClick={() => setPresenting("plain")}>
                 Presentar sin precios
               </Button>}
-              {!areaMode && <Button disabled={!priceable || busy} onClick={() => void preview()}>
+              <Button disabled={!priceable || busy} onClick={() => void preview()}>
                 Ver documento detallado
-              </Button>}
+              </Button>
               {shown?.pdf_url && (
                 <a href={shown.pdf_url} target="_blank" rel="noopener noreferrer" className="quote-link">Abrir PDF oficial</a>
               )}
@@ -425,7 +424,7 @@ export function QuotationStudio({
                   className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm">
                   <span>
                     <strong>{item.folio}</strong>
-                    <span className="ml-2 text-slate-600">{dateLabel(item.issued_at.slice(0, 10))}</span>
+                    <span className="ml-2 text-slate-600">{dateLabel(item.issued_at.slice(0, 10))}{item.test_prices && " · Precios de prueba"}</span>
                   </span>
                   <span className="flex items-center gap-3">
                     {item.totals && <strong>{formatMinor(item.totals.total_minor, 0, "COP")}</strong>}

@@ -17,6 +17,7 @@ export type PublishedCatalogPrice = {
   amount_cop: string;
   valid_from: string;
   valid_until: string;
+  is_test?: boolean;
 };
 
 export type PublishedCatalogItem = {
@@ -151,7 +152,10 @@ export function catalogService(
               row.description || [material, finish, dimensions].filter(Boolean).join(' · '),
             status: 'published',
             review_required: false,
-            prices: row.prices ?? [],
+            // `prices` alimenta el editor, con fecha final excluida; `rates` se muestra, con el último día incluido.
+            prices: (row.prices ?? []).map(({ is_test: _, ...price }) => price),
+            rates: (row.prices ?? []).map(({ is_test, ...price }) => ({ ...price, valid_until: price.valid_until &&
+              new Date(Date.parse(price.valid_until) - 86400000).toISOString().slice(0, 10), ...(is_test ? { test: true } : {}) })),
             images: (row.image_keys ?? []).map((key) => ({
               url: urls.get(key) ?? null,
               ambiguous: false,

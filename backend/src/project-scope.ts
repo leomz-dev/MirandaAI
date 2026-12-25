@@ -136,3 +136,13 @@ export function normalizeFinishes(value: unknown): RoomFinishes {
     confirmed: f.confirmed === true,
   };
 }
+
+/** "Ambiente 2" es un nombre automático: el espacio dice más. Los nombres propios ("Alcoba principal") se respetan. */
+export const roomTitle = ({ name, space }: { name: string; space: string }) =>
+  space && (!name.trim() || /^Ambiente \d+$/i.test(name.trim())) ? space : name || space;
+/** Títulos de una lista de ambientes: los repetidos se numeran para no confundirlos. */
+export function roomTitles(rooms: { id: string; name: string; space: string }[]) {
+  const titles = rooms.map(roomTitle);
+  return new Map(rooms.map((room, i) => [room.id, titles.indexOf(titles[i]) === titles.lastIndexOf(titles[i])
+    ? titles[i] : `${titles[i]} ${titles.slice(0, i + 1).filter(t => t === titles[i]).length}`]));
+}

@@ -3,8 +3,10 @@
 import { useState } from "react";
 import { Icon, type IconName } from "./Icon";
 import { TilePhoto } from "./TilePhoto";
+import { ratePrice, ratesOf, type Rate } from "../lib/rates";
 
 export type ProductCardData = {
+  id?: string;
   name: string;
   sku: string;
   category?: string;
@@ -14,7 +16,11 @@ export type ProductCardData = {
   description?: string;
   images?: { url: string | null }[];
   review_required?: boolean;
-  prices?: readonly unknown[];
+  prices?: readonly Rate[];
+  /** Tarifas que usa la cotización para una referencia en revisión. */
+  rates?: readonly Rate[];
+  /** Mayor que cero si hay un borrador privado de la ficha. */
+  revision?: number;
 };
 
 type Props = {
@@ -26,6 +32,8 @@ type Props = {
   selected?: boolean;
   disabled?: boolean;
   variant?: "catalog" | "room";
+  /** Precio ya resuelto para la ciudad y la fecha del proyecto. */
+  price?: string;
 };
 
 export function ProductPhoto({ product, onPreview }: Pick<Props, "product" | "onPreview">) {
@@ -48,12 +56,16 @@ export function ProductPhoto({ product, onPreview }: Pick<Props, "product" | "on
     : <div className={photoClass}>{content}</div>;
 }
 
-export function ProductCard({ product, catalogMode, action, onAction, onPreview, selected = false, disabled = false, variant = "catalog" }: Props) {
+export function ProductCard({ product, catalogMode, action, onAction, onPreview, selected = false, disabled = false, variant = "catalog", price }: Props) {
   const count = product.prices?.length ?? 0;
   const published = catalogMode === "published";
-  const rate = count
+  const rates = ratesOf(product);
+  const lowest = rates.length ? rates.reduce((a, b) => Number(b.amount_cop) < Number(a.amount_cop) ? b : a) : null;
+  const rate = price ?? (lowest
+    ? `Desde ${ratePrice(lowest)}${lowest.test ? " · precio de prueba" : ""}`
+    : count
     ? `${count} ${count === 1 ? "tarifa" : "tarifas"} ${published ? (count === 1 ? "publicada" : "publicadas") : "en borrador"}`
-    : published ? "Tarifa pendiente" : "Sin precio publicado";
+    : published ? "Tarifa pendiente" : "Sin precio publicado");
   const specs = [["Material", product.material], ["Acabado", product.finish], ["Medidas", product.dimensions]]
     .filter(([, value]) => value?.trim());
   const icon: IconName = selected ? "check" : variant === "room" ? "plus" : "arrow";
@@ -69,7 +81,7 @@ export function ProductCard({ product, catalogMode, action, onAction, onPreview,
         {product.review_required && <p className="product-warning">Por revisar: asociación o duplicado de imagen</p>}
       </div>
       <footer className="product-footer">
-        <p>{rate}</p>
+        <p>{rate}{!price && lowest && !published && !!product.revision && count > 0 && <><br />Tu borrador de precios aún no se usa al cotizar</>}</p>
         <button type="button" disabled={disabled || selected} className="product-action" onClick={onAction}>
           {selected ? "Añadido al ambiente" : action}<Icon name={icon} size={18} />
         </button>

@@ -83,7 +83,7 @@ test('canonical catalogService queries SQL search RPC and formats facets, prices
             dimensions: '60x120',
             unit: 'm2',
             description: '',
-            prices: [{ city: 'Bogotá', unit: 'm2', amount_cop: '95000', valid_from: '2026-01-01', valid_until: '2028-01-01' }],
+            prices: [{ city: 'Bogotá', unit: 'm2', amount_cop: '95000', valid_from: '2026-01-01', valid_until: '2028-01-01', is_test: true }],
             image_keys: ['products/pis-001.jpg'],
           },
         ],
@@ -104,6 +104,10 @@ test('canonical catalogService queries SQL search RPC and formats facets, prices
     assert.equal(res.items[0].id, canonicalProductId);
     assert.equal(res.items[0].unit, 'm2');
     assert.equal(res.items[0].prices[0].amount_cop, '95000');
+    // El editor recibe la fecha final excluida; la tarifa que se muestra, el último día incluido.
+    const price = { city: 'Bogotá', unit: 'm2', amount_cop: '95000', valid_from: '2026-01-01' };
+    assert.deepEqual(res.items[0].prices, [{ ...price, valid_until: '2028-01-01' }]);
+    assert.deepEqual(res.items[0].rates, [{ ...price, valid_until: '2027-12-31', test: true }]);
     assert.equal(res.items[0].images[0].url, 'https://prod-miranda.supabase.co/storage/v1/object/sign/signed-pis-001.jpg');
     assert.equal(calls.length, 2);
   } finally {

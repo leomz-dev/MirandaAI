@@ -10,10 +10,13 @@ import {
 import { SearchField } from "../components/FormUI";
 import { Button } from "../components/Button";
 import { ProductCard } from "../components/ProductCard";
+import { RateList } from "../components/RateList";
+import { ratesOf, type Rate } from "../lib/rates";
 import { Dialog } from "../components/Dialog";
 type Product = EditableProduct & {
   description: string;
   review_required?: boolean;
+  rates?: Rate[];
   images?: { url: string | null; ambiguous: boolean }[];
 };
 type PublicationCandidate = {
@@ -162,6 +165,7 @@ export function CatalogPage({
   }
   const patch = (key: keyof typeof defaults, value: string) =>
     setFilters((f) => ({ ...f, [key]: value }));
+  const detailRates = detail ? ratesOf(detail) : [];
   return (
     <section className="p-5 lg:p-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -198,7 +202,7 @@ export function CatalogPage({
           ? "Las fichas y tarifas se guardan automáticamente en tu respaldo privado de Supabase. No se publican ni se comparten con otras cuentas."
           : catalogMode === "published"
             ? "Catálogo oficial publicado. Los precios vigentes dependen de la ciudad y la fecha prevista de ejecución del proyecto."
-            : "Catálogo en revisión. Las referencias todavía no están aprobadas para renders o cotizaciones."}
+            : "Catálogo en revisión. El precio de cada referencia depende de la ciudad y la fecha de ejecución. Los precios de prueba no tienen validez comercial."}
       </p>
       {mode === "manage" && isAdmin && (
         <section className="surface mt-5 p-5" aria-label="Publicación administrativa">
@@ -379,12 +383,18 @@ export function CatalogPage({
               </figure>
             ))}
           </div>
+          {detailRates.length > 0 && <section className="mt-5" aria-labelledby="product-detail-rates">
+            <h3 id="product-detail-rates" className="font-bold">Precios a todo costo</h3>
+            <RateList rates={detailRates} />
+          </section>}
           <p
             className={`mt-5 text-sm ${catalogMode === "published" ? "text-slate-600" : "text-amber-900"}`}
           >
             {catalogMode === "published"
               ? "Referencia oficial publicada. El valor unitario exacto se resuelve según ciudad y fecha de ejecución."
-              : "Referencia pendiente de aprobación comercial. No representa una tarifa vigente."}
+              : detailRates.some(rate => rate.test)
+                ? "Precios de prueba, sin validez comercial."
+                : detailRates.length ? "Referencia en revisión con tarifa cargada." : "Referencia sin tarifa cargada."}
           </p>
         </Dialog>
       )}

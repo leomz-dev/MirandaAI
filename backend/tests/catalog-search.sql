@@ -31,6 +31,11 @@ begin
   if (res->>'total')::int <> 3 or (res->>'next_offset')::int <> 2 then raise exception 'room and shared category pagination: %', res; end if;
   res := public.search_scoped_catalog('Scoped',array['Pared','Piso y Pared'],array['Todos','Baños y Labores','Zona de Labores'],'','','sku',0,25);
   if (res->>'total')::int <> 1 or res->'items'->0->>'sku' <> 'SCOPE-1' then raise exception 'shared wall missing: %', res; end if;
+  -- Las tarifas inventadas llegan marcadas a la pantalla en las dos búsquedas.
+  res := public.search_published_catalog('PIS-001', '', '', '', 'name', 0, 25);
+  if not (res->'items'->0->'prices'->0->>'is_test')::boolean then raise exception 'test rate not marked: %', res; end if;
+  res := public.search_scoped_catalog('PIS-001','{}','{}','','','name',0,25);
+  if not (res->'items'->0->'prices'->0->>'is_test')::boolean then raise exception 'scoped test rate not marked: %', res; end if;
   -- Draft products must never appear in results or facets.
   res := public.search_published_catalog('Borrador', '', '', '', 'name', 0, 25);
   if (res->>'total')::int <> 0 then raise exception 'draft leaked into published catalog search'; end if;

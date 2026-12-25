@@ -61,4 +61,34 @@ reset role;
 -- El administrador de prueba no debe afectar a las pruebas de gobierno de roles.
 delete from public.user_roles where user_id='19000000-0000-4000-8000-000000000001';
 delete from auth.users where id='19000000-0000-4000-8000-000000000001';
+-- Precios generales y de referencia: sin vigencias cruzadas y visibles solo para quien corresponde.
+insert into public.finish_prices(item,finish,city,amount_minor,valid_from,valid_until,status,is_test) values
+  ('muros','estucado_liso','Barranquilla',32000,'2027-01-01','2028-01-01','published',true),
+  ('muros','estucado_liso','Barranquilla',30000,'2027-01-01','2028-01-01','draft',true);
+insert into public.catalog_reference_prices(batch_id,source_row,city,unit,amount_minor,valid_from,valid_until,status,is_test) values
+  ('20000000-0000-4000-8000-000000000001',7,'Barranquilla','m2',89000,'2027-01-01','2028-01-01','published',true);
+do $$ begin
+  begin
+    insert into public.finish_prices(item,finish,city,amount_minor,valid_from,valid_until,status) values ('muros','estucado_liso','Barranquilla',1,'2027-12-31','2028-06-01','published');
+    raise exception 'overlapping finish price allowed'; exception when exclusion_violation then null; end;
+  begin
+    insert into public.catalog_reference_prices(batch_id,source_row,city,unit,amount_minor,valid_from,valid_until,status) values ('20000000-0000-4000-8000-000000000001',7,'Barranquilla','unit',1,'2027-06-01','2028-06-01','published');
+    raise exception 'overlapping reference price allowed'; exception when exclusion_violation then null; end;
+  begin
+    insert into public.obra_gris_area_prices(area_m2,item,finish,city,amount_minor,valid_from,status) values (55,'piso','porcelanato','Barranquilla',1,'2027-01-01','published');
+    raise exception 'overlapping area price allowed'; exception when exclusion_violation then null; end;
+  -- El precio real puede empezar justo cuando termina el de prueba.
+  insert into public.finish_prices(item,finish,city,amount_minor,valid_from,valid_until,status) values ('muros','estucado_liso','Barranquilla',33000,'2028-01-01','2029-01-01','published');
+  if has_table_privilege('authenticated','public.catalog_reference_prices','select') then raise exception 'reference prices exposed to users'; end if;
+  if has_table_privilege('anon','public.finish_prices','select') then raise exception 'finish prices exposed to anon'; end if;
+  if has_table_privilege('authenticated','public.finish_prices','insert') or has_table_privilege('authenticated','public.finish_prices','update') then raise exception 'finish prices writable by users'; end if;
+  if not has_table_privilege('service_role','public.catalog_reference_prices','select') or not has_table_privilege('service_role','public.finish_prices','select')
+    or not has_table_privilege('service_role','public.obra_gris_area_prices','select') or not has_table_privilege('service_role','public.builder_project_units','select') then raise exception 'engine cannot read prices'; end if;
+end $$;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
+do $$ begin
+  if (select count(*) from public.finish_prices) <> 2 then raise exception 'draft finish price visible'; end if;
+end $$;
+reset role;
 select 'PASS: plan zones admin-only replace, validation and area price visibility' as result;

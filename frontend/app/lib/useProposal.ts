@@ -22,13 +22,13 @@ export type ProposalRoom = {
   photo: string | null;
   wall: string;
   ceiling: string;
-  /** Acabados elegidos que aún no tienen tarifa: la cotización no los suma. */
-  unpriced: string[];
+  /** Estucado y cielo raso elegidos: no son productos y se cobran por m² o por metraje. */
+  finishes: string[];
   items: ProposalItem[];
 };
 
 /** Acabados elegidos: productos, estucado de paredes y cielo raso. */
-export const finishCount = (room?: ProposalRoom) => room ? room.items.length + room.unpriced.length : 0;
+export const finishCount = (room?: ProposalRoom) => room ? room.items.length + room.finishes.length : 0;
 
 type Selection = { product_id: string; sku: string; name: string; target: string; quantity: string };
 type Configuration = {
@@ -45,7 +45,7 @@ function productFor(client: SupabaseClient, line: Selection) {
   if (Date.now() - (products.get(key)?.at ?? 0) > PHOTO_MS) {
     // Sin `source: "published"`: esa lista solo trae tarifas, sin fotos y sin buscar por código.
     products.set(key, { at: Date.now(), item: integrationRequest<{ items: CatalogItem[] }>(client,
-      "catalog/products?" + new URLSearchParams({ q: line.sku }))
+      "catalog/products?" + new URLSearchParams({ q: line.sku, view: "room" }))
       .then(page => {
         // Hay códigos repetidos en el catálogo: por código solo vale si identifica un único producto.
         const same = page.items.filter(p => p.sku === line.sku);
@@ -91,7 +91,7 @@ export function useProposalRooms(client: SupabaseClient, project: Project, visib
           id: visit.id, name: titles.get(visit.id)!, space: visit.space, photo: config.photo_url,
           wall: wallLabel(config.record?.snapshot.finishes?.wall),
           ceiling: ceilingLabel(config.record?.snapshot.finishes?.ceiling),
-          unpriced: chosenFinishes(config.record?.snapshot.finishes).map(f => f.key === "wall" ? "el estucado de paredes" : "el cielo raso"), items,
+          finishes: chosenFinishes(config.record?.snapshot.finishes).map(f => f.key), items,
         } satisfies ProposalRoom;
       }));
       if (!active) return;
@@ -108,20 +108,24 @@ export function useProposalRooms(client: SupabaseClient, project: Project, visib
 
 /**
  * Reparte las líneas de la cotización entre los ambientes para mostrar un subtotal por ambiente.
+ * Los precios cerrados por metraje (`closed`) son de todo el apartamento y no se reparten.
  * Solo es presentación: el total sigue saliendo del cálculo del servidor.
  */
 export function roomSubtotals(rooms: ProposalRoom[], snapshot: QuotationSnapshot) {
-  const pending = snapshot.lines.map(line => ({ line, used: false }));
+  const closed = snapshot.lines.filter(line => line.kind === "area");
+  const pending = snapshot.lines.filter(line => line.kind !== "area").map(line => ({ line, used: false }));
   const totals = new Map<string, bigint>();
   for (const room of rooms) {
     let sum = BigInt(0);
+    for (const p of pending) if (p.line.room_id === room.id) { p.used = true; sum += BigInt(p.line.line_total_minor); }
+    // Las cotizaciones anteriores no guardaban el ambiente de cada línea.
     for (const item of room.items) {
-      const match = pending.find(p => !p.used && p.line.product_id === item.product_id &&
+      const match = pending.find(p => !p.used && !p.line.room_id && p.line.product_id === item.product_id &&
         p.line.target === item.target && p.line.quantity === item.quantity);
       if (match) { match.used = true; sum += BigInt(match.line.line_total_minor); }
     }
     totals.set(room.id, sum);
   }
   const other = pending.filter(p => !p.used).reduce((s, p) => s + BigInt(p.line.line_total_minor), BigInt(0));
-  return { totals, other };
+  return { totals, other, closed };
 }

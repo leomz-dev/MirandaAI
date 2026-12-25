@@ -4,10 +4,11 @@ import { useRef, useState, type ReactNode } from "react";
 import type { Project } from "../lib/types";
 import { dateLabel } from "../lib/types";
 import { finishCount, roomSubtotals, type ProposalItem, type ProposalRoom } from "../lib/useProposal";
+import { pendingLabel } from "../../../backend/src/general-prices";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { Button } from "./Button";
-import { formatMinor, type QuotationSnapshot } from "./QuotationDocument";
+import { formatMinor, TEST_PRICES_NOTICE, validityOf, type QuotationSnapshot } from "./QuotationDocument";
 
 type Props = {
   project: Project;
@@ -48,10 +49,13 @@ export function ProposalPresentation({ project, rooms, snapshot, area, folio, pd
   const money = (minor: string | bigint) => snapshot
     ? formatMinor(String(minor), snapshot.minor_unit_scale, snapshot.currency) : "";
   const split = snapshot ? roomSubtotals(rooms, snapshot) : null;
-  // Un ambiente sin productos con tarifa no vale $ 0: su valor está por confirmar.
-  const roomAmount = (room: ProposalRoom) => !room.items.length && room.unpriced.length ? "Por confirmar"
-    : money(split?.totals.get(room.id) ?? BigInt(0));
-  const unpriced = [...new Set(rooms.flatMap(r => r.unpriced))].sort().reverse();
+  const roomTotal = (room: ProposalRoom) => split?.totals.get(room.id) ?? BigInt(0);
+  const waiting = (room: ProposalRoom, key?: "wall" | "ceiling") =>
+    !!snapshot?.pending?.some(p => p.room_id === room.id && (!key || p.key === key));
+  // Un ambiente cuyos acabados aún no se pueden sumar no vale $ 0: su valor está por confirmar.
+  const roomAmount = (room: ProposalRoom) => !roomTotal(room) && waiting(room) ? "Por confirmar" : money(roomTotal(room));
+  // En Obra gris el metraje ya cubre piso, muros y cielo raso: solo se listan ambientes con productos aparte.
+  const billed = (room: ProposalRoom) => !area || !split || roomTotal(room) > BigInt(0);
   const shown = rooms.filter(r => finishCount(r) || r.photo);
   const gallery = rooms.flatMap(r => r.items.map(i => i.image)).filter((s): s is string => !!s);
   const cover = [...new Set(gallery)].slice(0, 3);
@@ -91,16 +95,16 @@ export function ProposalPresentation({ project, rooms, snapshot, area, folio, pd
             {room.items.map((item, i) => <Finish key={item.product_id + i} item={item} />)}
             {room.wall && <li className="proposal-finish proposal-finish--plain">
               <span className="proposal-finish-photo proposal-ceiling" aria-hidden><Icon name="room" size={26} /></span>
-              <span><small>Paredes</small><strong>{room.wall}</strong>{split && <span>Valor por confirmar</span>}</span>
+              <span><small>Paredes</small><strong>{room.wall}</strong>{waiting(room, "wall") && <span>Valor por confirmar</span>}</span>
             </li>}
             {room.ceiling && <li className="proposal-finish proposal-finish--plain">
               <span className="proposal-finish-photo proposal-ceiling" aria-hidden><Icon name="room" size={26} /></span>
-              <span><small>Techo</small><strong>{room.ceiling}</strong>{split && room.unpriced.includes("el cielo raso") && <span>Valor por confirmar</span>}</span>
+              <span><small>Techo</small><strong>{room.ceiling}</strong>{waiting(room, "ceiling") && <span>Valor por confirmar</span>}</span>
             </li>}
           </ul>
           <p className="proposal-room-total">
-            {split ? <><span>Subtotal del ambiente</span><strong>{roomAmount(room)}</strong></>
-              : area ? <span>Incluido en el precio cerrado por metraje del apartamento</span>
+            {split && billed(room) ? <><span>{area ? "Productos del ambiente" : "Subtotal del ambiente"}</span><strong>{roomAmount(room)}</strong></>
+              : area ? <span>Piso, muros, pintura y cielo raso van en el precio cerrado por metraje. Lo demás se cotiza aparte.</span>
                 : <span>Valor por confirmar</span>}
           </p>
         </div>
@@ -112,7 +116,8 @@ export function ProposalPresentation({ project, rooms, snapshot, area, folio, pd
         <div>
           <h2>Tu propuesta en cifras</h2>
           <ul className="proposal-lines">
-            {shown.map(room => <li key={room.id}>
+            {split?.closed.map(line => <li key={line.product_id}><span>{line.name}</span><span>{money(line.line_total_minor)}</span></li>)}
+            {shown.filter(billed).map(room => <li key={room.id}>
               <span>{room.name}</span>
               <span>{split ? roomAmount(room) :
                 `${finishCount(room)} ${finishCount(room) === 1 ? "acabado" : "acabados"}`}</span>
@@ -129,11 +134,12 @@ export function ProposalPresentation({ project, rooms, snapshot, area, folio, pd
           {snapshot ? <>
             <span>Inversión total</span>
             <strong>{money(snapshot.totals.total_minor)}</strong>
-            <p>Precios a todo costo con tarifas vigentes del {dateLabel(snapshot.transport.valid_from)} al {dateLabel(snapshot.transport.valid_until)}.{unpriced.length > 0 && ` No incluye ${unpriced.join(" ni ")}: su valor está por confirmar.`}</p>
+            {snapshot.test_prices && <p><b>{TEST_PRICES_NOTICE}</b></p>}
+            <p>Precios a todo costo con tarifas vigentes del {dateLabel(validityOf(snapshot).from)} al {dateLabel(validityOf(snapshot).until)}.{!!snapshot.pending?.length && ` No incluye ${pendingLabel(snapshot.pending)}: su valor está por confirmar.`}</p>
           </> : area ? <>
             <span>Precio cerrado por metraje</span>
             <strong className="proposal-total-area">{area}</strong>
-            <p>Muros, pintura, piso y cielo raso se cotizan con un precio cerrado según el metraje del apartamento. Ese precio está en revisión y lo confirmaremos en la cotización oficial.</p>
+            <p>Muros, pintura, piso y cielo raso se cotizan con un precio cerrado según el metraje del apartamento. Los demás productos se cotizan aparte. Lo confirmaremos en la cotización oficial.</p>
           </> : <>
             <span>Inversión total</span>
             <strong className="proposal-total-area">Por confirmar</strong>
@@ -152,8 +158,8 @@ export function ProposalPresentation({ project, rooms, snapshot, area, folio, pd
           <li><strong>Confirmamos la fecha</strong><span>Acordamos la fecha de ejecución.</span></li>
         </ol>
         <section className="proposal-advisor" aria-label="Acciones del asesor">
-          {folio ? <p>Cotización {folio} emitida.</p> : snapshot ? <p>Al emitir se fijan los precios de esta propuesta.</p>
-            : <p>La cotización oficial se emite cuando los precios estén aprobados.</p>}
+          {folio ? <p>Cotización {folio} emitida.</p> : snapshot ? <p>{snapshot.test_prices ? `${TEST_PRICES_NOTICE} Si la emites, quedará registrada con un número oficial.` : "Al emitir se fijan los precios de esta propuesta."}</p>
+            : <p>La cotización oficial se emite cuando se puedan calcular los precios.</p>}
           {!folio && snapshot && onIssue && <Button variant="primary" disabled={busy} onClick={onIssue}>
             {busy ? "Emitiendo…" : "Emitir cotización"}</Button>}
           {pdfUrl && <a className="proposal-link" href={pdfUrl} target="_blank" rel="noopener noreferrer">Abrir PDF oficial</a>}

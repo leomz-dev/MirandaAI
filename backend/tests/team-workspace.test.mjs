@@ -127,8 +127,11 @@ test('global pages include the administrator and advisors and never truncate a p
 test('quotation pages use issued names and totals without retrieving full snapshots or idempotency keys', async t => {
   const { service, other, tables, calls } = workspace(t);
   tables.quotations.push(...Array.from({ length: 49 }, () => quote(other)));
+  tables.quotations[2].snapshot = { ...tables.quotations[2].snapshot, test_prices: true };
   const first = await service.quotations(admin, 0);
   const row = tables.quotations[1];
+  // Una cotización con precios de prueba se distingue en la lista sin abrirla.
+  assert.deepEqual(first.items.map(item => item.test_prices).slice(0, 4), [undefined, undefined, true, undefined]);
   assert.equal(first.items.length, 50);
   assert.equal(first.next_offset, 50);
   assert.equal(first.items[0].owner_email, 'admin@example.test');

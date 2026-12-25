@@ -18,6 +18,11 @@ do $$ begin
  begin
  insert into public.transport_rates(city,currency,amount_minor,minor_unit_scale,valid_from,valid_until,status) values ('TestCity','COP',999,0,'2027-01-01','2029-01-01','published');
  raise exception 'overlapping transport allowed'; exception when exclusion_violation then null; end;
+ -- Las tarifas sembradas son inventadas y quedan marcadas; las que se publican después nacen como reales.
+ if exists(select 1 from public.price_versions v join public.catalog_products p on p.id=v.product_id where p.sku in ('PIS-001','COC-001') and not v.is_test)
+  or exists(select 1 from public.transport_rates where city='Barranquilla' and not is_test) then raise exception 'invented rates not marked as test'; end if;
+ if exists(select 1 from public.price_versions v join public.catalog_products p on p.id=v.product_id where p.sku='QTEST-1' and v.is_test)
+  or exists(select 1 from public.transport_rates where city='TestCity' and is_test) then raise exception 'new rates marked as test'; end if;
  begin update public.transport_rates set amount_minor=1 where city='TestCity' and status='published'; raise exception 'published transport mutated'; exception when check_violation then null; end;
 end $$;
 set role service_role;

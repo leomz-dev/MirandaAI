@@ -133,7 +133,11 @@ test.beforeEach(async ({ page }) => {
         mode: "staging_review", next_offset: null, total: 1,
         items: [{
           id: "90000000-0000-4000-8000-000000000001:2", sku: "PIS-TEST", name: "Piso claro",
-          category: "Piso", material: "Porcelanato", finish: "Mate", images: [], prices: [],
+          category: "Piso", material: "Porcelanato", finish: "Mate", images: [], prices: [], unit: "m2",
+          rates: [
+            { city: "Barranquilla", unit: "m2", amount_cop: "84000", valid_from: "2027-01-01", valid_until: "2027-12-31", test: true },
+            { city: "Cali", unit: "m2", amount_cop: "78100", valid_from: "2027-01-01", valid_until: "2027-12-31", test: true },
+          ],
         }],
       } });
     }
@@ -180,6 +184,9 @@ test("advisors cannot open settings by URL or edit the catalog", async ({ page }
   await nav.getByRole("button", { name: "Catálogo" }).click();
   await page.getByRole("button", { name: "Ver ficha e imágenes" }).click();
   await expect(page.getByRole("dialog")).toContainText("Piso claro");
+  // La ficha muestra el precio de cada ciudad con su vigencia y avisa que es de prueba.
+  await expect(page.getByRole("dialog").getByRole("listitem")).toHaveText([/Barranquilla · 01 de ene\.? de 2027 al 31 de dic\.? de 2027\$\s?84\.000 \/ m²/, /Cali.*78\.100 \/ m²/]);
+  await expect(page.getByRole("dialog")).toContainText("Precios de prueba, sin validez comercial");
   await expect(page.getByRole("dialog").getByRole("textbox")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -266,6 +273,8 @@ test("the client presentation walks through each room with photos and closes on 
     project: second.project, currency: "COP", minor_unit_scale: 0, discount: { type: "percent", value: "10" }, iva: { enabled: true, rate: "19" },
     lines: selection.map((l, i) => ({ ...l, unit_amount_minor: "50000", minor_unit_scale: 0, currency: "COP", line_total_minor: i ? "450000" : "300000" })),
     transport: { city: "Barranquilla", amount_minor: "80000", valid_from: "2027-01-01", valid_until: "2028-01-01" },
+    validity: { from: "2027-01-01", until: "2027-12-31" }, test_prices: true,
+    pending: [{ room_id: second.visit.id, key: "wall", reason: "measures" }, { room_id: second.visit.id, key: "ceiling", reason: "measures" }],
     totals: { subtotal_minor: "750000", discount_minor: "75000", taxable_minor: "675000", iva_minor: "128250", transport_minor: "80000", total_minor: "883250" },
   } }));
   await page.setViewportSize({ width: 1180, height: 820 });
@@ -305,6 +314,8 @@ test("the client presentation walks through each room with photos and closes on 
   await expect(dialog.getByText(/883\.250/)).toBeVisible();
   await expect(dialog.getByText("Descuento especial del 10 %")).toBeVisible();
   await expect(dialog.getByText(/No incluye el estucado de paredes ni el cielo raso: su valor está por confirmar/)).toBeVisible();
+  await expect(dialog.getByText(/vigentes del 01 de ene\.? de 2027 al 31 de dic\.? de 2027/)).toBeVisible();
+  await expect(dialog.getByText("Precios de prueba, sin validez comercial.")).toBeVisible();
   await shot("3-resumen.png");
   await dialog.getByRole("button", { name: "Siguiente" }).click();
   await expect(dialog.getByRole("heading", { name: "Próximos pasos" })).toBeVisible();
@@ -319,7 +330,7 @@ test("advisors can use a published floor and the saved dimensions of their own v
   await login(page, first);
   await page.getByRole("button", {name:/Casa del río/}).click();
   await page.getByRole("button", {name:"Foto y materiales",exact:true}).click();
-  await page.getByRole("button", {name:"Con tarifa publicada"}).click();
+  await page.getByRole("button", {name:"Productos publicados"}).click();
   await page.getByRole("button", {name:/^Piso · 6/}).click();
   // Primero el tipo de piso; la referencia publicada sin material queda en «Otros».
   await expect(page.getByRole("button", {name:"Usar este piso"})).toHaveCount(0);
@@ -345,11 +356,12 @@ test("each room records ceiling, floor type and a confirmed summary before quoti
   await expect(types.getByRole("button", {name:/^Gran formato/})).toBeDisabled();
   await expect(room.getByRole("button", {name:"Usar este piso"})).toHaveCount(0);
   await types.getByRole("button", {name:/^Porcelanato · 1 referencia/}).click();
+  await expect(room.locator(".product-footer")).toContainText(/84\.000 \/ m² · precio de prueba/);
   await room.getByRole("button", {name:"Usar este piso"}).click();
   const summary = room.getByRole("region", {name:"Resumen para confirmar"});
-  await expect(summary).toContainText("Drywall perimetral · costo pendiente de definir");
+  await expect(summary).toContainText("Drywall perimetral · se suma por m² al cotizar");
   await expect(summary).toContainText("Porcelanato");
-  await expect(summary).toContainText("En revisión, sin precio aprobado");
+  await expect(summary).toContainText(/6 m² · \$\s?504\.000 · precio de prueba/);
   await summary.getByRole("button", {name:"Confirmar selección"}).click();
   await expect(summary.getByText("Selección confirmada", {exact:true})).toBeVisible({timeout:10000});
   expect(roomPosts.at(-1)?.finishes).toEqual({wall:null,ceiling:"drywall_perimetral",tile_height:null,floor_type:"porcelanato",confirmed:true});
@@ -595,9 +607,13 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   // El asesor no ve el editor de zonas.
   await expect(page.getByRole("button", { name: /zonas del plano/ })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("obra-gris-plan.png") });
-  // La propuesta de Obra gris se presenta sin precios: el valor sale del metraje, aún en revisión.
+  // Sin precio cargado para el metraje, el servidor lo explica y la propuesta se puede presentar sin valores.
+  await page.route("**/api/v1/quotations/preview", route => route.fulfill({ status: 422, json: { error: { code: "AREA_PRICE_PENDING" } } }));
   await page.getByRole("button", { name: "Cotización", exact: true }).click();
-  await page.getByRole("region", { name: "Cotización del proyecto" }).getByRole("button", { name: "Presentar al cliente" }).click();
+  const studio = page.getByRole("region", { name: "Cotización del proyecto" });
+  await studio.getByRole("button", { name: "Presentar al cliente" }).click();
+  await expect(studio.getByRole("status")).toContainText("Falta cargar el precio cerrado por metraje");
+  await studio.getByRole("button", { name: "Presentar sin precios" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: third.project.client })).toBeVisible();
   await expect(dialog.getByText("52 m²")).toBeVisible();
@@ -606,6 +622,116 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   await expect(dialog.getByText(/\$/)).toHaveCount(0);
   await dialog.getByRole("button", { name: "Próximos pasos" }).click();
   await expect(dialog.getByRole("button", { name: "Emitir cotización" })).toHaveCount(0);
+});
+
+test("obra gris closes the proposal with one price per work and the products of each room", async ({ page }, info) => {
+  const base = { unit: "unit", quantity: "1", minor_unit_scale: 0, currency: "COP", sku: "" };
+  const work = (finish: string, name: string, amount: string) => ({ ...base, product_id: `area:${finish}`, name, kind: "area",
+    target: "Todo el apartamento", detail: "52 m²", unit_amount_minor: amount, line_total_minor: amount });
+  const tap = { product_id: "90000000-0000-4000-8000-000000000001:58", sku: "LAV-001", name: "Lavaplatos", target: "Grifería", unit: "unit", quantity: "1" };
+  await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: {
+    record: { revision: 1, source_revision: 1, snapshot: { selection: [tap], photo_key: null, finishes: { wall: "estucado_liso" } } }, photo_url: null } }));
+  await page.route("**/api/v1/quotations/preview", route => route.fulfill({ json: {
+    project: third.project, currency: "COP", minor_unit_scale: 0, discount: null, iva: null, test_prices: true,
+    validity: { from: "2027-01-01", until: "2027-12-31" },
+    lines: [work("muros:estucado_liso", "Muros con estucado liso", "3990000"), work("pintura:general", "Pintura de muros", "2000000"),
+      { ...base, ...tap, room_id: third.visit.id, room: "Cocina", unit_amount_minor: "690000", line_total_minor: "690000" }],
+    transport: { city: "Barranquilla", amount_minor: "200000", valid_from: "2026-01-01", valid_until: "2028-01-01" },
+    totals: { subtotal_minor: "6680000", discount_minor: "0", taxable_minor: "6680000", iva_minor: "0", transport_minor: "200000", total_minor: "6880000" },
+  } }));
+  await page.goto("/?view=Proyectos");
+  await login(page, third);
+  await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
+  await page.getByRole("button", { name: "Cotización", exact: true }).click();
+  const studio = page.getByRole("region", { name: "Cotización del proyecto" });
+  await studio.getByRole("button", { name: "Ver documento detallado" }).click();
+  const paper = studio.getByLabel("Documento de cotización");
+  await expect(paper).toContainText("Precios de prueba, sin validez comercial.");
+  await expect(paper.getByRole("row", { name: /Muros con estucado liso/ })).toContainText(/52 m².*Todo el apartamento.*Precio cerrado.*3\.990\.000/);
+  await expect(paper.getByRole("row", { name: /LAV-001/ })).toContainText(/Cocina · Grifería.*1 Unidad.*690\.000/);
+  await expect(paper).toContainText(/vigentes del 01 de ene\.? de 2027 al 31 de dic\.? de 2027/);
+  await studio.screenshot({ path: info.outputPath("obra-gris-documento.png") });
+  await studio.getByRole("button", { name: "Presentar al cliente" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Cocina" }).click();
+  await expect(dialog.getByText("Productos del ambiente")).toBeVisible();
+  await expect(dialog.getByText("Valor por confirmar")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Resumen" }).click();
+  await expect(dialog.getByRole("listitem").filter({ hasText: "Pintura de muros" })).toContainText(/2\.000\.000/);
+  await expect(dialog.getByRole("listitem").filter({ hasText: /^Cocina/ }).filter({ hasText: "$" })).toContainText(/690\.000/);
+  await expect(dialog.getByText(/6\.880\.000/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("obra-gris-resumen.png") });
+});
+
+test("obra gris asks the quantity of products billed apart from the closed price", async ({ page }) => {
+  const id = (row: number) => `90000000-0000-4000-8000-000000000001:${row}`;
+  const rate = (unit: string, amount_cop: string) => ({ unit, rates: [{ city: third.project.city, unit, amount_cop, valid_from: "2027-01-01", valid_until: "2027-12-31", test: true }] });
+  const product = { material: "", finish: "", images: [], prices: [] };
+  const views: (string | null)[] = [];
+  await page.route("**/api/v1/catalog/products?*", route => {
+    const params = new URL(route.request().url()).searchParams;
+    views.push(params.get("view"));
+    return route.fulfill({ json: params.get("source") === "published" ? { mode: "published", next_offset: null, items: [] } :
+      { mode: "staging_review", next_offset: null, total: 3, items: [
+        { ...product, id: id(2), sku: "PIS-1", name: "Piso claro", category: "Piso", material: "Porcelanato", ...rate("m2", "84000") },
+        { ...product, id: id(3), sku: "ILU-1", name: "Panel LED", category: "Iluminación", ...rate("unit", "79900") },
+        { ...product, id: id(4), sku: "MES-1", name: "Mesón gris", category: "Mesón / Encimera", ...rate("m2", "350000") },
+      ] } });
+  });
+  await page.goto("/?view=Proyectos");
+  await login(page, third);
+  await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
+  await page.getByRole("figure", { name: /Plano Torre Norte/ }).getByRole("button", { name: "Configurar Cocina" }).click();
+  const room = page.getByRole("region", { name: "Configuración persistente del ambiente" });
+  const summary = room.getByRole("region", { name: "Resumen para confirmar" });
+  const kinds = room.getByRole("group", { name: "Categoría de materiales" });
+  const quantity = room.getByRole("textbox", { name: "Cantidad" });
+  // El piso va dentro del precio por metraje: no pide cantidad.
+  await kinds.getByRole("button", { name: /^Piso/ }).click();
+  await room.getByRole("button", { name: /^Porcelanato/ }).click();
+  await room.getByRole("button", { name: "Usar este piso" }).click();
+  await expect(quantity).toHaveCount(0);
+  await expect(summary.getByRole("listitem").filter({ hasText: "Piso claro" })).toContainText("Incluido en el precio por metraje");
+  // Una luminaria se cobra aparte, por las unidades que hagan falta.
+  await kinds.getByRole("button", { name: "Iluminación" }).click();
+  await room.getByRole("button", { name: "Elegir referencia" }).click();
+  await quantity.fill("6");
+  await expect(summary.getByRole("listitem").filter({ hasText: "Panel LED" })).toContainText(/6 ud\. · \$\s?479\.400 · precio de prueba/);
+  // Un mesón por m² conserva su unidad y pide el área.
+  await kinds.getByRole("button", { name: /Mesón/ }).click();
+  await room.getByRole("button", { name: "Elegir referencia" }).click();
+  await quantity.fill("2.5");
+  await expect(summary.getByRole("listitem").filter({ hasText: "Mesón gris" })).toContainText(/2\.5 m² · \$\s?875\.000/);
+  await expect.poll(() => roomPosts.at(-1)?.selection, { timeout: 10000 }).toMatchObject([
+    { product_id: id(2), unit: "unit", quantity: "1" }, { product_id: id(3), unit: "unit", quantity: "6" }, { product_id: id(4), unit: "m2", quantity: "2.5" }]);
+  // Al cambiar de catálogo se conservan los precios ya consultados.
+  await room.getByRole("button", { name: "Productos publicados" }).click();
+  await expect(summary.getByRole("listitem").filter({ hasText: "Panel LED" })).toContainText(/479\.400/);
+  // El ambiente nunca pide las ediciones privadas del administrador.
+  expect(new Set(views)).toEqual(new Set(["room"]));
+});
+
+test("a published countertop saved without its area can be corrected after reopening the room", async ({ page }) => {
+  const mode = { next_offset: null, items: [] as unknown[] };
+  const counter = { product_id: "90000000-0000-4000-8000-000000000009", sku: "COC-001", name: "Mesón de cuarzo", target: "Pared del fondo", unit: "unit", quantity: "1" };
+  await page.route("**/api/v1/catalog/products?*", route => route.fulfill({ json: new URL(route.request().url()).searchParams.get("source") === "published"
+    ? { ...mode, mode: "published", items: [{ id: counter.product_id, sku: counter.sku, name: counter.name, category: "Cocinas", unit: "m2", images: [],
+        prices: [{ city: "Barranquilla", unit: "m2", amount_cop: "1290000", valid_from: "2026-01-01", valid_until: "2027-12-31", test: true }] }] }
+    : { ...mode, mode: "staging_review", total: 0 } }));
+  await page.route("**/api/v1/rooms/*/configuration", route => route.request().method() === "GET" ? route.fulfill({ json: {
+    record: { revision: 1, source_revision: 1, snapshot: { selection: [counter], photo_key: null, finishes: {} } }, photo_url: null } }) : route.fallback());
+  await page.goto("/?view=Proyectos");
+  await login(page, third);
+  await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
+  await page.getByRole("figure", { name: /Plano Torre Norte/ }).getByRole("button", { name: "Configurar Cocina" }).click();
+  const room = page.getByRole("region", { name: "Configuración persistente del ambiente" });
+  const line = room.getByRole("region", { name: "Resumen para confirmar" }).getByRole("listitem").filter({ hasText: "Mesón de cuarzo" });
+  // Aunque la zona diga «Pared», un mesón se cobra aparte: pide corregir la unidad y luego el área.
+  await expect(line).toContainText("Revisa la unidad: no coincide con la de su tarifa");
+  await room.getByRole("button", { name: /Mesón de cuarzo.*Editar/ }).click();
+  await room.getByRole("combobox", { name: "Unidad" }).selectOption("m2");
+  await room.getByRole("textbox", { name: "Cantidad" }).fill("2");
+  await expect(line).toContainText(/2 m² · \$\s?2\.580\.000 · precio de prueba/);
 });
 
 test("a finish chosen after opening the quotation updates its rooms and its prices", async ({ page }) => {
@@ -673,7 +799,7 @@ test("walls offer smooth stucco alone or next to a tile", async ({ page }, info)
   await stucco.click();
   await expect(stucco).toHaveAttribute("aria-pressed", "true");
   await expect(walls.getByText(/Se aplica a los cuatro muros · [\d.,]+ m² brutos/)).toBeVisible();
-  await expect(summary).toContainText("Estucado liso · costo pendiente de definir");
+  await expect(summary).toContainText("Estucado liso · se suma por m² al cotizar");
   await expect.poll(() => roomPosts.at(-1)?.finishes?.wall, { timeout: 10000 }).toBe("estucado_liso");
   // Un enchape parcial le quita superficie al estucado; si cubre los cuatro muros, se avisa.
   // En el celular la lista queda fuera de la pantalla antes de abrirla.

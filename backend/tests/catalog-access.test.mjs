@@ -79,6 +79,9 @@ for (const [role, expectedOwner] of [['asesor', null], ['administrador', actor]]
     assert.equal(owner, expectedOwner);
     assert.equal(filters.space, 'Cocina');
     assert.equal((await res.json()).items[0].name, expectedOwner === null ? 'Piso' : 'Edición privada');
+    // Al configurar un ambiente nadie ve ediciones privadas: la cotización no las usa.
+    await request(role, 'GET', 'catalog/products?view=room', undefined, { catalogPreview });
+    assert.equal(catalogPreview.mock.calls[1].arguments[2], null);
   });
 }
 

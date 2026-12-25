@@ -1,5 +1,6 @@
 "use client";
 import { dateLabel } from "../lib/types";
+import { pendingLabel } from "../../../backend/src/general-prices";
 
 // La cotización impresa se reconstruye siempre desde su copia guardada (snapshot):
 // reabrir una emisión no consulta tarifas ni catálogo de nuevo.
@@ -14,6 +15,11 @@ export type QuotationLine = {
   minor_unit_scale: number;
   currency: string;
   line_total_minor: string;
+  /** Trabajo general: `finish` por m² del ambiente, `area` por el metraje del apartamento. */
+  kind?: "finish" | "area";
+  room_id?: string;
+  room?: string;
+  detail?: string;
 };
 export type QuotationSnapshot = {
   project: {
@@ -34,6 +40,11 @@ export type QuotationSnapshot = {
     valid_from: string;
     valid_until: string;
   };
+  /** Vigencia común de las tarifas usadas, con el último día incluido. */
+  validity?: { from: string; until: string };
+  test_prices?: boolean;
+  /** Acabados elegidos que la cotización no suma todavía. */
+  pending?: { room_id: string; room?: string; key: "wall" | "ceiling"; reason: "measures" | "rate" }[];
   totals: {
     subtotal_minor: string;
     discount_minor: string;
@@ -54,6 +65,10 @@ export function formatMinor(minor: string, scale: number, currency: string): str
   }).format(Number.isFinite(value) ? value : 0);
 }
 
+export const validityOf = ({ validity, transport }: QuotationSnapshot) =>
+  validity ?? { from: transport.valid_from, until: transport.valid_until };
+export const TEST_PRICES_NOTICE = "Precios de prueba, sin validez comercial.";
+
 const unitLabel = (unit: QuotationLine["unit"]) =>
   unit === "m2" ? "m²" : unit === "ml" ? "ml" : "Unidad";
 
@@ -69,6 +84,7 @@ export function QuotationDocument({
   const money = (value: string) =>
     formatMinor(value, snapshot.minor_unit_scale, snapshot.currency);
   const discount = snapshot.totals.discount_minor !== "0";
+  const validity = validityOf(snapshot);
   return (
     <article
       className="quote-paper print-area mx-auto w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-900 md:p-8"
@@ -91,6 +107,7 @@ export function QuotationDocument({
           {issuedAt && <p className="mt-1 text-slate-600">{issuedAt.slice(0, 10)}</p>}
         </div>
       </header>
+      {snapshot.test_prices && <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 font-semibold text-amber-950">{TEST_PRICES_NOTICE}</p>}
 
       <section className="mt-5 grid gap-2 sm:grid-cols-2">
         <p>
@@ -122,18 +139,18 @@ export function QuotationDocument({
           </tr>
         </thead>
         <tbody>
-          {snapshot.lines.map((line) => (
-            <tr key={line.product_id} className="border-b border-slate-100 align-top">
+          {snapshot.lines.map((line, index) => (
+            <tr key={index} className="border-b border-slate-100 align-top">
               <td className="py-2 pr-2">
-                <strong>{line.sku}</strong>
-                <span className="block text-slate-600">{line.name}</span>
+                <strong>{line.sku || line.name}</strong>
+                {(line.sku || line.detail) && <span className="block text-slate-600">{line.sku ? line.name : line.detail}</span>}
               </td>
-              <td className="py-2 pr-2">{line.target || "—"}</td>
+              <td className="py-2 pr-2">{[line.room, line.target].filter(Boolean).join(" · ") || "—"}</td>
               <td className="py-2 pr-2 text-right">
-                {line.quantity} {unitLabel(line.unit)}
+                {line.kind === "area" ? "—" : `${Number(line.quantity).toLocaleString("es-CO", { maximumFractionDigits: 3 })} ${unitLabel(line.unit)}`}
               </td>
               <td className="py-2 pr-2 text-right">
-                {formatMinor(line.unit_amount_minor, line.minor_unit_scale, line.currency)}
+                {line.kind === "area" ? "Precio cerrado" : formatMinor(line.unit_amount_minor, line.minor_unit_scale, line.currency)}
               </td>
               <td className="py-2 text-right">{money(line.line_total_minor)}</td>
             </tr>
@@ -183,11 +200,13 @@ export function QuotationDocument({
 
       <footer className="mt-6 border-t border-slate-200 pt-4 text-xs text-slate-600">
         <p>
-          Precios a todo costo por producto. Tarifas vigentes del{" "}
-          {dateLabel(snapshot.transport.valid_from)} al{" "}
-          {dateLabel(snapshot.transport.valid_until)}. Valores sujetos a la
+          Precios a todo costo. Tarifas vigentes del{" "}
+          {dateLabel(validity.from)} al {dateLabel(validity.until)}. Valores sujetos a la
           fecha prevista de ejecución del proyecto.
         </p>
+        {!!snapshot.pending?.length && (
+          <p className="mt-1">No incluye {pendingLabel(snapshot.pending)}: su valor está por confirmar.</p>
+        )}
         {!folio && (
           <p className="mt-1 font-semibold text-amber-800">
             Vista previa: no emitida.
