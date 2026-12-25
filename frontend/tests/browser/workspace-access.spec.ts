@@ -240,7 +240,7 @@ test("switching advisors isolates local backups, project links and issued quotat
 test("the client presentation walks through each room with photos and closes on the total", async ({ page }) => {
   const product = (n: number) => `91000000-0000-4000-8000-00000000000${n}`;
   const selection = [
-    { product_id: product(1), sku: "PIS-01", name: "Porcelanato Roble", target: "Piso", unit: "m2", quantity: "6" },
+    { product_id: `${product(1)}:7`, sku: "PIS-01", name: "Porcelanato Roble", target: "Piso", unit: "m2", quantity: "6" },
     { product_id: product(2), sku: "PAR-02", name: "Cerámica Blanca Brillante", target: "Pared", unit: "m2", quantity: "9" },
   ];
   const photo = (color: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="${color}"/>` +
@@ -252,12 +252,15 @@ test("the client presentation walks through each room with photos and closes on 
     photo_url: "/studio/hero.webp",
   } }));
   await page.route("**/api/v1/catalog/products?*", route => {
-    const sku = new URL(route.request().url()).searchParams.get("q");
-    const line = selection.find(l => l.sku === sku)!;
-    return route.fulfill({ json: { mode: "published", next_offset: null, items: [{
-      id: line.product_id, sku, name: line.name, material: "Porcelanato", finish: "Mate", dimensions: "60 x 60 cm",
-      images: [{ url: `/test-photos/${sku === "PIS-01" ? "roble" : "blanca"}.svg` }],
-    }] } });
+    const params = new URL(route.request().url()).searchParams;
+    const card = (id: string, sku: string, photo: string | null) => ({ id, sku, name: sku, material: "Porcelanato", finish: "Mate",
+      dimensions: "60 x 60 cm", review_required: photo === "roble", images: photo ? [{ url: `/test-photos/${photo}.svg`, ambiguous: photo === "dudosa" }] : [] });
+    // Como en el servidor: las tarifas publicadas no traen fotos ni filtran por código; el catálogo en revisión sí.
+    if (params.get("source") === "published") return route.fulfill({ json: { mode: "published", next_offset: null,
+      items: selection.map(l => ({ ...card(l.product_id, l.sku, null), material: "", finish: "", dimensions: "" })) } });
+    return route.fulfill({ json: { mode: "staging_review", next_offset: null, items: params.get("q") === "PIS-01"
+      ? [card(`${product(9)}:1`, "PIS-01", "otro-producto"), card(selection[0].product_id, "PIS-01", "roble")]
+      : [card(`${product(9)}:2`, "PAR-02", "blanca")] } });
   });
   await page.route("**/api/v1/quotations/preview", route => route.fulfill({ json: {
     project: second.project, currency: "COP", minor_unit_scale: 0, discount: { type: "percent", value: "10" }, iva: { enabled: true, rate: "19" },
@@ -287,6 +290,12 @@ test("the client presentation walks through each room with photos and closes on 
   // El cliente ve el espacio, no el nombre automático "Ambiente 1".
   await expect(dialog.getByRole("heading", { name: "Cocina" })).toBeVisible();
   await expect(dialog.getByText("Porcelanato Roble")).toBeVisible();
+  const finish = (name: string) => dialog.getByRole("listitem").filter({ hasText: name });
+  // La foto es la del producto elegido aunque otro repita el código, y se avisa si ilustra varios colores.
+  await expect(finish("Porcelanato Roble").locator("img")).toHaveAttribute("src", "/test-photos/roble.svg");
+  await expect(finish("Porcelanato Roble")).toContainText("Mate, 60 x 60 cm. La foto muestra el diseño, no el color");
+  await expect(finish("Cerámica Blanca Brillante").locator("img")).toHaveAttribute("src", "/test-photos/blanca.svg");
+  await expect(finish("Cerámica Blanca Brillante")).not.toContainText("La foto muestra el diseño");
   await expect(dialog.getByText("Estucado liso")).toBeVisible();
   await expect(dialog.getByText("Valor por confirmar")).toHaveCount(2);
   await expect(dialog.getByText("Drywall liso")).toBeVisible();

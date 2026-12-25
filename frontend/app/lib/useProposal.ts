@@ -35,7 +35,7 @@ type Configuration = {
   record: { snapshot: { selection?: Selection[]; finishes?: { wall?: string | null; ceiling?: string | null } } } | null;
   photo_url: string | null;
 };
-type CatalogItem = { id: string; sku: string; material?: string; finish?: string; dimensions?: string; images?: { url: string | null }[] };
+type CatalogItem = { id: string; sku: string; material?: string; finish?: string; dimensions?: string; review_required?: boolean; images?: { url: string | null; ambiguous?: boolean }[] };
 
 // Las fotos firmadas del catálogo duran 10 minutos: se reutilizan menos tiempo y se piden de nuevo al reabrir.
 const PHOTO_MS = 5 * 60 * 1000;
@@ -43,9 +43,14 @@ const products = new Map<string, { at: number; item: Promise<CatalogItem | null>
 function productFor(client: SupabaseClient, line: Selection) {
   const key = line.product_id;
   if (Date.now() - (products.get(key)?.at ?? 0) > PHOTO_MS) {
+    // Sin `source: "published"`: esa lista solo trae tarifas, sin fotos y sin buscar por código.
     products.set(key, { at: Date.now(), item: integrationRequest<{ items: CatalogItem[] }>(client,
-      "catalog/products?" + new URLSearchParams({ source: "published", q: line.sku }))
-      .then(page => page.items.find(p => p.id === line.product_id) ?? page.items.find(p => p.sku === line.sku) ?? null)
+      "catalog/products?" + new URLSearchParams({ q: line.sku }))
+      .then(page => {
+        // Hay códigos repetidos en el catálogo: por código solo vale si identifica un único producto.
+        const same = page.items.filter(p => p.sku === line.sku);
+        return page.items.find(p => p.id === line.product_id) ?? (same.length === 1 ? same[0] : null);
+      })
       .catch(() => { products.delete(key); return null; }) });
   }
   return products.get(key)!.item;
@@ -71,11 +76,15 @@ export function useProposalRooms(client: SupabaseClient, project: Project, visib
         const selection = config.record?.snapshot.selection ?? [];
         const items = await Promise.all(selection.map(async line => {
           const product = await productFor(client, line);
+          // Una foto sin confirmar no se le muestra al cliente.
+          const image = product?.images?.find(i => i.url && !i.ambiguous)?.url ?? null;
+          const detail = [product?.material, product?.finish, product?.dimensions].filter(Boolean).join(", ");
           return {
             product_id: line.product_id, sku: line.sku, name: line.name || line.sku,
             target: line.target, quantity: line.quantity,
-            image: product?.images?.find(i => i.url)?.url ?? null,
-            detail: [product?.material, product?.finish, product?.dimensions].filter(Boolean).join(", "),
+            image,
+            // La misma foto ilustra varios colores del catálogo.
+            detail: image && product?.review_required ? `${detail}. La foto muestra el diseño, no el color` : detail,
           };
         }));
         return {
