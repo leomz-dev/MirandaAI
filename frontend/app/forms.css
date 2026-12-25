@@ -666,8 +666,8 @@ button.form-search-action:hover { background: #1c3b53; border-color: #1c3b53; }
 .render-photos img { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
 .render-photos label > span { place-self: center; font-size: .8125rem; }
 .render-photos figcaption { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .75rem; }
-.render-photos figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.render-photos figcaption button { min-height: 2.75rem; padding-inline: .25rem; text-decoration: underline; }
+.render-photos figcaption span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.render-photos figcaption button { flex: none; min-height: 2.75rem; white-space: nowrap; padding-inline: .25rem; text-decoration: underline; }
 .render-products { display: grid; gap: .5rem; font-size: .875rem; }
 .render-products strong { display: block; font-size: .75rem; color: var(--form-muted); }
 .render-list { display: grid; gap: 1.5rem; }

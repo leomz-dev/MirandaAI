@@ -81,6 +81,7 @@ export function renderPrompt(room: RenderRoom, products: RenderProduct[], finish
     ...items,
     'Rules:',
     '- Keep the camera position, framing, perspective, room shape, walls, doors, windows, columns and the direction of natural light exactly as in image 1.',
+    '- Every window, door, opening and ventilation grille of image 1 stays visible and uncovered, with the same size and place. Never put tile, wall or furniture over one: stop the tile around its frame, and shorten, split or leave out the part of a cabinet that would overlap it.',
     '- Match the shape, color, lightness, texture, pattern and finish of the product reference images, unless the item says otherwise. A dark material must stay as dark as in its reference and a light one as light, even under bright daylight. Use only the product from them, never their background or other objects.',
     '- Lay tiles and planks at their real size in proportion to the room, with straight joints that follow the perspective.',
     '- Replace an existing fixture with the listed one in the same place. If the room has none, put it where it would normally be installed.',

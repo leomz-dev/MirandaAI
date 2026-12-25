@@ -92,6 +92,7 @@ test('the prompt keeps the tone of each material and the fixtures nobody chose',
     { name: 'Piso gris oscuro', target: 'Piso', units: null, surface: true, details: '', photo: 'a.jpg', photo_bucket: 'x', design_only: false },
   ], {}, '');
   assert.match(prompt, /dark material must stay as dark as in its reference/);
+  assert.match(prompt, /Every window, door, opening and ventilation grille.*stays visible and uncovered/);
   assert.match(prompt, /Showers, taps, valves.*not listed keep their model, color and place/);
 });
 
