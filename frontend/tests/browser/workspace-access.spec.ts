@@ -560,6 +560,10 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   await expect(page.getByRole("button", { name: "Medidas y condiciones" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Añadir ambiente" })).toHaveCount(0);
   await plan.getByRole("button", { name: "Configurar Cocina" }).click();
+  // Al salir el mouse, la zona con foco no puede tener contorno: en el lienzo 1×1 taparía de negro todo el plano.
+  await plan.getByRole("button", { name: "Configurar Sala" }).hover();
+  await expect(plan.getByRole("button", { name: "Configurar Cocina" })).toBeFocused();
+  await expect(plan.getByRole("button", { name: "Configurar Cocina" })).toHaveCSS("outline-style", "none");
   await expect(areas.getByRole("button", { name: "Cocina" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Acabados de Cocina" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: /Acabados base/ })).toBeVisible();
