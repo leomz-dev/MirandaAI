@@ -466,6 +466,7 @@ section[data-quiet=true][aria-label="Persistencia del borrador"] p[role=status] 
 .room-summary ul {display:grid;gap:6px;margin:8px 0;font-size:.9rem;}
 .room-summary small {color:#506274;}
 .material-types button,.material-context button,.material-choice>button,.material-compare button {min-height:44px;padding:8px 14px;border:1px solid #bfccd3;border-radius:8px;font-size:.86rem;font-weight:600;background:white;}
+.material-context [aria-pressed=true] {display:flex;align-items:center;gap:6px;background:#112a3a;color:white;}
 .material-types [aria-pressed=true],.material-choice>[aria-pressed=true]{background:#112a3a;color:white;}
 .material-choice>button:disabled{opacity:.5;}
 .material-context,.material-compare {background:#f2f5f6;padding:14px;border-radius:10px;}

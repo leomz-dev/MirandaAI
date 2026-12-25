@@ -8,7 +8,7 @@ import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { FormHeading } from "./FormUI";
 import { Icon } from "./Icon";
 import { Button } from "./Button";
-import { useProposalRooms } from "../lib/useProposal";
+import { finishCount, useProposalRooms } from "../lib/useProposal";
 import { ProposalPresentation } from "./ProposalPresentation";
 import {
   QuotationDocument,
@@ -183,12 +183,14 @@ export function QuotationStudio({
   }
 
   const priceable = ready && !!project.executionDate && !invalidDiscount && !invalidIva;
-  const configured = rooms?.filter(r => r.items.length).length ?? 0;
+  const configured = rooms?.filter(r => finishCount(r)).length ?? 0;
+  // Solo hay acabados sin tarifa (p. ej. estucado): no hay importe que calcular todavía.
+  const unpricedOnly = configured > 0 && !rooms?.some(r => r.items.length);
   const roomsReady = rooms !== null && configured > 0;
   const canPresent = !busy && rooms !== null && (areaMode || priceable);
 
   async function present() {
-    if (areaMode) return setPresenting("plain");
+    if (areaMode || unpricedOnly) return setPresenting("plain");
     if (shown || await preview()) {
       setMessage("");
       setPresenting("priced");
@@ -229,7 +231,7 @@ export function QuotationStudio({
               {project.visits.map(v => {
                 const room = rooms?.find(r => r.id === v.id);
                 const thumb = room?.photo ?? room?.items.find(i => i.image)?.image ?? null;
-                const count = room?.items.length ?? 0;
+                const count = finishCount(room);
                 return <li key={v.id}><button className="quote-room" data-empty={!count || undefined} onClick={() => onRoom(v.id)}>
                   <span className="quote-room-thumb">
                     {/* eslint-disable-next-line @next/next/no-img-element */}

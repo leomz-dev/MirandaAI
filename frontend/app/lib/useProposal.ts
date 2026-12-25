@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Project } from "./types";
 import { integrationRequest } from "./integration";
-import { ceilingLabel } from "../../../backend/src/project-scope";
+import { ceilingLabel, chosenFinishes, wallLabel } from "../../../backend/src/project-scope";
 import type { QuotationSnapshot } from "../components/QuotationDocument";
 
 export type ProposalItem = {
@@ -20,13 +20,19 @@ export type ProposalRoom = {
   name: string;
   space: string;
   photo: string | null;
+  wall: string;
   ceiling: string;
+  /** Acabados elegidos que aún no tienen tarifa: la cotización no los suma. */
+  unpriced: string[];
   items: ProposalItem[];
 };
 
+/** Acabados elegidos: productos y estucado de paredes. */
+export const finishCount = (room?: ProposalRoom) => room ? room.items.length + (room.wall ? 1 : 0) : 0;
+
 type Selection = { product_id: string; sku: string; name: string; target: string; quantity: string };
 type Configuration = {
-  record: { snapshot: { selection?: Selection[]; finishes?: { ceiling?: string | null } } } | null;
+  record: { snapshot: { selection?: Selection[]; finishes?: { wall?: string | null; ceiling?: string | null } } } | null;
   photo_url: string | null;
 };
 type CatalogItem = { id: string; sku: string; material?: string; finish?: string; dimensions?: string; images?: { url: string | null }[] };
@@ -69,7 +75,9 @@ export function useProposalRooms(client: SupabaseClient, project: Project) {
         }));
         return {
           id: visit.id, name: visit.name, space: visit.space, photo: config.photo_url,
-          ceiling: ceilingLabel(config.record?.snapshot.finishes?.ceiling), items,
+          wall: wallLabel(config.record?.snapshot.finishes?.wall),
+          ceiling: ceilingLabel(config.record?.snapshot.finishes?.ceiling),
+          unpriced: chosenFinishes(config.record?.snapshot.finishes).map(f => f.key === "wall" ? "el estucado de paredes" : "el cielo raso"), items,
         } satisfies ProposalRoom;
       }));
       if (!active) return;

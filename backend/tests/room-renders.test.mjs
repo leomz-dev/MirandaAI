@@ -206,6 +206,23 @@ test('cost and settings fail on the safe side', () => {
   assert.doesNotMatch(renderPrompt({ name: 'X' }, [], { ceiling: 'sin_intervencion', tile_height: '2' }, ''), /ceiling\)|tile reaches|Additional/);
 });
 
+test('smooth stucco covers the walls that have no tile', async t => {
+  const prompt = (products, finishes) => renderPrompt({ name: 'X' }, products, { wall: 'estucado_liso', ...finishes }, '');
+  const tile = { target: 'Paredes', name: 'Enchape gris', details: '' };
+  assert.match(prompt([]), /smooth, flat stucco without texture or joints, painted matte white, on every wall area not covered by a listed tile$/m);
+  // El modelo sabe cuánto muro cubre un enchape parcial.
+  const sized = (area) => renderPrompt({ name: 'X', width: '3', length: '3', wall_height: '2.4' }, [{ ...tile, area }], { wall: 'estucado_liso' }, '');
+  assert.match(sized(7.2), /Paredes: Enchape gris\. covers only about 7\.2 of the 28\.8 m² of wall/);
+  assert.doesNotMatch(sized(28.8), /covers only/);
+  assert.match(prompt([{ target: 'Paredes', name: 'Pintura arena', details: '' }], { tile_height: '1.2' }), /in the color of the listed paint, on every wall area/m);
+  assert.doesNotMatch(prompt([tile], { tile_height: '1.2' }), /above it the wall is smooth and painted white/);
+  // Basta con el estucado para pedir un render, sin productos del catálogo.
+  const { service, calls, run } = await setup(t, { selection: [], finishes: { wall: 'estucado_liso' } });
+  await service.start(owner, room, input, key);
+  await run();
+  assert.equal(calls.provider[0].images.length, 1);
+});
+
 test('the API checks ownership, the attempt key and passes the current role', async () => {
   const seen = [];
   const call = (method, { owned = true, headers = {} } = {}) => handleApi(

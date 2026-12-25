@@ -22,3 +22,24 @@ test('room storage is never invoked before Auth and ownership checks',async()=>{
  assert.equal((await handleApi(auth,['rooms',room,'configuration'],config,{rooms,fetcher})).status,404);
  assert.equal(calls,0);
 });
+test('saving keeps the wall finish that an outdated tab does not know',async t=>{
+ const finishes={ceiling:'estuco',tile_height:null,floor_type:null,confirmed:true};
+ let saved;
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  const path=String(url);
+  if(path.includes('/project_visits?'))return Response.json([{project_id:owner}]);
+  if(path.includes('/projects?'))return Response.json([{revision:1,city:'Barranquilla',execution_date:null}]);
+  if(path.includes('/room_configuration_drafts?')){
+   assert.match(path,new RegExp(`room_id=eq\\.${room}&owner_id=eq\\.${owner}`));
+   return Response.json([{snapshot:{finishes:{...finishes,wall:'estucado_liso'}}}]);
+  }
+  saved=JSON.parse(init.body).p_snapshot.finishes;
+  return Response.json({status:'saved'});
+ });
+ const service=roomService('http://127.0.0.1:54321','sb_secret_test');
+ const save=async value=>{await service.save(owner,room,{...draft,selection:[],finishes:value});return saved;};
+ assert.equal((await save(finishes)).wall,'estucado_liso');
+ assert.equal((await save({...finishes,wall:'estucado_liso'})).wall,'estucado_liso');
+ // Quitarlo a propósito llega como null y se guarda igual que antes de existir la opción.
+ assert.deepEqual(await save({...finishes,wall:null}),finishes);
+});

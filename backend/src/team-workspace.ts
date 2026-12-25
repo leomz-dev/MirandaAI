@@ -1,5 +1,6 @@
 import { AdminError, adminService } from './admin.ts';
 import { uuid } from './domain.ts';
+import { chosenFinishes } from './project-scope.ts';
 import { quotationService } from './quotations.ts';
 import { roomService, type RoomSelection } from './room-configuration.ts';
 
@@ -81,6 +82,7 @@ export function teamWorkspaceService(
       room_id: roomId,
       selection: selection.map(({ product_id, sku, name, target, unit, quantity }) =>
         ({ product_id, sku, name, target, unit, quantity })),
+      finishes: chosenFinishes(record?.snapshot?.finishes),
       photo_url,
     };
   }

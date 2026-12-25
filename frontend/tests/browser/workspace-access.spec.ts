@@ -248,7 +248,7 @@ test("the client presentation walks through each room with photos and closes on 
   await page.route("**/test-photos/**", route => route.fulfill({ contentType: "image/svg+xml",
     body: photo(route.request().url().includes("roble") ? "#a47148" : "#e8ecef") }));
   await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: {
-    record: { revision: 1, source_revision: 1, snapshot: { selection, photo_key: "room.jpg", finishes: { ceiling: "drywall_liso" } } },
+    record: { revision: 1, source_revision: 1, snapshot: { selection, photo_key: "room.jpg", finishes: { wall: "estucado_liso", ceiling: "drywall_liso" } } },
     photo_url: "/studio/hero.webp",
   } }));
   await page.route("**/api/v1/catalog/products?*", route => {
@@ -270,7 +270,7 @@ test("the client presentation walks through each room with photos and closes on 
   await login(page, second);
   await page.goto(`/?view=Proyectos&project=${second.project.id}&step=quote`);
   const studio = page.getByRole("region", { name: "Cotización del proyecto" });
-  await expect(studio.getByRole("button", { name: /Ambiente 1.*2 acabados/ })).toBeVisible();
+  await expect(studio.getByRole("button", { name: /Ambiente 1.*3 acabados/ })).toBeVisible();
   // PROPOSAL_SHOTS=<carpeta> guarda capturas de cada diapositiva para revisar el diseño.
   const shots = process.env.PROPOSAL_SHOTS;
   const shot = async (name: string) => {
@@ -286,12 +286,15 @@ test("the client presentation walks through each room with photos and closes on 
   await dialog.getByRole("button", { name: "Siguiente" }).click();
   await expect(dialog.getByRole("heading", { name: "Ambiente 1" })).toBeVisible();
   await expect(dialog.getByText("Porcelanato Roble")).toBeVisible();
+  await expect(dialog.getByText("Estucado liso")).toBeVisible();
+  await expect(dialog.getByText("Valor por confirmar")).toHaveCount(2);
   await expect(dialog.getByText("Drywall liso")).toBeVisible();
   await expect(dialog.getByText(/750\.000/).first()).toBeVisible();
   await shot("2-ambiente.png");
   await page.keyboard.press("ArrowRight");
   await expect(dialog.getByText(/883\.250/)).toBeVisible();
   await expect(dialog.getByText("Descuento especial del 10 %")).toBeVisible();
+  await expect(dialog.getByText(/No incluye el estucado de paredes ni el cielo raso: su valor está por confirmar/)).toBeVisible();
   await shot("3-resumen.png");
   await dialog.getByRole("button", { name: "Siguiente" }).click();
   await expect(dialog.getByRole("heading", { name: "Próximos pasos" })).toBeVisible();
@@ -339,7 +342,7 @@ test("each room records ceiling, floor type and a confirmed summary before quoti
   await expect(summary).toContainText("En revisión, sin precio aprobado");
   await summary.getByRole("button", {name:"Confirmar selección"}).click();
   await expect(summary.getByText("Selección confirmada", {exact:true})).toBeVisible({timeout:10000});
-  expect(roomPosts.at(-1)?.finishes).toEqual({ceiling:"drywall_perimetral",tile_height:null,floor_type:"porcelanato",confirmed:true});
+  expect(roomPosts.at(-1)?.finishes).toEqual({wall:null,ceiling:"drywall_perimetral",tile_height:null,floor_type:"porcelanato",confirmed:true});
   await summary.getByRole("button", {name:"Continuar a cotización"}).click();
   await expect(page.getByRole("button", {name:"Cotización", exact:true})).toHaveAttribute("aria-pressed", "true");
   // Un cambio posterior vuelve a pedir confirmación.
@@ -591,6 +594,55 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   await expect(dialog.getByText(/\$/)).toHaveCount(0);
   await dialog.getByRole("button", { name: "Próximos pasos" }).click();
   await expect(dialog.getByRole("button", { name: "Emitir cotización" })).toHaveCount(0);
+});
+
+test("walls offer smooth stucco alone or next to a tile", async ({ page }, info) => {
+  await page.route("**/api/v1/catalog/products?*", route => new URL(route.request().url()).searchParams.get("source") === "published"
+    ? route.fallback() : route.fulfill({ json: { mode: "staging_review", next_offset: null, total: 1, items: [{
+      id: "90000000-0000-4000-8000-000000000001:3", sku: "PAR-TEST", name: "Enchape gris",
+      category: "Pared", material: "Ceramica", finish: "Mate", images: [], prices: [] }] } }));
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  const room = page.getByRole("region", { name: "Configuración persistente del ambiente" });
+  const walls = room.getByRole("group", { name: "Paredes", exact: true });
+  const summary = room.getByRole("region", { name: "Resumen para confirmar" });
+  const stucco = walls.getByRole("button", { name: "Estucado liso" });
+  await expect(stucco).toHaveAttribute("aria-pressed", "false");
+  await expect(summary).not.toContainText("Pendiente: Paredes");
+  await stucco.click();
+  await expect(stucco).toHaveAttribute("aria-pressed", "true");
+  await expect(walls.getByText(/Se aplica a los cuatro muros · [\d.,]+ m² brutos/)).toBeVisible();
+  await expect(summary).toContainText("Estucado liso · costo pendiente de definir");
+  await expect.poll(() => roomPosts.at(-1)?.finishes?.wall, { timeout: 10000 }).toBe("estucado_liso");
+  // Un enchape parcial le quita superficie al estucado; si cubre los cuatro muros, se avisa.
+  await walls.getByRole("button", { name: "Elegir enchape" }).click();
+  const picker = room.locator("#material-picker");
+  await expect(picker.getByRole("button", { name: "Estucado liso" })).toHaveAttribute("aria-pressed", "true");
+  await picker.getByLabel(/^Cobertura/).selectOption("Parte");
+  await picker.getByLabel(/^Área a revestir/).fill("10");
+  await picker.getByRole("button", { name: "Usar este enchape" }).click();
+  await expect(walls.getByText(/Enchape: Enchape gris\. Se aplica a los muros sin enchape · 14 m² brutos/)).toBeVisible();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await room.screenshot({ path: info.outputPath(`walls-${width}.png`) });
+  }
+  // "Cambiar enchape" sustituye la referencia en lugar de añadir otra.
+  await walls.getByRole("button", { name: "Cambiar enchape" }).click();
+  await expect(picker.getByText("Sustituir · Enchape gris")).toBeVisible();
+  await picker.getByRole("button", { name: "Cancelar" }).click();
+  await room.getByRole("textbox", { name: "Cantidad" }).fill("24");
+  await expect(walls.getByText(/ya cubre los cuatro muros/)).toBeVisible();
+  await expect(stucco).toHaveAttribute("aria-pressed", "true");
+  // El render y la propuesta al cliente reciben la misma elección.
+  await page.getByRole("button", { name: "Render con IA", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Render con IA" }).getByRole("listitem").filter({ hasText: "Estucado liso" })).toBeVisible();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  await stucco.click();
+  await expect(summary).not.toContainText("Estucado liso");
+  await expect.poll(() => roomPosts.at(-1)?.finishes?.wall, { timeout: 10000 }).toBe(null);
 });
 
 test("the advisor turns a photo of the space into a render with the chosen products", async ({ page }, info) => {

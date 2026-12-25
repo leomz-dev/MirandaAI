@@ -22,6 +22,22 @@ export type CeilingOption = (typeof ceilingOptions)[number]['id'];
 export const ceilingLabel = (value?: string | null) =>
   ceilingOptions.find((option) => option.id === value)?.label ?? '';
 
+/** Acabado de los muros sin enchape. Convive con un enchape parcial. */
+export const wallOptions = [{ id: 'estucado_liso', label: 'Estucado liso' }] as const;
+export type WallOption = (typeof wallOptions)[number]['id'];
+export const wallLabel = (value?: string | null) =>
+  wallOptions.find((option) => option.id === value)?.label ?? '';
+
+/** Acabados elegidos que no son productos del catálogo. */
+export function chosenFinishes(f?: { wall?: string | null; ceiling?: string | null } | null) {
+  const wall = wallLabel(f?.wall);
+  const ceiling = f?.ceiling === 'sin_intervencion' ? '' : ceilingLabel(f?.ceiling);
+  return [
+    ...(wall ? [{ key: 'wall', target: 'Paredes', name: wall }] : []),
+    ...(ceiling ? [{ key: 'ceiling', target: 'Cielo raso', name: ceiling }] : []),
+  ];
+}
+
 /** Tipos de piso nombrados por el negocio. Se reconocen por el campo Material del catálogo. */
 export const floorTypes = [
   { id: 'ceramica', label: 'Cerámica', pattern: /^cer[aá]mica$/i },
@@ -37,21 +53,23 @@ export function floorTypeOf(material?: string | null): FloorType | '' {
 /**
  * Elementos que se configuran por espacio. `category` remite a un grupo de
  * catalog-taxonomy; sin categoría el elemento no tiene referencias en el catálogo.
- * `ceiling` y `tileHeight` son decisiones sin producto asociado.
+ * `ceiling` y `tileHeight` son decisiones sin producto asociado; `wall` admite además enchapes.
  */
 export type RoomElement = {
   id: string;
   label: string;
   category?: string;
   match?: RegExp;
-  kind?: 'ceiling' | 'tileHeight';
+  kind?: 'ceiling' | 'tileHeight' | 'wall';
 };
 const ceiling: RoomElement = { id: 'cielo_raso', label: 'Cielo raso', kind: 'ceiling' };
+const walls: RoomElement = { id: 'paredes', label: 'Paredes', category: 'Pared', kind: 'wall' };
 const spaceElements: Record<string, RoomElement[]> = {
   Sala: [
     { id: 'centro_entretenimiento', label: 'Centro de entretenimiento' },
     { id: 'iluminacion', label: 'Iluminación', category: 'Iluminación' },
     { id: 'piso', label: 'Piso', category: 'Piso' },
+    walls,
     { ...ceiling, id: 'techo', label: 'Techo (cielo raso)' },
   ],
   'Zona de Labores': [
@@ -59,17 +77,19 @@ const spaceElements: Record<string, RoomElement[]> = {
     { id: 'mueble', label: 'Mueble', category: 'Muebles' },
     { id: 'baldosa', label: 'Baldosa de enchape', category: 'Pared' },
     { id: 'altura_enchape', label: 'Altura del enchape', kind: 'tileHeight' },
+    // El enchape de este espacio ya tiene su propio elemento.
+    { ...walls, category: undefined },
     ceiling,
   ],
-  Cocina: [ceiling],
-  Habitación: [ceiling],
-  Baño: [ceiling],
-  Comedor: [ceiling],
+  Cocina: [walls, ceiling],
+  Habitación: [walls, ceiling],
+  Baño: [walls, ceiling],
+  Comedor: [walls, ceiling],
 };
 // Obra gris: proyecto de una constructora, con acabados base por espacio.
 const realEstateElements: RoomElement[] = [
   { id: 'piso', label: 'Piso', category: 'Piso' },
-  { id: 'muros', label: 'Muros', category: 'Pared' },
+  { ...walls, id: 'muros', label: 'Muros' },
   { id: 'pintura', label: 'Pintura', category: 'Pared', match: /pintura/i },
   ceiling,
 ];
@@ -77,16 +97,17 @@ const realEstateElements: RoomElement[] = [
 /** Obra gris usa acabados base; Remodelación conserva los elementos del espacio. */
 export function roomElements(projectType: string | undefined, space: string): RoomElement[] {
   if (projectType === 'obra_gris') return realEstateElements;
-  return spaceElements[space] ?? [ceiling];
+  return spaceElements[space] ?? [walls, ceiling];
 }
 
 export type RoomFinishes = {
+  wall: WallOption | null;
   ceiling: CeilingOption | null;
   tile_height: string | null;
   floor_type: FloorType | null;
   confirmed: boolean;
 };
-export const emptyFinishes = (): RoomFinishes => ({ ceiling: null, tile_height: null, floor_type: null, confirmed: false });
+export const emptyFinishes = (): RoomFinishes => ({ wall: null, ceiling: null, tile_height: null, floor_type: null, confirmed: false });
 
 /** Valida la parte de acabados de una configuración. Ausente equivale a vacío. */
 export function validFinishes(value: unknown): value is RoomFinishes | undefined {
@@ -95,7 +116,8 @@ export function validFinishes(value: unknown): value is RoomFinishes | undefined
   const f = value as Record<string, unknown>;
   const keys = Object.keys(f);
   return (
-    keys.every((key) => ['ceiling', 'tile_height', 'floor_type', 'confirmed'].includes(key)) &&
+    keys.every((key) => ['wall', 'ceiling', 'tile_height', 'floor_type', 'confirmed'].includes(key)) &&
+    (f.wall === null || f.wall === undefined || wallOptions.some((o) => o.id === f.wall)) &&
     (f.ceiling === null || f.ceiling === undefined || ceilingOptions.some((o) => o.id === f.ceiling)) &&
     (f.floor_type === null || f.floor_type === undefined || floorTypes.some((o) => o.id === f.floor_type)) &&
     (f.tile_height === null || f.tile_height === undefined ||
@@ -107,6 +129,7 @@ export function validFinishes(value: unknown): value is RoomFinishes | undefined
 export function normalizeFinishes(value: unknown): RoomFinishes {
   const f = (value && typeof value === 'object' ? value : {}) as Partial<RoomFinishes>;
   return {
+    wall: f.wall ?? null,
     ceiling: f.ceiling ?? null,
     tile_height: f.tile_height ?? null,
     floor_type: f.floor_type ?? null,

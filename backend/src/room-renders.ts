@@ -3,7 +3,7 @@ import { uuid } from './domain.ts';
 import { isAllowedSupabaseOrigin } from './config.ts';
 import { sanitizeImage } from './image-processing.ts';
 import { RoomError, type RoomSelection } from './room-configuration.ts';
-import { normalizeFinishes, type CeilingOption, type RoomFinishes } from './project-scope.ts';
+import { chosenFinishes, normalizeFinishes, type CeilingOption, type RoomFinishes } from './project-scope.ts';
 import {
   RenderProviderError, renderSize, usageCostMicros,
   type EditImage, type ImageUsage, type RenderProvider,
@@ -16,6 +16,8 @@ export type RenderProduct = {
   target: string;
   /** Unidades cuando el producto se cuenta; los metros cuadrados no describen la imagen. */
   units: number | null;
+  /** Metros cuadrados elegidos; solo se mencionan cuando un enchape cubre parte de los muros. */
+  area?: number | null;
   surface: boolean;
   details: string;
   photo: string | null;
@@ -52,17 +54,25 @@ export function renderPrompt(room: RenderRoom, products: RenderProduct[], finish
   const positive = (v?: string | null) => (Number(v) > 0 ? Number(v) : null);
   const size = [['wide', room.width], ['long', room.length], ['high', room.wall_height]]
     .flatMap(([label, v]) => (positive(v) ? [`${positive(v)} m ${label}`] : [])).join(', ');
+  const [width, length, height] = [room.width, room.length, room.wall_height].map(positive);
+  const wallArea = width && length && height ? Number((2 * (width + length) * height).toFixed(1)) : null;
+  const painted = (p: RenderProduct) => /pintura/i.test(p.name);
+  const wallTile = (p: RenderProduct) => /pared|muro|enchape/i.test(p.target) && !painted(p);
   let image = 1;
   const items = products.map((p) => {
-    const facts = [p.units && p.units > 1 ? `${p.units} units` : '', p.details, !p.photo ? '' : p.design_only
+    const partial = finishes.wall && wallTile(p) && p.area && wallArea && p.area < wallArea;
+    const facts = [p.units && p.units > 1 ? `${p.units} units` : '', partial ? `covers only about ${p.area} of the ${wallArea} m² of wall` : '', p.details, !p.photo ? '' : p.design_only
       ? `design and shape shown in image ${++image}, but use the color and finish described here instead of the ones in that image`
       : `exact appearance shown in image ${++image}`]
       .filter(Boolean).join('. ');
     return `- ${p.target}: ${p.name}${facts ? `. ${facts}` : ''}`;
   });
   if (finishes.ceiling && finishes.ceiling !== 'sin_intervencion') items.push(`- Cielo raso (ceiling): ${ceilings[finishes.ceiling]}`);
-  if (finishes.tile_height && products.some((p) => /pared|muro|enchape/i.test(p.target))) {
-    items.push(`- Wall tile reaches ${finishes.tile_height} m from the floor; above it the wall is smooth and painted white`);
+  if (finishes.tile_height && products.some(wallTile)) {
+    items.push(`- Wall tile reaches ${finishes.tile_height} m from the floor; above it the wall is smooth${finishes.wall ? '' : ' and painted white'}`);
+  }
+  if (finishes.wall === 'estucado_liso') {
+    items.push(`- Paredes (walls): smooth, flat stucco without texture or joints, ${products.some(painted) ? 'in the color of the listed paint' : 'painted matte white'}, on every wall area not covered by a listed tile`);
   }
   return [
     'Image 1 is a real photograph of a room that is going to be renovated. Edit it into a photorealistic picture of the same room with the renovation finished.',
@@ -165,6 +175,7 @@ export function roomRenderService(options: RoomRenderOptions) {
         name: s.name || text(d?.Nombre_Comercial),
         target: s.target,
         units: s.unit === 'unit' ? Number(s.quantity) : null,
+        area: s.unit === 'm2' ? Number(s.quantity) : null,
         surface: d ? text(d.Accion_IA) === 'Reemplazar_Superficie' : /piso|muro|pared/i.test(p?.category ?? s.target),
         details: facts.flatMap(([label, v]) => (text(v) ? [`${label}: ${text(v)}`] : [])).join('; '),
         photo: photo?.storage_key ?? asset?.storage_key ?? null,
@@ -261,6 +272,7 @@ export function roomRenderService(options: RoomRenderOptions) {
             url: renders.get(r.storage_key) ?? null,
             photo_url: photos.get(r.request.photo_key) ?? null,
             products: (r.request.products ?? []).map((p: any) => `${p.target}: ${p.name}`),
+            wall: r.request.finishes?.wall ?? null,
             ceiling: r.request.finishes?.ceiling ?? null,
             instructions: r.request.instructions ?? '',
           };
@@ -283,7 +295,7 @@ export function roomRenderService(options: RoomRenderOptions) {
       const snapshot = configurations[0].snapshot;
       const finishes = normalizeFinishes(snapshot.finishes);
       const selection: SavedSelection[] = snapshot.selection ?? [];
-      if (!selection.length && (!finishes.ceiling || finishes.ceiling === 'sin_intervencion')) {
+      if (!selection.length && !chosenFinishes(finishes).length) {
         throw new RoomError(422, 'RENDER_NO_SELECTION');
       }
       const request = {

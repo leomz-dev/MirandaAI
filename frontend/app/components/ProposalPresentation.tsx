@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { Project } from "../lib/types";
 import { dateLabel } from "../lib/types";
-import { roomSubtotals, type ProposalItem, type ProposalRoom } from "../lib/useProposal";
+import { finishCount, roomSubtotals, type ProposalItem, type ProposalRoom } from "../lib/useProposal";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { Button } from "./Button";
@@ -48,7 +48,11 @@ export function ProposalPresentation({ project, rooms, snapshot, area, folio, pd
   const money = (minor: string | bigint) => snapshot
     ? formatMinor(String(minor), snapshot.minor_unit_scale, snapshot.currency) : "";
   const split = snapshot ? roomSubtotals(rooms, snapshot) : null;
-  const shown = rooms.filter(r => r.items.length || r.photo);
+  // Un ambiente sin productos con tarifa no vale $ 0: su valor está por confirmar.
+  const roomAmount = (room: ProposalRoom) => !room.items.length && room.unpriced.length ? "Por confirmar"
+    : money(split?.totals.get(room.id) ?? BigInt(0));
+  const unpriced = [...new Set(rooms.flatMap(r => r.unpriced))].sort().reverse();
+  const shown = rooms.filter(r => finishCount(r) || r.photo);
   const gallery = rooms.flatMap(r => r.items.map(i => i.image)).filter((s): s is string => !!s);
   const cover = [...new Set(gallery)].slice(0, 3);
 
@@ -82,16 +86,20 @@ export function ProposalPresentation({ project, rooms, snapshot, area, folio, pd
         </figure>
         <div className="proposal-room-detail">
           <h2>{room.name}</h2>
-          <p>{room.items.length ? `${room.items.length} ${room.items.length === 1 ? "acabado elegido" : "acabados elegidos"}` : "Sin acabados elegidos todavía"}</p>
+          <p>{finishCount(room) ? `${finishCount(room)} ${finishCount(room) === 1 ? "acabado elegido" : "acabados elegidos"}` : "Sin acabados elegidos todavía"}</p>
           <ul className="proposal-finishes">
             {room.items.map((item, i) => <Finish key={item.product_id + i} item={item} />)}
+            {room.wall && <li className="proposal-finish proposal-finish--plain">
+              <span className="proposal-finish-photo proposal-ceiling" aria-hidden><Icon name="room" size={26} /></span>
+              <span><small>Paredes</small><strong>{room.wall}</strong>{split && <span>Valor por confirmar</span>}</span>
+            </li>}
             {room.ceiling && <li className="proposal-finish proposal-finish--plain">
               <span className="proposal-finish-photo proposal-ceiling" aria-hidden><Icon name="room" size={26} /></span>
-              <span><small>Techo</small><strong>{room.ceiling}</strong></span>
+              <span><small>Techo</small><strong>{room.ceiling}</strong>{split && room.unpriced.includes("el cielo raso") && <span>Valor por confirmar</span>}</span>
             </li>}
           </ul>
           <p className="proposal-room-total">
-            {split ? <><span>Subtotal del ambiente</span><strong>{money(split.totals.get(room.id) ?? BigInt(0))}</strong></>
+            {split ? <><span>Subtotal del ambiente</span><strong>{roomAmount(room)}</strong></>
               : area ? <span>Incluido en el precio cerrado por metraje del apartamento</span>
                 : <span>Valor por confirmar</span>}
           </p>
@@ -106,8 +114,8 @@ export function ProposalPresentation({ project, rooms, snapshot, area, folio, pd
           <ul className="proposal-lines">
             {shown.map(room => <li key={room.id}>
               <span>{room.name}</span>
-              <span>{split ? money(split.totals.get(room.id) ?? BigInt(0)) :
-                `${room.items.length} ${room.items.length === 1 ? "acabado" : "acabados"}`}</span>
+              <span>{split ? roomAmount(room) :
+                `${finishCount(room)} ${finishCount(room) === 1 ? "acabado" : "acabados"}`}</span>
             </li>)}
             {split && split.other > BigInt(0) && <li><span>Otros acabados</span><span>{money(split.other)}</span></li>}
           </ul>
@@ -121,7 +129,7 @@ export function ProposalPresentation({ project, rooms, snapshot, area, folio, pd
           {snapshot ? <>
             <span>Inversión total</span>
             <strong>{money(snapshot.totals.total_minor)}</strong>
-            <p>Precios a todo costo con tarifas vigentes del {dateLabel(snapshot.transport.valid_from)} al {dateLabel(snapshot.transport.valid_until)}.</p>
+            <p>Precios a todo costo con tarifas vigentes del {dateLabel(snapshot.transport.valid_from)} al {dateLabel(snapshot.transport.valid_until)}.{unpriced.length > 0 && ` No incluye ${unpriced.join(" ni ")}: su valor está por confirmar.`}</p>
           </> : area ? <>
             <span>Precio cerrado por metraje</span>
             <strong className="proposal-total-area">{area}</strong>

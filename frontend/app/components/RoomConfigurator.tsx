@@ -2,7 +2,7 @@
 import { useEffect, useState, useRef } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { categoryOptions, roomSelection } from "../../../backend/src/catalog-taxonomy";
-import { ceilingLabel, ceilingOptions, emptyFinishes, floorTypeOf, floorTypes, normalizeFinishes, projectTypeLabel, roomElements, type RoomElement, type RoomFinishes } from "../../../backend/src/project-scope";
+import { ceilingLabel, ceilingOptions, emptyFinishes, floorTypeOf, floorTypes, normalizeFinishes, projectTypeLabel, roomElements, wallLabel, wallOptions, type RoomElement, type RoomFinishes } from "../../../backend/src/project-scope";
 import { roomAreas } from "../lib/room-areas";
 import { FormHeading, PhotoInput, SearchField } from "./FormUI";
 import { Button } from "./Button";
@@ -50,6 +50,7 @@ export type RoomState = {
   /** 0 si aún no hay configuración guardada. */
   revision: number;
   selection: { product_id: string; name?: string; target: string }[];
+  wall: RoomFinishes["wall"];
   ceiling: RoomFinishes["ceiling"];
   photo_key: string | null;
   photo_url: string | null;
@@ -177,6 +178,10 @@ export function RoomConfigurator({
   function chooseCategory(name:string, search = "") {
     setCategory(name);setBrowse(true);setScope("Completo");setCustom("");setCompare([]);setQuery(search);setTerm(search);setEditing("");
     setFloorFilter(name==="Piso" ? draft.finishes.floor_type ?? "" : "");
+  }
+  function openPicker(element:RoomElement) {
+    chooseCategory(element.category!, element.match ? "pintura" : "");
+    requestAnimationFrame(()=>document.getElementById("material-picker")?.focus());
   }
   function editLine(line:Selection, split:boolean) {
     const name = /^(pared(es)?|muros?)$/i.test(line.target) ? "Pared" : /^pisos?$/i.test(line.target) ? "Piso" :
@@ -367,10 +372,22 @@ export function RoomConfigurator({
       return element.match ? painted : !(elements.some(e => e.match && e.category===element.category) && painted);
     });
   }
+  const wall = draft.finishes.wall;
+  // La pintura va sobre el estuco; solo el enchape le quita superficie.
+  const tileLines = draft.selection.filter(line => !/pintura/i.test(line.name ?? "") && (/^(pared(es)?|muros?)$/i.test(line.target.trim()) ||
+    (lineHeadings(line).includes("Pared") && !/^pisos?$/i.test(line.target.trim()))));
+  const measured = !fixed && areas.Paredes>0 && tileLines.every(line => line.unit==="m2" && validQuantity(line));
+  const stuccoArea = Number((areas.Paredes - tileLines.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0)).toFixed(3));
+  const wallHelp = !wall ? "" : !measured ? (tileLines.length ? "Se aplica a los muros sin enchape." : "Se aplica a todos los muros.") :
+    stuccoArea>0 ? `Se aplica a ${tileLines.length ? "los muros sin enchape" : "los cuatro muros"} · ${stuccoArea.toLocaleString("es-CO")} m² brutos, sin descontar vanos.` :
+    "El enchape elegido ya cubre los cuatro muros. Reduce su área o quítalo para dejar muros estucados.";
+  const wallCost = fixed ? "precio cerrado por metraje" : "costo pendiente de definir";
   const pendingElements = elements.filter(element =>
     element.kind==="ceiling" ? !draft.finishes.ceiling :
-    element.kind==="tileHeight" ? !draft.finishes.tile_height :
-    element.category ? !elementLines(element).length : false);
+    element.kind==="tileHeight" ? !draft.finishes.tile_height && !(wall && !tileLines.length) :
+    // En Remodelación intervenir las paredes es opcional.
+    element.kind==="wall" ? fixed && !wall && !tileLines.length :
+    element.category ? !elementLines(element).length && !(wall && !draft.finishes.tile_height && element.category==="Pared" && !element.match) : false);
 
   const disabled =
     !visit.revision || !!visit.dirty || !!project.dirty || loading;
@@ -382,6 +399,9 @@ export function RoomConfigurator({
   function changeFinishes(patch: Partial<RoomFinishes>) {
     change({ finishes: { ...draft.finishes, ...patch } });
   }
+  const wallButtons = () => wallOptions.map(option => <button type="button" key={option.id} aria-pressed={wall===option.id} disabled={disabled}
+    onClick={()=>changeFinishes({wall: wall===option.id ? null : option.id})}>
+    {wall===option.id && <Icon name="check" size={16}/>}{option.label}</button>);
   function confirmSelection() {
     if (disabled || busy || !valid) return;
     paused.current = false;
@@ -393,6 +413,7 @@ export function RoomConfigurator({
     onState?.({
       revision: draft.expected_revision,
       selection: draft.selection.map(({ product_id, name, target }) => ({ product_id, name, target })),
+      wall: draft.finishes.wall,
       ceiling: draft.finishes.ceiling,
       photo_key: draft.photo_key,
       photo_url: photo,
@@ -692,13 +713,26 @@ export function RoomConfigurator({
               }
               const lines = elementLines(element);
               const available = !!element.category && items.some(p=>categoryOptions([p.category || ""]).includes(element.category!) && (!element.match || element.match.test(p.name)));
+              if (element.kind==="wall") {
+                const tiles = element.category ? tileLines : [];
+                const offered = !!element.category && items.some(p=>categoryOptions([p.category || ""]).includes(element.category!) && !/pintura/i.test(p.name));
+                return <li key={element.id}>
+                <fieldset disabled={disabled} className="measure-options">
+                  <legend className="form-caption">{element.label}</legend>
+                  <div>{wallButtons()}
+                    {(offered || tiles.length===1) && <button type="button" onClick={()=>tiles.length===1 ? editLine(tiles[0],false) : openPicker(element)}>
+                      {!tiles.length ? "Elegir enchape" : tiles.length===1 ? "Cambiar enchape" : "Añadir enchape"}</button>}</div>
+                  <small className="form-help">{tiles.length>0 && <>Enchape: {tiles.map(line=>line.name || line.sku).join(", ")}. </>}{wallHelp}{wall &&
+                    (fixed ? " El precio de los muros se cierra por metraje del apartamento." : " El costo del estucado está pendiente de definición comercial.")}</small>
+                </fieldset></li>;
+              }
               return <li key={element.id} className="room-element">
                 <span><strong>{element.label}</strong>
                   <small>{lines.length ? lines.map(line=>line.name || line.sku).join(", ") :
                     !element.category ? "Sin referencias en el catálogo actual" :
                     available ? "Sin elegir" : searching ? "Consultando catálogo…" : "Sin referencias en el catálogo para este ambiente"}</small></span>
                 {element.category && <button type="button" disabled={!available}
-                  onClick={()=>{chooseCategory(element.category!, element.match ? "pintura" : "");requestAnimationFrame(()=>document.getElementById("material-picker")?.focus());}}>
+                  onClick={()=>openPicker(element)}>
                   {lines.length ? "Cambiar" : "Elegir"} {element.label.toLowerCase()}</button>}
               </li>;
             })}
@@ -820,6 +854,10 @@ export function RoomConfigurator({
         <section id="material-picker" tabIndex={-1} className="material-picker">
           {original && <div className="material-context"><strong>{operationType==="split"?"Repartir":"Sustituir"} · {original.name}</strong>
             <button onClick={()=>{setEditing("");setCompare([]);}}>Cancelar</button></div>}
+          {category==="Pared" && !original && <div className="material-context">
+            <div role="group" aria-label="Muros sin enchape">{wallButtons()}</div>
+            <p className="text-sm">{wallHelp || "Para muros sin enchape. También puedes combinarlo con un enchape parcial."}</p>
+          </div>}
           {surface && !original && <div className="material-context"><label className="form-field">Cobertura <select value={scope} onChange={e=>{setScope(e.target.value);setCustom("");}}>
             <option value="Completo">{surface==="Piso"?"Todo el piso":"Cuatro muros"} · {capacity || 0} m² disponibles</option>
             {surface==="Paredes" && <option>Una pared</option>}
@@ -872,6 +910,7 @@ export function RoomConfigurator({
         <h3 id="room-summary-heading" className="form-subtitle"><Icon name="check" /> Resumen para confirmar</h3>
         <dl>
           {project.projectType && <div><dt>Tipo de proyecto</dt><dd>{projectTypeLabel(project.projectType)}</dd></div>}
+          {wall && <div><dt>Paredes</dt><dd>{wallLabel(wall)} · {wallCost}</dd></div>}
           {elements.some(e=>e.kind==="ceiling") && <div><dt>Cielo raso</dt><dd>{ceilingLabel(draft.finishes.ceiling) || "Sin definir"}{draft.finishes.ceiling && draft.finishes.ceiling!=="sin_intervencion" ? " · costo pendiente de definir" : ""}</dd></div>}
           {elements.some(e=>e.kind==="tileHeight") && <div><dt>Altura del enchape</dt><dd>{draft.finishes.tile_height ? `${draft.finishes.tile_height} m` : "Sin definir"}</dd></div>}
           {draft.finishes.floor_type && <div><dt>Tipo de piso</dt><dd>{floorTypes.find(t=>t.id===draft.finishes.floor_type)?.label}</dd></div>}

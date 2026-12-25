@@ -330,6 +330,8 @@ dialog.form-dialog {
   .measure-grid { grid-template-columns: 1fr 1fr; }
   .measure-grid > :last-child { grid-column: 1 / -1; }
   .measure-options > div { grid-template-columns: .85fr 1fr 1.25fr; }
+  /* Los nombres de acabados son largos: dos columnas, sin partir palabras. */
+  .room-elements .measure-options > div { grid-template-columns: repeat(auto-fill, minmax(7.75rem, 1fr)); }
   .measure-options button { font-size: .8125rem; padding-inline: .25rem; }
   .measure-options button[aria-pressed="true"] { font-weight: 700; }
   .measure-options button svg { width: .8rem; flex: none; }

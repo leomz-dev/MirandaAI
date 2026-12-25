@@ -12,6 +12,8 @@ type Room = {
   room_id: string;
   photo_url: string | null;
   selection: Pick<QuotationLine, "product_id" | "sku" | "name" | "target" | "unit" | "quantity">[];
+  /** Estucado y cielo raso, que no son productos del catálogo. */
+  finishes?: { key: string; target: string; name: string }[];
 };
 type Detail = {
   rooms: Room[];
@@ -67,7 +69,7 @@ function RoomSummary({ visit, room, retry }: { visit: Visit; room?: Room; retry:
             </div>)}
           </dl>
           <h4 className="mt-5 border-t border-slate-200 pt-4 text-sm font-bold">Materiales elegidos</h4>
-          {room?.selection.length ? <ul className="divide-y divide-slate-100">
+          {room?.selection.length || room?.finishes?.length ? <ul className="divide-y divide-slate-100">
             {room.selection.map((line, index) => (
               <li key={line.product_id + "-" + index} className="flex items-center justify-between gap-3 py-3 text-sm">
                 <div>
@@ -77,6 +79,10 @@ function RoomSummary({ visit, room, retry }: { visit: Visit; room?: Room; retry:
                 <span className="shrink-0 font-semibold tabular-nums">{Number(line.quantity).toLocaleString("es-CO")} {units[line.unit]}</span>
               </li>
             ))}
+            {room.finishes?.map(finish => <li key={finish.key} className="py-3 text-sm">
+              <strong>{finish.name}</strong>
+              <small className="block text-slate-600">{finish.target}</small>
+            </li>)}
           </ul> : <p className="mt-2 text-sm text-slate-600">Sin materiales guardados.</p>}
         </div>
       </div>

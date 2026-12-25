@@ -156,15 +156,15 @@ test('project detail isolates each room, exposes just selection fields and signs
   const key = `${advisor}/${room.id}/${id()}.jpg`;
   tables.room_configuration_drafts.push(
     { room_id: room.id, owner_id: admin, snapshot: { selection: [{ name: 'Ajeno' }] } },
-    { room_id: room.id, owner_id: advisor, snapshot: { photo_key: key, selection: [{ ...item, approval: 'approved' }] } },
+    { room_id: room.id, owner_id: advisor, snapshot: { photo_key: key, selection: [{ ...item, approval: 'approved' }], finishes: { wall: 'estucado_liso', ceiling: 'sin_intervencion' } } },
     { room_id: second.id, owner_id: advisor, snapshot: { photo_key: `${admin}/${second.id}/${id()}.jpg`, selection: [] } },
   );
   tables.quotations.push(...Array.from({ length: 500 }, () => quote(other)));
   const result = await service.project(admin, other.id);
   assert.deepEqual(result.rooms, [
-    { room_id: room.id, selection: [item], photo_url: `${origin}/storage/v1/object/sign/fixture?token=signed` },
-    { room_id: second.id, selection: [], photo_url: null },
-    { room_id: tables.project_visits[3].id, selection: [], photo_url: null },
+    { room_id: room.id, selection: [item], finishes: [{ key: 'wall', target: 'Paredes', name: 'Estucado liso' }], photo_url: `${origin}/storage/v1/object/sign/fixture?token=signed` },
+    { room_id: second.id, selection: [], finishes: [], photo_url: null },
+    { room_id: tables.project_visits[3].id, selection: [], finishes: [], photo_url: null },
   ]);
   assert.equal(result.quotations.length, 501);
   const q = tables.quotations[1];

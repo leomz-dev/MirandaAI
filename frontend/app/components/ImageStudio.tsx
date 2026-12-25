@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { ceilingLabel } from "../../../backend/src/project-scope";
+import { chosenFinishes } from "../../../backend/src/project-scope";
 import type { Visit } from "../lib/types";
 import { useCloudDraft } from "../lib/useCloudDraft";
 import { FormHeading, PhotoInput } from "./FormUI";
@@ -25,6 +25,7 @@ type Render = {
   url: string | null;
   photo_url: string | null;
   products: string[];
+  wall?: string | null;
   ceiling: string | null;
   instructions: string;
 };
@@ -133,10 +134,9 @@ export function ImageStudio({
       .map((r) => ({ key: r.photo_key, name: r.name, url: previews[r.photo_key] || cloud.assets[r.photo_key] || null })),
   ];
   const photo = photos.find((p) => p.key === picked) ?? photos[0];
-  const ceiling = room?.ceiling && room.ceiling !== "sin_intervencion" ? ceilingLabel(room.ceiling) : "";
   const applied = [
     ...(room?.selection.map((s) => ({ key: s.product_id, target: s.target, name: s.name || "Producto elegido" })) ?? []),
-    ...(ceiling ? [{ key: "ceiling", target: "Cielo raso", name: ceiling }] : []),
+    ...chosenFinishes(room),
   ];
   const blocked = !saved ? "Esperando el guardado automático del ambiente."
     : !cloud.ready ? cloud.loading ? "Recuperando las fotos e indicaciones guardadas…" : "No se pudieron recuperar las fotos e indicaciones guardadas."
@@ -366,7 +366,7 @@ export function ImageStudio({
                   </div>
                 )}
                 <p className="form-help">
-                  {[...r.products, ...(r.ceiling && r.ceiling !== "sin_intervencion" ? [`Cielo raso: ${ceilingLabel(r.ceiling)}`] : [])].join(" · ")}
+                  {[...r.products, ...chosenFinishes(r).map((f) => `${f.target}: ${f.name}`)].join(" · ")}
                 </p>
                 {r.url && <a className="render-download" href={`${r.url}&download=render.jpg`}>Descargar render</a>}
               </li>

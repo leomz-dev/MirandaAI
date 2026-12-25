@@ -204,6 +204,13 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
         if (registered.status !== 'verified') throw new RoomError(503, 'ROOM_PHOTO_REGISTRY_FAILED');
         photoAssetId = registered.asset_id;
       }
+      const finishes = normalizeFinishes(input.finishes);
+      if (input.finishes && !('wall' in input.finishes)) {
+        // Una pestaña abierta antes de existir esta opción no la conoce: se conserva lo guardado.
+        const rows = await api(`/rest/v1/room_configuration_drafts?room_id=eq.${room}&owner_id=eq.${owner}&select=snapshot&limit=1`);
+        finishes.wall = normalizeFinishes(rows[0]?.snapshot?.finishes).wall;
+      }
+      const { wall, ...others } = finishes;
       const result = await api('/rest/v1/rpc/save_room_configuration_draft', {
         p_owner_id: owner,
         p_room_id: room,
@@ -213,7 +220,8 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
           photo_key: input.photo_key,
           photo_asset_id: photoAssetId,
           selection,
-          finishes: normalizeFinishes(input.finishes),
+          // Sin estucado se omite la clave, igual que en lo guardado antes, para reconocer un reintento idéntico.
+          finishes: wall ? finishes : others,
           project_revision: project.revision,
           city: project.city,
           execution_date: project.execution_date,
