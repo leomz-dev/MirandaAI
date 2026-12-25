@@ -45,6 +45,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'rate limit tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'render-queue.sql')
   if ($LASTEXITCODE -ne 0) { throw 'render queue tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'room-renders.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'room render tests failed' }
   $clients = @()
   $loadClock = [Diagnostics.Stopwatch]::StartNew()
   for ($i=1; $i -le 15; $i++) {

@@ -176,6 +176,9 @@ test("newest backup, autosave while typing, CAS pause, room configuration and im
       return send(url.searchParams.has("id") ? visit : [visit]);
     return send([]);
   });
+  await page.route("**/api/v1/rooms/*/renders", (route) =>
+    route.fulfill({ json: { enabled: false, budget_available: true, items: [] } }),
+  );
   await page.goto(`/?view=Proyectos&project=${pid}&room=${vid}`);
   await page.getByLabel("Correo", { exact: true }).fill(user.email);
   await page
@@ -216,21 +219,21 @@ test("newest backup, autosave while typing, CAS pause, room configuration and im
   await expect
     .poll(() => roomRecord?.snapshot.selection[0]?.quantity)
     .toBe("3");
-  await page.getByRole("button",{name:"Preparar visualización",exact:true}).click();
+  await page.getByRole("button",{name:"Render con IA",exact:true}).click();
   await page
-    .getByLabel("Instrucciones de intervención", { exact: true })
+    .getByLabel("Indicaciones para la IA", { exact: true })
     .fill("Conservar cámara y renovar acabados.");
   await expect
     .poll(() => planRecord?.payload.instructions)
     .toBe("Conservar cámara y renovar acabados.");
   await page.reload();
-  await expect(page.getByRole("button",{name:"Preparar visualización",exact:true})).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByRole("button",{name:"Render con IA",exact:true})).toHaveAttribute("aria-pressed","true");
   await page.getByRole("button",{name:"Medidas y condiciones",exact:true}).click();
   await expect(width).toHaveValue("7");
   await page.getByRole("button",{name:"Foto y materiales",exact:true}).click();
   await expect(room.getByLabel("Cantidad", { exact: true })).toHaveValue("3");
-  await page.getByRole("button",{name:"Preparar visualización",exact:true}).click();
+  await page.getByRole("button",{name:"Render con IA",exact:true}).click();
   await expect(
-    page.getByLabel("Instrucciones de intervención", { exact: true }),
+    page.getByLabel("Indicaciones para la IA", { exact: true }),
   ).toHaveValue("Conservar cámara y renovar acabados.");
 });

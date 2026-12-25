@@ -34,6 +34,10 @@ export type ApiDependencies = {
     save: (owner: string, room: string, input: unknown) => Promise<unknown>;
     upload: (owner: string, room: string, input: unknown) => Promise<unknown>;
   };
+  renders?: {
+    list: (owner: string, room: string, isAdmin: boolean) => Promise<unknown>;
+    start: (owner: string, room: string, input: unknown, idempotencyKey: string) => Promise<unknown>;
+  };
   quotations?: {
     preview: (owner: string, input: unknown) => Promise<unknown>;
     issue: (owner: string, input: unknown, idempotencyKey: string) => Promise<unknown>;
@@ -391,6 +395,25 @@ export async function handleApi(
         const error = e as { status?: number; code?: string };
         if (error.status && [400, 404, 405, 409, 503].includes(error.status)) {
           throw new ApiError(error.status, error.code ?? 'ROOM_STORAGE_NOT_CONFIGURED');
+        }
+        throw e;
+      }
+    }
+
+    if (path.length === 3 && path[0] === 'rooms' && path[2] === 'renders') {
+      await ownedRow('project_visits', path[1]);
+      if (!deps.renders) throw new ApiError(503, 'RENDER_NOT_CONFIGURED');
+      try {
+        if (request.method === 'GET') {
+          return reply(await deps.renders.list(user.id, path[1], permissions.canManageSettings));
+        }
+        const key = request.headers.get('idempotency-key');
+        if (!uuid(key)) throw new ApiError(400, 'IDEMPOTENCY_KEY_REQUIRED');
+        return reply(await deps.renders.start(user.id, path[1], await readBody(request), key), 202);
+      } catch (e) {
+        const error = e as { status?: number; code?: string };
+        if (error.status && [400, 404, 409, 413, 415, 422, 503].includes(error.status)) {
+          throw new ApiError(error.status, error.code ?? 'RENDER_NOT_CONFIGURED');
         }
         throw e;
       }

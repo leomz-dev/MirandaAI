@@ -73,6 +73,8 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
     }),
   );
   await page.route("**/api/v1/rooms/**", (route) => {
+    if (route.request().url().endsWith("/renders"))
+      return route.fulfill({ json: { enabled: false, budget_available: true, items: [] } });
     if (route.request().method() === "POST") {
       const d = route.request().postDataJSON();
       configuration = {
@@ -208,7 +210,7 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   await page.getByLabel("Ancho del espacio en metros").fill("3");
   await page.getByLabel("Largo del espacio en metros").fill("4");
   await page.getByLabel("Altura del muro del espacio en metros").fill("2.4");
-  await expect(page.getByRole("heading", { name: "Prepara las imágenes para IA" })).toBeHidden();
+  await expect(page.getByRole("heading", { name: /^Render de / })).toBeHidden();
   await page.screenshot({ path: "test-results/workspace.png", fullPage: true });
   await page
     .getByRole("button", { name: "Guardar cambios en servidor" })
@@ -226,8 +228,8 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   ).toBeVisible();
   const visitId = Object.keys(rows.project_visits)[0];
   expect(rows.project_visits[visitId].wall_height).toBe("2.4");
-  await page.getByRole("button", { name: "Preparar visualización", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Prepara las imágenes para IA" })).toBeVisible();
+  await page.getByRole("button", { name: "Render con IA", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /^Render de / })).toBeVisible();
   await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
   const configurator = page.getByRole("region", {
     name: "Configuración persistente del ambiente",

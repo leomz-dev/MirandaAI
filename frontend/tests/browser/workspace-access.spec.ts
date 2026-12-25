@@ -137,6 +137,7 @@ test.beforeEach(async ({ page }) => {
         }],
       } });
     }
+    if (pathname === `/api/v1/rooms/${visit.id}/renders`) return route.fulfill({ json: { enabled: false, budget_available: true, items: [] } });
     if (pathname === `/api/v1/rooms/${visit.id}/configuration` ||
         pathname === `/api/v1/drafts/image_plan/${visit.id}`) {
       if (request.method() === "POST" && pathname.includes("/rooms/")) {
@@ -590,4 +591,92 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   await expect(dialog.getByText(/\$/)).toHaveCount(0);
   await dialog.getByRole("button", { name: "Próximos pasos" }).click();
   await expect(dialog.getByRole("button", { name: "Emitir cotización" })).toHaveCount(0);
+});
+
+test("the advisor turns a photo of the space into a render with the chosen products", async ({ page }, info) => {
+  const room = first.visit.id;
+  const photoKey = `${first.user.id}/${room}/94000000-0000-4000-8000-000000000001.jpg`;
+  const request = { products: ["Piso: Porcelanato gris"], ceiling: "drywall_liso", instructions: "", photo_url: "/mock-before.svg", created_at: "2026-12-25T10:00:00Z" };
+  const items: Record<string, unknown>[] = [];
+  const posts: { key: string; body: Record<string, unknown> }[] = [];
+  let enabled = false;
+  let signed = 0;
+  let down = true;
+  await page.route("**/mock-*.svg*", route => route.fulfill({ contentType: "image/svg+xml",
+    body: `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900"><rect width="1200" height="900" fill="${route.request().url().includes("after") ? "#b9c7a8" : "#c9c4bd"}"/></svg>` }));
+  await page.route(`**/api/v1/rooms/${room}/configuration`, route => route.fulfill({ json: {
+    record: { revision: 4, source_revision: 1, snapshot: { photo_key: photoKey, finishes: { ceiling: "drywall_liso" },
+      selection: [{ product_id: "90000000-0000-4000-8000-000000000001:2", name: "Porcelanato gris", target: "Piso", unit: "m2", quantity: "6" }] } },
+    photo_url: "/mock-before.svg",
+  } }));
+  await page.route(`**/api/v1/rooms/${room}/renders`, async route => {
+    if (route.request().method() === "POST") {
+      posts.push({ key: route.request().headers()["idempotency-key"], body: route.request().postDataJSON() });
+      // La primera respuesta se pierde: el segundo intento debe repetir la misma clave.
+      if (posts.length === 1) return route.abort();
+      items.unshift({ ...request, id: "r1", status: "processing", error: null, url: null });
+      return route.fulfill({ status: 202, json: { id: "r1", status: "processing" } });
+    }
+    if (down) return route.abort();
+    // Como el servidor real: cada consulta firma enlaces distintos.
+    signed += 1;
+    return route.fulfill({ json: { enabled, budget_available: true,
+      items: items.map(i => ({ ...i, url: i.url && `${i.url}${signed}`, photo_url: `${i.photo_url}?token=${signed}` })) } });
+  });
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  await page.getByRole("button", { name: "Render con IA", exact: true }).click();
+  const studio = page.getByRole("region", { name: "Render con IA" });
+  const generate = studio.getByRole("button", { name: "Generar render" });
+  await expect(studio.getByText(/Sin conexión con el servidor/)).toBeVisible();
+  down = false;
+  await expect(studio.getByText(/aún no está activada/)).toBeVisible({ timeout: 12000 });
+  await expect(generate).toBeDisabled();
+  enabled = true;
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  await page.getByRole("button", { name: "Render con IA", exact: true }).click();
+  await expect(studio.getByRole("radio", { name: "Usar Foto del ambiente" })).toBeChecked();
+  await expect(studio.getByRole("listitem").filter({ hasText: "Porcelanato gris" })).toBeVisible();
+  await expect(studio.getByText(/se envían a OpenAI/)).toBeVisible();
+  await expect(studio.getByText(/Gasto en renders/)).toHaveCount(0);
+  await generate.click();
+  await expect(studio.getByText(/Se perdió la conexión/)).toBeVisible();
+  await generate.click();
+  await expect(studio.getByText(/Suele tardar uno o dos minutos/)).toBeVisible();
+  expect(posts).toHaveLength(2);
+  expect(posts[1].key).toBe(posts[0].key);
+  expect(posts[1].body).toEqual({ photo_key: photoKey, configuration_revision: 4, instructions: "" });
+  await expect(studio.getByRole("button", { name: "Generando…" })).toBeDisabled();
+  // Consultar el avance no vuelve a descargar la foto original.
+  const original = await studio.getByRole("img", { name: "Foto original del espacio" }).getAttribute("src");
+  const polled = signed;
+  await expect.poll(() => signed, { timeout: 12000 }).toBeGreaterThan(polled);
+  await expect(studio.getByRole("img", { name: "Foto original del espacio" })).toHaveAttribute("src", original!);
+  items[0] = { ...items[0], status: "succeeded", url: "/mock-after.svg?token=x" };
+  await expect(studio.getByRole("img", { name: /Render con Piso: Porcelanato gris/ })).toBeVisible({ timeout: 8000 });
+  await expect(studio.getByRole("link", { name: "Descargar render" })).toHaveAttribute("href", /download=render\.jpg/);
+  items.unshift({ ...request, id: "r2", status: "failed", error: "RENDER_NO_CREDIT", url: null });
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  await page.getByRole("button", { name: "Render con IA", exact: true }).click();
+  await expect(studio.getByText(/no tiene saldo disponible/)).toBeVisible();
+  // La respuesta se pierde pero el render sí se creó: el siguiente clic pide uno nuevo.
+  await page.route(`**/api/v1/rooms/${room}/renders`, route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posts.push({ key: route.request().headers()["idempotency-key"], body: route.request().postDataJSON() });
+    items.unshift({ ...request, id: `r${posts.length}`, status: "failed", error: "RENDER_PROVIDER_BUSY", url: null });
+    return route.abort();
+  });
+  for (const count of [3, 4]) {
+    await generate.click();
+    await expect(studio.getByText(/OpenAI está ocupado/)).toHaveCount(count - 2);
+    await expect(generate).toBeEnabled();
+  }
+  expect(posts[3].key).not.toBe(posts[2].key);
+  await expect(studio.getByText(/Se perdió la conexión/)).toHaveCount(0);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await studio.screenshot({ path: info.outputPath(`render-${width}.png`) });
+  }
 });

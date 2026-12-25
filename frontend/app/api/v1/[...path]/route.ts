@@ -1,3 +1,4 @@
+import { after } from 'next/server';
 import {
   handleApi,
   loadBackendRuntimeConfig,
@@ -10,10 +11,15 @@ import {
   teamWorkspaceService,
   rateLimitService,
   renderQueueService,
+  roomRenderService,
+  roomRenderSettings,
+  openaiRenderProvider,
 } from '../../../../backend-api';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+// El render continúa después de responder; el resto de rutas termina en segundos.
+export const maxDuration = 300;
 
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const cfg = await loadBackendRuntimeConfig();
@@ -32,6 +38,21 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
     cfg.quotationsEnabled && hasSecret
       ? quotationService(cfg.url, cfg.secretKey, cfg.allowedOrigin)
       : undefined;
+
+  const settings = roomRenderSettings();
+  const renders = rooms
+    ? roomRenderService({
+        origin: cfg.url,
+        secret: cfg.secretKey,
+        allowedOrigin: cfg.allowedOrigin,
+        provider: settings.apiKey ? openaiRenderProvider(settings.apiKey, settings) : undefined,
+        model: settings.model,
+        budgetMicros: settings.budgetMicros,
+        reserveMicros: settings.reserveMicros,
+        assetsBucket: process.env.MIRANDA_CATALOG_ASSETS_BUCKET,
+        defer: (task) => after(task),
+      })
+    : undefined;
 
   const admin = hasSecret ? adminService(cfg.url, cfg.secretKey, cfg.allowedOrigin) : undefined;
 
@@ -68,6 +89,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
             upload: (owner, room, input) => rooms.upload(owner, room, input),
           }
         : undefined,
+      renders,
       catalogSearch: publishedCatalog
         ? (query, offset, filters) => publishedCatalog.search(query, offset, filters)
         : undefined,

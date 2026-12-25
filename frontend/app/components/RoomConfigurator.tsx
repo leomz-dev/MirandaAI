@@ -45,6 +45,17 @@ type Remote = {
   };
   photo_url: string | null;
 };
+/** Lo guardado en el servidor, que es lo único que puede usar el render. */
+export type RoomState = {
+  /** 0 si aún no hay configuración guardada. */
+  revision: number;
+  selection: { product_id: string; name?: string; target: string }[];
+  ceiling: RoomFinishes["ceiling"];
+  photo_key: string | null;
+  photo_url: string | null;
+  /** Hay cambios sin guardar o la configuración se está cargando. */
+  pending: boolean;
+};
 export function RoomConfigurator({
   client,
   userId,
@@ -52,6 +63,7 @@ export function RoomConfigurator({
   visit,
   visible,
   onQuote,
+  onState,
 }: {
   client: SupabaseClient;
   userId: string;
@@ -59,6 +71,7 @@ export function RoomConfigurator({
   visit: Visit;
   visible: boolean;
   onQuote?: () => void;
+  onState?: (state: RoomState) => void;
 }) {
   const previewUrl = useRef<string | null>(null);
   useEffect(
@@ -376,6 +389,16 @@ export function RoomConfigurator({
     setDraft((d) => ({ ...d, finishes: { ...d.finishes, confirmed: true } }));
     setMessage("Selección confirmada. Se guarda automáticamente en el servidor.");
   }
+  useEffect(() => {
+    onState?.({
+      revision: draft.expected_revision,
+      selection: draft.selection.map(({ product_id, name, target }) => ({ product_id, name, target })),
+      ceiling: draft.finishes.ceiling,
+      photo_key: draft.photo_key,
+      photo_url: photo,
+      pending: dirty || busy || disabled,
+    });
+  }, [draft, photo, dirty, busy, disabled, onState]);
   async function load(replace = false) {
     setLoading(true);
     backupKey.current =

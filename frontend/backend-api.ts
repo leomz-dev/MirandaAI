@@ -10,3 +10,5 @@ export { teamWorkspaceService } from '../backend/src/team-workspace';
 export { adminService } from '../backend/src/admin';
 export { rateLimitService } from '../backend/src/rate-limit';
 export { renderQueueService } from '../backend/src/render-queue';
+export { roomRenderService, roomRenderSettings } from '../backend/src/room-renders';
+export { openaiRenderProvider } from '../backend/src/openai-images';

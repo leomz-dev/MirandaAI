@@ -10,7 +10,7 @@ import { roomAreas } from "../lib/room-areas";
 import { FormHeading } from "../components/FormUI";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
-import { RoomConfigurator } from "../components/RoomConfigurator";
+import { RoomConfigurator, type RoomState } from "../components/RoomConfigurator";
 import { ImageStudio } from "../components/ImageStudio";
 import { QuotationStudio } from "../components/QuotationStudio";
 import { projectTypeLabel } from "../../../backend/src/project-scope";
@@ -205,6 +205,7 @@ function RoomWorkspace({
     rememberVisitPosition(positionKey,next);
     selectTool(next);
   }
+  const [room, setRoom] = useState<RoomState | null>(null);
   const areas = roomAreas(visit);
   const tool = fixed && selected === "measures" ? "materials" : selected;
   return (
@@ -218,7 +219,7 @@ function RoomWorkspace({
           [
             ["measures", "Medidas y condiciones"],
             ["materials", fixed ? `Acabados de ${visit.name}` : "Foto y materiales"],
-            ["visual", "Preparar visualización"],
+            ["visual", "Render con IA"],
           ] as const
         ).filter(([id]) => !fixed || id !== "measures").map(([id, label]) => (
           <button
@@ -317,14 +318,17 @@ function RoomWorkspace({
           project={project}
           visit={visit}
           onQuote={onQuote}
+          onState={setRoom}
         />
       </div>
       <div hidden={tool !== "visual"}>
         <ImageStudio
           client={client}
           userId={userId}
-          project={project}
           visit={visit}
+          room={room}
+          visible={tool === "visual"}
+          onMaterials={() => setTool("materials")}
         />
       </div>
     </div>

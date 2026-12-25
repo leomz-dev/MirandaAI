@@ -311,6 +311,8 @@ export function useCloudDraft<T extends object>(
     setValue,
     dirty,
     loading,
+    /** Ya se consultó Supabase al menos una vez: las recargas posteriores no bloquean la edición. */
+    ready: loaded.current,
     saving,
     message,
     assets,

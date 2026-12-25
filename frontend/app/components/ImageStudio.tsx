@@ -1,12 +1,15 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Project, Visit } from "../lib/types";
+import { ceilingLabel } from "../../../backend/src/project-scope";
+import type { Visit } from "../lib/types";
 import { useCloudDraft } from "../lib/useCloudDraft";
 import { FormHeading, PhotoInput } from "./FormUI";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
-import { integrationRequest } from "../lib/integration";
+import { integrationMessages, integrationRequest } from "../lib/integration";
+import type { RoomState } from "./RoomConfigurator";
+
 type Reference = {
   name: string;
   sha256: string;
@@ -14,27 +17,49 @@ type Reference = {
   size_bytes: number;
   photo_key: string;
 };
+type Render = {
+  id: string;
+  status: "processing" | "succeeded" | "failed";
+  error: string | null;
+  created_at: string;
+  url: string | null;
+  photo_url: string | null;
+  products: string[];
+  ceiling: string | null;
+  instructions: string;
+};
+type Renders = {
+  enabled: boolean;
+  budget_available: boolean;
+  budget?: { spent_usd: number; limit_usd: number };
+  items: Render[];
+};
+/** Los enlaces firmados duran una hora: se renuevan antes, y mientras tanto no cambian. */
+const LINK_MS = 45 * 60 * 1000;
+const usd = (value: number) => value.toLocaleString("es-CO", { style: "currency", currency: "USD" });
+const moment = (value: string) => new Date(value).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" });
+
 export function ImageStudio({
   client,
   userId,
-  project,
   visit,
+  room,
+  visible,
+  onMaterials,
 }: {
   client: SupabaseClient;
   userId: string;
-  project: Project;
   visit: Visit;
+  room: RoomState | null;
+  visible: boolean;
+  onMaterials: () => void;
 }) {
   const cloud = useCloudDraft(
     client,
     "image_plan",
     visit.id,
     `miranda-image-plan-v3:${userId}:${visit.id}`,
-    {
-      instructions:
-        "Conservar la cámara, la geometría y los elementos fuera de la zona intervenida.",
-      references: [] as Reference[],
-    },
+    { instructions: "", references: [] as Reference[] },
     (v) => v.instructions.length <= 2000 && v.references.length <= 6,
     !!visit.revision,
   );
@@ -49,14 +74,89 @@ export function ImageStudio({
     },
     [],
   );
-  async function add(files: FileList | null) {
-    if (!files || busy || cloud.loading) return;
+
+  const [renders, setRenders] = useState<Renders | null>(null);
+  const [listError, setListError] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [picked, setPicked] = useState("");
+  const attempt = useRef<{ body: string; key: string } | null>(null);
+  const links = useRef(new Map<string, { url: string | null; photo_url: string | null; at: number }>());
+  const fetchedAt = useRef(0);
+  const saved = !!visit.revision;
+  const refresh = useCallback(async () => {
+    try {
+      const next = await integrationRequest<Renders>(client, `rooms/${visit.id}/renders`);
+      // Cada consulta firma enlaces nuevos; conservar los vigentes evita descargar otra vez las imágenes.
+      const items = next.items.map((r) => {
+        const old = links.current.get(r.id);
+        const fresh = old && Date.now() - old.at < LINK_MS ? old : null;
+        const link = { url: fresh?.url ?? r.url, photo_url: fresh?.photo_url ?? r.photo_url, at: fresh?.at ?? Date.now() };
+        links.current.set(r.id, link);
+        return { ...r, url: link.url, photo_url: link.photo_url };
+      });
+      fetchedAt.current = Date.now();
+      setRenders({ ...next, items });
+      setListError("");
+      return items;
+    } catch (e) {
+      setListError(e instanceof Error && e.name === "Error" ? e.message : "Sin conexión con el servidor. Volvemos a intentarlo en unos segundos.");
+      return null;
+    }
+  }, [client, visit.id]);
+  const processing = !!renders?.items.some((r) => r.status === "processing");
+  useEffect(() => {
+    if (visible && saved) void refresh();
+  }, [visible, saved, refresh]);
+  const offline = !renders && !!listError;
+  useEffect(() => {
+    if (!visible || !saved || (!processing && !offline)) return;
+    const timer = setInterval(() => void refresh(), processing ? 4000 : 8000);
+    return () => clearInterval(timer);
+  }, [visible, saved, processing, offline, refresh]);
+  useEffect(() => {
+    if (!visible || !saved) return;
+    const renew = () => {
+      if (fetchedAt.current && Date.now() - fetchedAt.current > LINK_MS) void refresh();
+    };
+    const timer = setInterval(renew, 60000);
+    window.addEventListener("focus", renew);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", renew);
+    };
+  }, [visible, saved, refresh]);
+
+  const photos = [
+    ...(room?.photo_key ? [{ key: room.photo_key, name: "Foto del ambiente", url: room.photo_url }] : []),
+    ...references
+      .filter((r) => r.photo_key !== room?.photo_key)
+      .map((r) => ({ key: r.photo_key, name: r.name, url: previews[r.photo_key] || cloud.assets[r.photo_key] || null })),
+  ];
+  const photo = photos.find((p) => p.key === picked) ?? photos[0];
+  const ceiling = room?.ceiling && room.ceiling !== "sin_intervencion" ? ceilingLabel(room.ceiling) : "";
+  const applied = [
+    ...(room?.selection.map((s) => ({ key: s.product_id, target: s.target, name: s.name || "Producto elegido" })) ?? []),
+    ...(ceiling ? [{ key: "ceiling", target: "Cielo raso", name: ceiling }] : []),
+  ];
+  const blocked = !saved ? "Esperando el guardado automático del ambiente."
+    : !cloud.ready ? cloud.loading ? "Recuperando las fotos e indicaciones guardadas…" : "No se pudieron recuperar las fotos e indicaciones guardadas."
+    : !renders ? listError || "Consultando los renders de este ambiente…"
+    : !renders.enabled ? integrationMessages.RENDER_NOT_CONFIGURED
+    : !renders.budget_available ? integrationMessages.RENDER_BUDGET_EXHAUSTED
+    : processing ? "Generando el render. Suele tardar uno o dos minutos; puedes seguir trabajando en el proyecto."
+    : !photo ? "Sube una foto del espacio para empezar."
+    : !applied.length && !room?.pending ? "Elige con el cliente al menos un producto o acabado."
+    : room?.pending !== false ? "Hay productos sin guardar. Se guardan solos en unos segundos; si no avanza, revísalos en la pestaña anterior."
+    : "";
+
+  async function add(files: File[]) {
+    if (!files?.length || busy || !cloud.ready) return;
     setBusy(true);
-    setMessage("Cargando referencias privadas…");
+    setMessage("Cargando la foto…");
     try {
       if (references.length + files.length > 6)
-        throw new Error("Máximo 6 referencias.");
-      for (const file of Array.from(files)) {
+        throw new Error("Máximo 6 fotos por ambiente. Quita alguna para subir otra.");
+      for (const file of files) {
         if (
           !["image/jpeg", "image/png"].includes(file.type) ||
           !file.size ||
@@ -70,7 +170,11 @@ export function ImageStudio({
         ]
           .map((v) => v.toString(16).padStart(2, "0"))
           .join("");
-        if (references.some((r) => r.sha256 === hash)) continue;
+        const known = references.find((r) => r.sha256 === hash);
+        if (known) {
+          setPicked(known.photo_key);
+          continue;
+        }
         const intent = await integrationRequest<{
           photo_key: string;
           upload_url: string;
@@ -91,6 +195,7 @@ export function ImageStudio({
         const preview = URL.createObjectURL(file);
         urls.current.push(preview);
         setPreviews((p) => ({ ...p, [intent.photo_key]: preview }));
+        setPicked(intent.photo_key);
         cloud.setValue((v) => ({
           ...v,
           references: [
@@ -105,157 +210,171 @@ export function ImageStudio({
           ],
         }));
       }
-      setMessage(
-        "Referencias cargadas de forma privada. Su asociación se guarda automáticamente.",
-      );
+      setMessage("");
     } catch (e) {
-      setMessage(
-        e instanceof Error
-          ? e.message
-          : "No se pudo cargar. Las referencias ya completadas se conservan.",
-      );
+      setMessage(e instanceof Error ? e.message : "No se pudo cargar la foto.");
     } finally {
       setBusy(false);
     }
   }
-  function download() {
-    const url = URL.createObjectURL(
-      new Blob(
-        [
-          JSON.stringify(
-            {
-              room_id: visit.id,
-              project_id: project.id,
-              status: "private_draft_not_generated",
-              ...cloud.value,
-            },
-            null,
-            2,
-          ),
-        ],
-        { type: "application/json" },
-      ),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "preparacion-visualizacion.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  async function generate() {
+    if (blocked || starting || !photo || !room) return;
+    setStarting(true);
+    setMessage("");
+    const input = { photo_key: photo.key, configuration_revision: room.revision, instructions };
+    const body = JSON.stringify(input);
+    // Si la respuesta se pierde, repetir la misma solicitud no cobra dos veces.
+    if (attempt.current?.body !== body) attempt.current = { body, key: crypto.randomUUID() };
+    const before = new Set(renders?.items.map((r) => r.id));
+    try {
+      await integrationRequest(client, `rooms/${visit.id}/renders`, input, AbortSignal.timeout(30000), {
+        "Idempotency-Key": attempt.current.key,
+      });
+      attempt.current = null;
+      await refresh();
+    } catch (e) {
+      const text = e instanceof Error && e.name === "Error" ? e.message : "";
+      const created = (await refresh())?.some((r) => !before.has(r.id));
+      // El intento ya se conoce (o ya no se puede repetir): el próximo clic es una solicitud nueva.
+      if (created || text === integrationMessages.RENDER_REQUEST_CONFLICT) attempt.current = null;
+      if (!created) setMessage(text || "Se perdió la conexión y el render no empezó. Vuelve a generarlo.");
+    } finally {
+      setStarting(false);
+    }
   }
+
   return (
-    <section
-      className="form-panel"
-      aria-label="Estudio de imágenes IA"
-    >
-      <FormHeading id="image-heading" context="Visita" detail="Visualización" title="Prepara las imágenes para IA">
-        <span className="form-status"><Icon name="image" size={19} /> {references.length} de 6 referencias</span>
+    <section className="form-panel" aria-label="Render con IA">
+      <FormHeading id="image-heading" context="Visita" detail="Render con IA" title={`Render de ${visit.name}`}>
+        {renders?.budget && (
+          <span className="form-status">Gasto en renders: {usd(renders.budget.spent_usd)} de {usd(renders.budget.limit_usd)}</span>
+        )}
       </FormHeading>
       <div className="form-block">
-        <p className="text-sm text-slate-600">
-          Las fotos e instrucciones se guardan de forma privada. Aún no se envían al proveedor de IA.
-        </p>
-        {!visit.revision && (
-          <p className="status-note mt-4">
-            Esperando el guardado automático del ambiente para habilitar su
-            preparación.
-          </p>
-        )}
-        <div className="mt-5 grid gap-6 lg:grid-cols-2">
+        <div className="grid gap-6 lg:grid-cols-2">
           <div className="min-w-0">
-            <h3 className="form-caption mb-1.5">Referencias visuales privadas</h3>
-            <PhotoInput label="Elegir referencias" hint="Hasta 6 imágenes JPG o PNG de 12 MB cada una"
-              multiple disabled={busy || cloud.loading || !visit.revision}
-              onChange={e => {
-                void add(e.target.files);
+            <h3 className="form-subtitle"><Icon name="camera" /> Foto del espacio</h3>
+            {photos.length > 0 && (
+              <div role="radiogroup" aria-label="Foto que se va a transformar" className="render-photos">
+                {photos.map((p) => (
+                  <figure key={p.key}>
+                    <label>
+                      <input type="radio" name={`photo-${visit.id}`} checked={photo?.key === p.key}
+                        onChange={() => setPicked(p.key)} aria-label={`Usar ${p.name}`} />
+                      {p.url ? <img src={p.url} alt="" /> : <span>Foto guardada</span>}
+                    </label>
+                    <figcaption>
+                      <span>{p.name}</span>
+                      {p.key !== room?.photo_key && (
+                        <button type="button" aria-label={`Quitar ${p.name}`} disabled={busy}
+                          onClick={() => cloud.setValue((v) => ({ ...v, references: v.references.filter((r) => r.photo_key !== p.key) }))}>
+                          Quitar
+                        </button>
+                      )}
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            )}
+            <PhotoInput label={photos.length ? "Subir otra foto" : "Subir foto del espacio"}
+              hint="JPG o PNG de hasta 12 MB. Mejor de frente, con luz y sin personas."
+              disabled={busy || !cloud.ready || !saved}
+              onChange={(e) => {
+                // Copia los archivos antes de vaciar el campo, que también vacía su lista.
+                void add(Array.from(e.target.files ?? []));
                 e.target.value = "";
               }} />
-            <div className="mt-3 grid grid-cols-3 gap-3">
-              {references.map((r, i) => (
-                <figure className="min-w-0" key={r.photo_key}>
-                  {previews[r.photo_key] || cloud.assets[r.photo_key] ? (
-                    <img
-                      src={previews[r.photo_key] || cloud.assets[r.photo_key]}
-                      alt={r.name}
-                      className="h-24 w-full rounded object-contain"
-                    />
-                  ) : (
-                    <p className="text-sm">Referencia privada guardada</p>
-                  )}
-                  <figcaption className="truncate text-xs">{r.name}</figcaption>
-                  <button
-                    onClick={() =>
-                      cloud.setValue((v) => ({
-                        ...v,
-                        references: v.references.filter((_, j) => j !== i),
-                      }))
-                    }
-                    className="text-sm underline" aria-label={`Quitar referencia ${i + 1}`}
-                  >
-                    Quitar
-                  </button>
-                </figure>
-              ))}
-            </div>
           </div>
-          <div>
+          <div className="form-stack content-start">
+            <div>
+              <h3 className="form-subtitle"><Icon name="box" /> Lo que se aplicará</h3>
+              {applied.length ? (
+                <ul className="render-products">
+                  {applied.map((item) => <li key={item.key}><strong>{item.target}</strong> {item.name}</li>)}
+                </ul>
+              ) : (
+                <p className="form-help">Aún no hay productos ni acabados elegidos para este ambiente.</p>
+              )}
+              <Button className="mt-3" onClick={onMaterials}>{applied.length ? "Cambiar productos" : "Elegir productos"}</Button>
+            </div>
             <label className="form-field">
-              Instrucciones de intervención
+              Indicaciones para la IA (opcional)
               <textarea
-                aria-label="Instrucciones de intervención"
-                disabled={cloud.loading}
+                aria-label="Indicaciones para la IA"
+                disabled={!cloud.ready}
                 value={instructions}
                 maxLength={2000}
                 onChange={(e) =>
                   cloud.setValue((v) => ({ ...v, instructions: e.target.value }))
                 }
-                placeholder="Ej. Conserva la distribución y cambia el piso por el acabado elegido."
-                aria-describedby="image-limit"
+                placeholder="Ej. Deja también las paredes terminadas en blanco."
               />
             </label>
-            <p className="form-help text-right" id="image-limit">
-              {instructions.length}/2000
-            </p>
           </div>
         </div>
-        <p role="status" className="status-note mt-4">
-          {cloud.message}
-        </p>
-        {message && (
-          <p role="status" className="status-note mt-3">
-            {message}
-          </p>
+        {(cloud.dirty || (saved && !cloud.ready && !cloud.loading)) && (
+          <div className="status-note mt-4 flex flex-wrap items-center justify-between gap-2">
+            <p role="status">{cloud.message}</p>
+            {!cloud.ready && !cloud.loading ? <Button onClick={cloud.reload}>Reintentar</Button>
+              : !cloud.saving && !cloud.conflicted && <Button onClick={() => void cloud.save()}>Guardar ahora</Button>}
+          </div>
         )}
+        {message && <p role="alert" className="status-note mt-3">{message}</p>}
         {cloud.conflicted && (
           <div role="alert" className="mt-3 space-y-2 text-sm">
-            <p>
-              Hay otra revisión en Supabase. El borrador local está
-              conservado.
-            </p>
-            <button
-              className="rounded border p-2"
-              onClick={() => void cloud.resolve(true)}
-            >
-              Conservar mi edición sobre la última revisión
-            </button>
-            <button
-              className="rounded border p-2"
-              onClick={() => void cloud.resolve(false)}
-            >
-              Usar última versión de Supabase
-            </button>
+            <p>Hay otra versión de las fotos e indicaciones guardada desde otro dispositivo. La tuya se conserva.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => void cloud.resolve(true)}>Conservar la mía</Button>
+              <Button onClick={() => void cloud.resolve(false)}>Usar la guardada</Button>
+            </div>
           </div>
         )}
       </div>
       <footer className="form-footer">
-        <p>La generación de imágenes aún no está habilitada.</p>
+        <p role="status">{blocked || "La foto y las imágenes de los productos se envían a OpenAI para crear el render."}</p>
         <div>
-          <Button onClick={download}>Exportar preparación</Button>
-          <Button variant="primary" onClick={() => void cloud.save()}
-            disabled={cloud.loading || cloud.saving || !cloud.dirty}>
-            {cloud.saving ? "Guardando…" : "Guardar preparación ahora"}
+          <Button variant="primary" onClick={() => void generate()} disabled={!!blocked || starting || busy}>
+            <Icon name="image" size={18} /> {starting ? "Enviando…" : processing ? "Generando…" : "Generar render"}
           </Button>
         </div>
       </footer>
+      {!!renders?.items.length && (
+        <div className="form-block">
+          <h3 className="form-subtitle"><Icon name="image" /> Renders de este ambiente</h3>
+          {listError && <p role="alert" className="status-note mb-3">{listError}</p>}
+          <ul className="render-list">
+            {renders.items.map((r) => (
+              <li key={r.id} aria-busy={r.status === "processing"}>
+                <p className="render-meta">
+                  <strong>{r.status === "processing" ? "Generando…" : r.status === "failed" ? "No se generó" : "Render"}</strong>
+                  <span>{moment(r.created_at)}</span>
+                </p>
+                {r.status === "failed" ? (
+                  <p className="form-error">{integrationMessages[r.error ?? ""] ?? integrationMessages.RENDER_FAILED}</p>
+                ) : (
+                  <div className="render-pair">
+                    <figure>
+                      {r.photo_url ? <img src={r.photo_url} alt="Foto original del espacio" loading="lazy" /> : <span>Foto original no disponible</span>}
+                      <figcaption>Antes</figcaption>
+                    </figure>
+                    <figure>
+                      {r.url ? <img src={r.url} alt={`Render con ${r.products.join(", ") || "los acabados elegidos"}`} loading="lazy" />
+                        : <span>{r.status === "processing" ? "La imagen aparecerá aquí" : "Imagen no disponible"}</span>}
+                      <figcaption>Con los productos elegidos</figcaption>
+                    </figure>
+                  </div>
+                )}
+                <p className="form-help">
+                  {[...r.products, ...(r.ceiling && r.ceiling !== "sin_intervencion" ? [`Cielo raso: ${ceilingLabel(r.ceiling)}`] : [])].join(" · ")}
+                </p>
+                {r.url && <a className="render-download" href={`${r.url}&download=render.jpg`}>Descargar render</a>}
+              </li>
+            ))}
+          </ul>
+          <p className="form-help mt-3">Imagen de referencia creada con IA: los colores, medidas y detalles finales pueden variar.</p>
+        </div>
+      )}
     </section>
   );
 }
