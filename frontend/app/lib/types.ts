@@ -43,5 +43,14 @@ export { roomHeadings as spaces, roomSelection } from "../../../backend/src/cata
 // Ciudades con tarifas y precios publicados en el motor comercial (transport_rates/price_versions).
 export const cities = ["Barranquilla", "Bogotá", "Cali", "Medellín"];
 export const emptyVisit = (index: number): Visit => ({ id: crypto.randomUUID(), name: `Ambiente ${index}`, space: "", width: "", length: "", wallHeight: "", plumbing: "", floor: "", lighting: "", photoName: "" });
+/** "Ambiente 2" es un nombre automático: el espacio dice más. Los nombres propios ("Alcoba principal") se respetan. */
+export const roomTitle = ({ name, space }: { name: string; space: string }) =>
+  space && (!name.trim() || /^Ambiente \d+$/i.test(name.trim())) ? space : name || space;
+/** Títulos de una lista de ambientes: los repetidos se numeran para no confundirlos. */
+export function roomTitles(rooms: { id: string; name: string; space: string }[]) {
+  const titles = rooms.map(roomTitle);
+  return new Map(rooms.map((room, i) => [room.id, titles.indexOf(titles[i]) === titles.lastIndexOf(titles[i])
+    ? titles[i] : `${titles[i]} ${titles.slice(0, i + 1).filter(t => t === titles[i]).length}`]));
+}
 export const dateLabel = (value: string) => value ? new Date(`${value}T12:00:00`).toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" }) : "Sin fecha";
 export const isVisitComplete = (visit?: Visit) => Boolean(visit?.space && visit.width && visit.length && visit.wallHeight && visit.plumbing && visit.floor && visit.lighting && visit.photoName);

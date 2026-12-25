@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { chosenFinishes } from "../../../backend/src/project-scope";
-import type { Visit } from "../lib/types";
+import { roomTitle, type Visit } from "../lib/types";
 import { useCloudDraft } from "../lib/useCloudDraft";
 import { FormHeading, PhotoInput } from "./FormUI";
 import { Button } from "./Button";
@@ -246,7 +246,7 @@ export function ImageStudio({
 
   return (
     <section className="form-panel" aria-label="Render con IA">
-      <FormHeading id="image-heading" context="Visita" detail="Render con IA" title={`Render de ${visit.name}`}>
+      <FormHeading id="image-heading" context="Visita" detail="Render con IA" title={`Render de ${roomTitle(visit)}`}>
         {renders?.budget && (
           <span className="form-status">Gasto en renders: {usd(renders.budget.spent_usd)} de {usd(renders.budget.limit_usd)}</span>
         )}

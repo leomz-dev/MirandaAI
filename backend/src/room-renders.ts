@@ -30,8 +30,8 @@ export type RenderRoom = { name: string; space?: string | null; width?: string |
 const PHOTOS = 'room-draft-photos';
 const RENDERS = 'room-renders';
 const CATALOG = 'catalog-reference-staging';
-/** Cada foto de producto se cobra como entrada: solo las más decisivas, el resto va descrito. */
-export const MAX_PRODUCT_PHOTOS = 4;
+/** Cada foto de producto se cobra como entrada (unos 0,008 USD): alcanza para un baño completo; el resto va descrito. */
+export const MAX_PRODUCT_PHOTOS = 6;
 const STALE_MS = 6 * 60 * 1000;
 
 export const isRoomPhoto = (key: unknown, owner: string, room: string): key is string =>
@@ -81,10 +81,10 @@ export function renderPrompt(room: RenderRoom, products: RenderProduct[], finish
     ...items,
     'Rules:',
     '- Keep the camera position, framing, perspective, room shape, walls, doors, windows, columns and the direction of natural light exactly as in image 1.',
-    '- Match the color, texture, pattern and finish of the product reference images, unless the item says otherwise. Use only the product from them, never their background or other objects.',
+    '- Match the shape, color, lightness, texture, pattern and finish of the product reference images, unless the item says otherwise. A dark material must stay as dark as in its reference and a light one as light, even under bright daylight. Use only the product from them, never their background or other objects.',
     '- Lay tiles and planks at their real size in proportion to the room, with straight joints that follow the perspective.',
     '- Replace an existing fixture with the listed one in the same place. If the room has none, put it where it would normally be installed.',
-    '- Leave everything that is not listed as it is in image 1. Do not add furniture, decoration, people, text, logos or watermarks.',
+    '- Leave everything that is not listed as it is in image 1. Showers, taps, valves, drains, mirrors, appliances, lamps, switches and sockets that are not listed keep their model, color and place, even if they do not match the new products. Do not add furniture, decoration, people, text, logos or watermarks.',
     ...(instructions.trim() ? ['Additional indications from the advisor, in Spanish. They can adjust the result but not the camera or the room shape:', instructions.trim()] : []),
   ].join('\n');
 }

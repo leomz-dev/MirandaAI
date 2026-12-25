@@ -7,7 +7,7 @@ import { roomAreas } from "../lib/room-areas";
 import { FormHeading, PhotoInput, SearchField } from "./FormUI";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
-import type { Project, Visit } from "../lib/types";
+import { roomTitle, type Project, type Visit } from "../lib/types";
 import { ProductCard, type ProductCardData } from "./ProductCard";
 import { integrationRequest } from "../lib/integration";
 type Selection = {
@@ -65,6 +65,7 @@ export function RoomConfigurator({
   visible,
   onQuote,
   onState,
+  onSaved,
 }: {
   client: SupabaseClient;
   userId: string;
@@ -73,6 +74,8 @@ export function RoomConfigurator({
   visible: boolean;
   onQuote?: () => void;
   onState?: (state: RoomState) => void;
+  /** El servidor confirmó un guardado, incluso si el ambiente ya se cerró. */
+  onSaved?: () => void;
 }) {
   const previewUrl = useRef<string | null>(null);
   useEffect(
@@ -179,9 +182,17 @@ export function RoomConfigurator({
     setCategory(name);setBrowse(true);setScope("Completo");setCustom("");setCompare([]);setQuery(search);setTerm(search);setEditing("");
     setFloorFilter(name==="Piso" ? draft.finishes.floor_type ?? "" : "");
   }
+  // La lista es más alta que la pantalla: el foco solo la dejaría a la mitad.
+  function showPicker() {
+    requestAnimationFrame(()=>{
+      const picker = document.getElementById("material-picker");
+      picker?.focus({preventScroll:true});
+      picker?.scrollIntoView({block:"start"});
+    });
+  }
   function openPicker(element:RoomElement) {
     chooseCategory(element.category!, element.match ? "pintura" : "");
-    requestAnimationFrame(()=>document.getElementById("material-picker")?.focus());
+    showPicker();
   }
   function editLine(line:Selection, split:boolean) {
     const name = /^(pared(es)?|muros?)$/i.test(line.target) ? "Pared" : /^pisos?$/i.test(line.target) ? "Piso" :
@@ -190,7 +201,7 @@ export function RoomConfigurator({
     // Al sustituir o repartir un piso se parte del mismo tipo que la referencia original.
     if(name==="Piso") setFloorFilter(floorTypeOf(items.find(p=>p.id===line.product_id)?.material) || draft.finishes.floor_type || "otros");
     if(split) setScope("Parte");
-    requestAnimationFrame(()=>document.getElementById("material-picker")?.focus());
+    showPicker();
   }
   function unitFor(product:Product):Selection["unit"] {
     return product.unit ?? (/piso|pared|enchape/i.test(product.category ?? "") ? "m2" : "unit");
@@ -274,6 +285,7 @@ export function RoomConfigurator({
         clearBackup(sent);
         setPhoto(r.photo_url);
       }
+      onSaved?.();
       attempts.current = 0;
       paused.current = false;
       setMessage(
@@ -382,7 +394,11 @@ export function RoomConfigurator({
     stuccoArea>0 ? `Se aplica a ${tileLines.length ? "los muros sin enchape" : "los cuatro muros"} · ${stuccoArea.toLocaleString("es-CO")} m² brutos, sin descontar vanos.` :
     "El enchape elegido ya cubre los cuatro muros. Reduce su área o quítalo para dejar muros estucados.";
   const wallCost = fixed ? "precio cerrado por metraje" : "costo pendiente de definir";
+  const offers = (element: RoomElement) => !!element.category && items.some(p=>
+    categoryOptions([p.category || ""]).includes(element.category!) && (!element.match || element.match.test(p.name)));
   const pendingElements = elements.filter(element =>
+    // El catálogo aún no trae pinturas: no puede quedar pendiente algo que no se puede elegir.
+    element.match && items.length && !offers(element) ? false :
     element.kind==="ceiling" ? !draft.finishes.ceiling :
     element.kind==="tileHeight" ? !draft.finishes.tile_height && !(wall && !tileLines.length) :
     // En Remodelación intervenir las paredes es opcional.
@@ -603,7 +619,7 @@ export function RoomConfigurator({
       aria-label="Configuración persistente del ambiente"
       className="form-panel"
     >
-      <FormHeading id="room-materials-heading" context="Visita" detail="Materiales" title={`¿Qué vamos a elegir para ${visit.space || visit.name}?`}>
+      <FormHeading id="room-materials-heading" context="Visita" detail="Materiales" title={`¿Qué vamos a elegir para ${roomTitle(visit)}?`}>
         <span className="form-status">
           <Icon name={dirty || busy || !draft.expected_revision ? "clock" : "check"} size={18} />
           {busy
@@ -712,7 +728,7 @@ export function RoomConfigurator({
                 </label></li>;
               }
               const lines = elementLines(element);
-              const available = !!element.category && items.some(p=>categoryOptions([p.category || ""]).includes(element.category!) && (!element.match || element.match.test(p.name)));
+              const available = offers(element);
               if (element.kind==="wall") {
                 const tiles = element.category ? tileLines : [];
                 const offered = !!element.category && items.some(p=>categoryOptions([p.category || ""]).includes(element.category!) && !/pintura/i.test(p.name));
@@ -859,13 +875,13 @@ export function RoomConfigurator({
             <p className="text-sm">{wallHelp || "Para muros sin enchape. También puedes combinarlo con un enchape parcial."}</p>
           </div>}
           {surface && !original && <div className="material-context"><label className="form-field">Cobertura <select value={scope} onChange={e=>{setScope(e.target.value);setCustom("");}}>
-            <option value="Completo">{surface==="Piso"?"Todo el piso":"Cuatro muros"} · {capacity || 0} m² disponibles</option>
+            <option value="Completo">{surface==="Piso"?"Todo el piso":"Cuatro muros"} · {Number(capacity || 0).toLocaleString("es-CO")} m² disponibles</option>
             {surface==="Paredes" && <option>Una pared</option>}
-            {surface==="Paredes" && tileArea && <option value="Enchape">Hasta la altura del enchape ({draft.finishes.tile_height} m) · {tileArea} m² brutos</option>}<option value="Parte">{surface==="Piso"?"Parte del piso":"Franja o área personalizada"}</option></select></label>
-            {scope==="Una pared" && <div className="material-types">{[...new Set([width,length])].filter(n=>n>0 && height>0).map(n=><button key={n} onClick={()=>setCustom(String(Number((n*height).toFixed(3))))}>{n} × {height} m</button>)}</div>}
+            {surface==="Paredes" && tileArea && <option value="Enchape">Hasta la altura del enchape ({Number(draft.finishes.tile_height).toLocaleString("es-CO")} m) · {Number(tileArea).toLocaleString("es-CO")} m² brutos</option>}<option value="Parte">{surface==="Piso"?"Parte del piso":"Franja o área personalizada"}</option></select></label>
+            {scope==="Una pared" && <div className="material-types">{[...new Set([width,length])].filter(n=>n>0 && height>0).map(n=><button key={n} onClick={()=>setCustom(String(Number((n*height).toFixed(3))))}>{n.toLocaleString("es-CO")} × {height.toLocaleString("es-CO")} m</button>)}</div>}
           </div>}
           {((surface && !original && scope!=="Completo") || (original && operationType==="split")) && <label className="form-field material-quantity">
-            {original ? `Área para la segunda referencia (de ${original.quantity} m²)` : "Área a revestir (m²)"}
+            {original ? `Área para la segunda referencia (de ${Number(original.quantity).toLocaleString("es-CO")} m²)` : "Área a revestir (m²)"}
             <input type="number" inputMode="decimal" min="0.001" step="0.001" value={custom}
               aria-invalid={!!custom && !splitOK} aria-describedby={custom && !splitOK ? "area-error" : undefined} onChange={e=>setCustom(e.target.value)}/></label>}
           {category==="Piso" && <fieldset className="material-context">

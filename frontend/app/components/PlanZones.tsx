@@ -65,7 +65,7 @@ export function PlanCanvas({ unit, projectName, zones, failed, active, configure
   onSelect: (zone: { label: string; space: string }) => void;
   onEdit?: () => void;
 }) {
-  const title = `Plano ${projectName ? projectName + " · " : ""}${areaLabel(unit.area_m2)}`;
+  const title = `${unit.plan_path ? "Plano " : ""}${projectName ? projectName + " · " : ""}${areaLabel(unit.area_m2)}`;
   const marked = zones?.length ? zones : null;
   const choices = marked ?? zonePresets;
   return (
@@ -86,7 +86,7 @@ export function PlanCanvas({ unit, projectName, zones, failed, active, configure
       </figcaption>
       {failed && <p role="alert" className="text-sm text-amber-900">No se pudieron leer las zonas del plano. Puedes elegir el área en la lista.</p>}
       {!marked && !failed && zones && <p className="text-sm text-slate-700">
-        Las zonas de este plano aún no están marcadas. Elige el área en la lista{onEdit ? " o márcalas sobre el plano" : ""}.
+        {unit.plan_path ? "Las zonas de este plano aún no están marcadas. " : ""}Elige el área en la lista{onEdit ? " o márcalas sobre el plano" : ""}.
       </p>}
       <div role="group" aria-label="Áreas del apartamento" className="plan-zone-list">
         {choices.map(zone => (

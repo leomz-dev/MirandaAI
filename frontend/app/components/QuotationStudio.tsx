@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Project } from "../lib/types";
-import { dateLabel } from "../lib/types";
+import { dateLabel, roomTitles } from "../lib/types";
 import { integrationRequest } from "../lib/integration";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { FormHeading } from "./FormUI";
@@ -38,11 +38,17 @@ const errorMessage = (e: unknown) =>
 export function QuotationStudio({
   client,
   project,
+  visible,
+  saves,
   onRoom,
   area,
 }: {
   client: SupabaseClient;
   project: Project;
+  /** La sección está abierta: oculta no consulta los ambientes. */
+  visible: boolean;
+  /** Guardados de acabados en esta sesión: cada uno deja vieja la cotización calculada. */
+  saves: number;
   onRoom: (id: string) => void;
   /** Obra gris: metraje del apartamento, que fija el precio cerrado. */
   area?: string;
@@ -58,7 +64,8 @@ export function QuotationStudio({
   const [busy, setBusy] = useState(false);
   const [presenting, setPresenting] = useState<"priced" | "plain" | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
-  const { rooms, failed: roomsFailed, reload: reloadRooms } = useProposalRooms(client, project);
+  const { rooms, signature, failed: roomsFailed, reload: reloadRooms } = useProposalRooms(client, project, visible, saves);
+  const titles = roomTitles(project.visits);
   const areaMode = project.projectType === "obra_gris";
   const [message, setMessage] = useState("");
 
@@ -71,6 +78,20 @@ export function QuotationStudio({
     setPreviewFailed(false);
     setMessage("");
   };
+
+  // Lo calculado deja de valer si cambian los acabados, los ambientes, la ciudad o la fecha.
+  const version = `${saves}:${project.revision}:${signature}`;
+  const latest = useRef(version);
+  const changed = "Cambiaron los datos de la propuesta. Vuelve a presentarla para ver los valores actualizados.";
+  useEffect(() => {
+    if (latest.current === version) return;
+    latest.current = version;
+    keyRef.current = "";
+    setShown(null);
+    setPreviewFailed(false);
+    setMessage(presenting === "priced" ? changed : "");
+    if (presenting === "priced") setPresenting(null);
+  }, [version, presenting]);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -115,12 +136,17 @@ export function QuotationStudio({
     if (busy) return false;
     setBusy(true);
     setMessage("Calculando la cotización con tarifas publicadas…");
+    const calculated = latest.current;
     try {
       const snapshot = await integrationRequest<Shown>(
         client,
         "quotations/preview",
         requestBody(),
       );
+      if (latest.current !== calculated) {
+        setMessage(changed);
+        return false;
+      }
       setShown(snapshot);
       setPreviewFailed(false);
       setMessage("Cotización calculada con las tarifas publicadas.");
@@ -238,7 +264,7 @@ export function QuotationStudio({
                     {thumb ? <img src={thumb} alt="" /> : <Icon name="room" size={26} />}
                   </span>
                   <span className="quote-room-text">
-                    <strong>{v.name || v.space}</strong>
+                    <strong>{titles.get(v.id)}</strong>
                     <small>{!v.revision ? "Sin guardar" : rooms === null ? "Cargando…" : count ? `${count} ${count === 1 ? "acabado" : "acabados"}` : "Sin acabados"}</small>
                   </span>
                   <Icon name={count ? "check" : "arrow"} size={18} />

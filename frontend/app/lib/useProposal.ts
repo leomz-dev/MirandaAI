@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Project } from "./types";
+import { roomTitles, type Project } from "./types";
 import { integrationRequest } from "./integration";
 import { ceilingLabel, chosenFinishes, wallLabel } from "../../../backend/src/project-scope";
 import type { QuotationSnapshot } from "../components/QuotationDocument";
@@ -27,8 +27,8 @@ export type ProposalRoom = {
   items: ProposalItem[];
 };
 
-/** Acabados elegidos: productos y estucado de paredes. */
-export const finishCount = (room?: ProposalRoom) => room ? room.items.length + (room.wall ? 1 : 0) : 0;
+/** Acabados elegidos: productos, estucado de paredes y cielo raso. */
+export const finishCount = (room?: ProposalRoom) => room ? room.items.length + room.unpriced.length : 0;
 
 type Selection = { product_id: string; sku: string; name: string; target: string; quantity: string };
 type Configuration = {
@@ -37,21 +37,25 @@ type Configuration = {
 };
 type CatalogItem = { id: string; sku: string; material?: string; finish?: string; dimensions?: string; images?: { url: string | null }[] };
 
-// Las fotos firmadas del catálogo duran 10 minutos: basta para una reunión y se piden de nuevo al reabrir.
-const products = new Map<string, Promise<CatalogItem | null>>();
+// Las fotos firmadas del catálogo duran 10 minutos: se reutilizan menos tiempo y se piden de nuevo al reabrir.
+const PHOTO_MS = 5 * 60 * 1000;
+const products = new Map<string, { at: number; item: Promise<CatalogItem | null> }>();
 function productFor(client: SupabaseClient, line: Selection) {
   const key = line.product_id;
-  if (!products.has(key)) {
-    products.set(key, integrationRequest<{ items: CatalogItem[] }>(client,
+  if (Date.now() - (products.get(key)?.at ?? 0) > PHOTO_MS) {
+    products.set(key, { at: Date.now(), item: integrationRequest<{ items: CatalogItem[] }>(client,
       "catalog/products?" + new URLSearchParams({ source: "published", q: line.sku }))
       .then(page => page.items.find(p => p.id === line.product_id) ?? page.items.find(p => p.sku === line.sku) ?? null)
-      .catch(() => { products.delete(key); return null; }));
+      .catch(() => { products.delete(key); return null; }) });
   }
-  return products.get(key)!;
+  return products.get(key)!.item;
 }
 
-/** Acabados guardados de cada ambiente, con su foto de visita y la foto de catálogo de cada producto. */
-export function useProposalRooms(client: SupabaseClient, project: Project) {
+/**
+ * Acabados guardados de cada ambiente, con su foto de visita y la foto de catálogo de cada producto.
+ * Se leen al abrir la cotización y otra vez con cada guardado (`saves`); mientras tanto quedan los anteriores.
+ */
+export function useProposalRooms(client: SupabaseClient, project: Project, visible: boolean, saves: number) {
   const [rooms, setRooms] = useState<ProposalRoom[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -59,7 +63,8 @@ export function useProposalRooms(client: SupabaseClient, project: Project) {
   const signature = saved.map(v => `${v.id}:${v.revision}:${v.name}:${v.space}`).join("|");
   useEffect(() => {
     let active = true;
-    if (!signature) return;
+    if (!signature || !visible) return;
+    const titles = roomTitles(project.visits);
     void (async () => {
       const results = await Promise.allSettled(saved.map(async visit => {
         const config = await integrationRequest<Configuration>(client, `rooms/${visit.id}/configuration`);
@@ -74,7 +79,7 @@ export function useProposalRooms(client: SupabaseClient, project: Project) {
           };
         }));
         return {
-          id: visit.id, name: visit.name, space: visit.space, photo: config.photo_url,
+          id: visit.id, name: titles.get(visit.id)!, space: visit.space, photo: config.photo_url,
           wall: wallLabel(config.record?.snapshot.finishes?.wall),
           ceiling: ceilingLabel(config.record?.snapshot.finishes?.ceiling),
           unpriced: chosenFinishes(config.record?.snapshot.finishes).map(f => f.key === "wall" ? "el estucado de paredes" : "el cielo raso"), items,
@@ -87,9 +92,9 @@ export function useProposalRooms(client: SupabaseClient, project: Project) {
     return () => { active = false; };
     // La firma resume los ambientes guardados; `saved` cambia de identidad en cada render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, signature, attempt]);
+  }, [client, signature, attempt, visible, saves]);
   const reload = useCallback(() => setAttempt(n => n + 1), []);
-  return { rooms: signature ? rooms : [], failed: !!signature && failed, reload };
+  return { rooms: signature ? rooms : [], signature, failed: !!signature && failed, reload };
 }
 
 /**

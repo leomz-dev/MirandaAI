@@ -9,7 +9,7 @@ export function BuilderPlan({ unit, projectName, compact = false }: {
   compact?: boolean;
 }) {
   const { url, failed } = usePlanUrl(unit.plan_path);
-  const title = `Plano ${projectName ? projectName + " · " : ""}${areaLabel(unit.area_m2)}`;
+  const title = `${unit.plan_path ? "Plano " : ""}${projectName ? projectName + " · " : ""}${areaLabel(unit.area_m2)}`;
   return (
     <figure className={compact ? "builder-plan builder-plan-compact" : "builder-plan"} aria-label={title}>
       {!unit.plan_path ? (

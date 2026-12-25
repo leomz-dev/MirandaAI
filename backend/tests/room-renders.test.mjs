@@ -74,16 +74,25 @@ test('a render sends the room first, then product photos by priority, and record
 });
 
 test('only the most relevant product photos are sent and doubtful ones stay as text', async t => {
-  const selection = Array.from({ length: 7 }, (_, i) => ({ product_id: `${batch}:${i + 1}`, name: 'P' + i, target: i === 6 ? 'Piso' : 'Muebles', unit: 'unit', quantity: '1' }));
+  const selection = Array.from({ length: 9 }, (_, i) => ({ product_id: `${batch}:${i + 1}`, name: 'P' + i, target: i === 8 ? 'Piso' : 'Muebles', unit: 'unit', quantity: '1' }));
   const images = selection.map((_, i) => ({ source_filename: `p${i + 1}.jpg`, storage_key: `cat/p${i + 1}.jpg`, match_status: i === 0 ? 'ambiguous' : 'matched', duplicate_content: i === 1 }));
   const { service, calls, run } = await setup(t, { selection, images });
   await service.start(owner, room, input, key);
   await run();
   const { prompt, images: sent } = calls.provider[0];
   assert.equal(sent.length, 1 + MAX_PRODUCT_PHOTOS);
-  assert.match(prompt, /Piso: P6.*image 5/, 'the floor keeps its photo even when it is listed last');
+  assert.match(prompt, /Piso: P8.*image 7/, 'the floor keeps its photo even when it is listed last');
+  assert.doesNotMatch(prompt.split('\n').find(l => l.includes('P6')), /shown in image/, 'beyond the limit only the description is sent');
   assert.doesNotMatch(prompt.split('\n').find(l => l.includes('P0')), /shown in image/);
   assert.match(prompt.split('\n').find(l => l.includes('P1')), /shape shown in image 2, but use the color/);
+});
+
+test('the prompt keeps the tone of each material and the fixtures nobody chose', () => {
+  const prompt = renderPrompt({ name: 'Baño principal', space: 'Baño' }, [
+    { name: 'Piso gris oscuro', target: 'Piso', units: null, surface: true, details: '', photo: 'a.jpg', photo_bucket: 'x', design_only: false },
+  ], {}, '');
+  assert.match(prompt, /dark material must stay as dark as in its reference/);
+  assert.match(prompt, /Showers, taps, valves.*not listed keep their model, color and place/);
 });
 
 test('published products send their approved photo', async t => {

@@ -68,6 +68,7 @@ export function ProjectDetailPage({
   const planned = project.projectType === "obra_gris" && !!project.builderUnitId;
   const { zones, failed: zonesFailed, reload: reloadZones } = usePlanZones(planned ? project.builderUnitId : null);
   const [editingZones, setEditingZones] = useState(false);
+  const [saves, setSaves] = useState(0);
   const zoneLabels = (zones?.length ? zones : zonePresets).map(z => z.label.toLowerCase());
   const visitFor = (label: string) => project.visits.find(v => v.name.trim().toLowerCase() === label.toLowerCase());
   const otherVisits = planned ? project.visits.filter(v => !zoneLabels.includes(v.name.trim().toLowerCase())) : project.visits;
@@ -165,6 +166,7 @@ export function ProjectDetailPage({
             visit={visit}
             onUpdateVisit={onUpdateVisit}
             onQuote={() => onSectionChange(true)}
+            onSaved={() => setSaves(n => n + 1)}
             fixed={planned}
           />
         ) : (
@@ -175,7 +177,7 @@ export function ProjectDetailPage({
         )}
       </section>
       <div hidden={!quoteOpen}>
-        <QuotationStudio key={project.id} client={client} project={project} area={builderUnit ? areaLabel(builderUnit.area_m2) : undefined} onRoom={id => { onSectionChange(false); onSelectVisit(id); }} />
+        <QuotationStudio key={project.id} client={client} project={project} visible={quoteOpen} saves={saves} area={builderUnit ? areaLabel(builderUnit.area_m2) : undefined} onRoom={id => { onSectionChange(false); onSelectVisit(id); }} />
       </div>
     </div>
   );
@@ -188,10 +190,12 @@ function RoomWorkspace({
   visit,
   onUpdateVisit,
   onQuote,
+  onSaved,
   fixed,
 }: Pick<Props, "client" | "userId" | "project" | "onUpdateVisit"> & {
   visit: Visit;
   onQuote: () => void;
+  onSaved: () => void;
   /** Obra gris con metraje: sin paso de medidas, el precio sale del metraje. */
   fixed: boolean;
 }) {
@@ -319,6 +323,7 @@ function RoomWorkspace({
           visit={visit}
           onQuote={onQuote}
           onState={setRoom}
+          onSaved={onSaved}
         />
       </div>
       <div hidden={tool !== "visual"}>

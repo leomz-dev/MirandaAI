@@ -166,19 +166,19 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
         {typesReady && type === "obra_gris" && field("builderId")}
         {typesReady && type === "obra_gris" && field("builderProjectId")}
         {typesReady && type === "obra_gris" && field("builderUnitId")}
+        {typesReady && (
+          <p id={id("projectType") + "-help"} className="form-help col-span-full">
+            Remodelación conserva el recorrido actual por espacio. Obra gris pide la constructora, uno de sus proyectos y el metraje, muestra el plano oficial y se centra en pisos, muros, pintura y cielo raso.
+            {failed ? " No se pudo leer la lista de constructoras; inténtalo de nuevo más tarde." :
+              catalog && !obraGrisReady ? " La lista de constructoras aún no está cargada." :
+              pending ? " El cambio a Obra gris se guarda al elegir el metraje." : ""}
+          </p>
+        )}
       </div>
       {typesReady && type === "obra_gris" && unit && (
         <div className="form-block">
           <BuilderPlan compact unit={unit} projectName={builderProjects.find(p => p.id === shown.builderProjectId)?.name} />
         </div>
-      )}
-      {typesReady && (
-        <p id={id("projectType") + "-help"} className="form-help">
-          Remodelación conserva el recorrido actual por espacio. Obra gris pide la constructora, uno de sus proyectos y el metraje, muestra el plano oficial y se centra en pisos, muros, pintura y cielo raso.
-          {failed ? " No se pudo leer la lista de constructoras; inténtalo de nuevo más tarde." :
-            catalog && !obraGrisReady ? " La lista de constructoras aún no está cargada." :
-            pending ? " El cambio a Obra gris se guarda al elegir el metraje." : ""}
-        </p>
       )}
       <section className="form-block">
         <h3 className="form-subtitle"><CalendarBlankIcon size={21} aria-hidden /> Visita y ejecución</h3>

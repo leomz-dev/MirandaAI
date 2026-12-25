@@ -270,7 +270,7 @@ test("the client presentation walks through each room with photos and closes on 
   await login(page, second);
   await page.goto(`/?view=Proyectos&project=${second.project.id}&step=quote`);
   const studio = page.getByRole("region", { name: "Cotización del proyecto" });
-  await expect(studio.getByRole("button", { name: /Ambiente 1.*3 acabados/ })).toBeVisible();
+  await expect(studio.getByRole("button", { name: /Cocina.*4 acabados/ })).toBeVisible();
   // PROPOSAL_SHOTS=<carpeta> guarda capturas de cada diapositiva para revisar el diseño.
   const shots = process.env.PROPOSAL_SHOTS;
   const shot = async (name: string) => {
@@ -284,7 +284,8 @@ test("the client presentation walks through each room with photos and closes on 
   await expect(dialog.getByRole("heading", { name: second.project.client })).toBeVisible();
   await shot("1-portada.png");
   await dialog.getByRole("button", { name: "Siguiente" }).click();
-  await expect(dialog.getByRole("heading", { name: "Ambiente 1" })).toBeVisible();
+  // El cliente ve el espacio, no el nombre automático "Ambiente 1".
+  await expect(dialog.getByRole("heading", { name: "Cocina" })).toBeVisible();
   await expect(dialog.getByText("Porcelanato Roble")).toBeVisible();
   await expect(dialog.getByText("Estucado liso")).toBeVisible();
   await expect(dialog.getByText("Valor por confirmar")).toHaveCount(2);
@@ -580,6 +581,8 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   await expect(areas.getByRole("button", { name: "Cocina" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Acabados de Cocina" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: /Acabados base/ })).toBeVisible();
+  // Sin pinturas en el catálogo, la pintura no puede quedar pendiente para siempre.
+  await expect(page.getByText("Pendiente: Piso, Muros, Cielo raso.")).toBeVisible();
   // El asesor no ve el editor de zonas.
   await expect(page.getByRole("button", { name: /zonas del plano/ })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("obra-gris-plan.png") });
@@ -596,11 +599,58 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   await expect(dialog.getByRole("button", { name: "Emitir cotización" })).toHaveCount(0);
 });
 
+test("a finish chosen after opening the quotation updates its rooms and its prices", async ({ page }) => {
+  type Snapshot = { selection: unknown[]; finishes?: Record<string, unknown> };
+  let record: { revision: number; source_revision: number; snapshot: Snapshot } = { revision: 1, source_revision: 1,
+    snapshot: { selection: [{ product_id: "90000000-0000-4000-8000-000000000001", sku: "PIS-TEST", name: "Piso publicado", target: "Piso", unit: "m2", quantity: "6" }], finishes: {} } };
+  let previews = 0;
+  let release = () => {};
+  let hold = false;
+  await page.route("**/api/v1/rooms/*/configuration", async route => {
+    if (route.request().method() === "POST") {
+      const { selection, finishes, source_revision } = route.request().postDataJSON();
+      if (hold) await new Promise<void>(resolve => { release = resolve; });
+      record = { revision: record.revision + 1, source_revision, snapshot: { selection, finishes } };
+    }
+    return route.fulfill({ json: { record, photo_url: null } });
+  });
+  await page.route("**/api/v1/quotations/preview", route => { previews += 1; return route.fallback(); });
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  const quote = page.getByRole("button", { name: "Cotización", exact: true });
+  const studio = page.getByRole("region", { name: "Cotización del proyecto" });
+  const dialog = page.getByRole("dialog");
+  await quote.click();
+  await expect(studio.getByRole("button", { name: /Cocina.*1 acabado/ })).toBeVisible();
+  await studio.getByRole("button", { name: "Presentar al cliente" }).click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(previews).toBe(1);
+  // El guardado termina cuando la cotización ya está abierta otra vez.
+  hold = true;
+  await studio.getByRole("button", { name: /Cocina/ }).click();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  const stucco = page.getByRole("group", { name: "Paredes", exact: true }).getByRole("button", { name: "Estucado liso" });
+  const saving = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/configuration"));
+  await stucco.click();
+  await saving;
+  await quote.click();
+  release();
+  await expect(studio.getByRole("button", { name: /Cocina.*2 acabados/ })).toBeVisible();
+  // El importe anterior ya no vale: se calcula de nuevo antes de mostrarlo.
+  await studio.getByRole("button", { name: "Presentar al cliente" }).click();
+  await expect(dialog).toBeVisible();
+  expect(previews).toBe(2);
+});
+
 test("walls offer smooth stucco alone or next to a tile", async ({ page }, info) => {
   await page.route("**/api/v1/catalog/products?*", route => new URL(route.request().url()).searchParams.get("source") === "published"
-    ? route.fallback() : route.fulfill({ json: { mode: "staging_review", next_offset: null, total: 1, items: [{
-      id: "90000000-0000-4000-8000-000000000001:3", sku: "PAR-TEST", name: "Enchape gris",
-      category: "Pared", material: "Ceramica", finish: "Mate", images: [], prices: [] }] } }));
+    ? route.fallback() : route.fulfill({ json: { mode: "staging_review", next_offset: null, total: 12,
+      // Una lista más alta que la pantalla, como la del catálogo real.
+      items: Array.from({ length: 12 }, (_, i) => ({ id: `90000000-0000-4000-8000-000000000001:${i + 3}`,
+        sku: `PAR-${i}`, name: i ? `Muestra ${i}` : "Enchape gris", category: "Pared", material: "Ceramica", finish: "Mate", images: [], prices: [] })) } }));
   await page.goto("/?view=Proyectos");
   await login(page, first);
   await page.getByRole("button", { name: /Casa del río/ }).click();
@@ -617,12 +667,18 @@ test("walls offer smooth stucco alone or next to a tile", async ({ page }, info)
   await expect(summary).toContainText("Estucado liso · costo pendiente de definir");
   await expect.poll(() => roomPosts.at(-1)?.finishes?.wall, { timeout: 10000 }).toBe("estucado_liso");
   // Un enchape parcial le quita superficie al estucado; si cubre los cuatro muros, se avisa.
+  // En el celular la lista queda fuera de la pantalla antes de abrirla.
+  await page.setViewportSize({ width: 390, height: 700 });
   await walls.getByRole("button", { name: "Elegir enchape" }).click();
   const picker = room.locator("#material-picker");
+  // La lista se abre desde su comienzo, justo debajo de la barra superior.
+  await expect(picker).toBeFocused();
+  await expect.poll(async () => (await picker.boundingBox())!.y).toBeLessThan(160);
+  expect((await picker.boundingBox())!.y).toBeGreaterThanOrEqual(0);
   await expect(picker.getByRole("button", { name: "Estucado liso" })).toHaveAttribute("aria-pressed", "true");
   await picker.getByLabel(/^Cobertura/).selectOption("Parte");
   await picker.getByLabel(/^Área a revestir/).fill("10");
-  await picker.getByRole("button", { name: "Usar este enchape" }).click();
+  await picker.getByRole("button", { name: "Usar este enchape" }).first().click();
   await expect(walls.getByText(/Enchape: Enchape gris\. Se aplica a los muros sin enchape · 14 m² brutos/)).toBeVisible();
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
