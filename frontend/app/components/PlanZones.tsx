@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type MouseEvent, type ReactNode } from "react";
+import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { areaLabel, savePlanZones, usePlanUrl, type BuilderUnit, type PlanZone } from "../lib/useProjectTypes";
 import { labelPoint } from "../lib/plan-geometry";
 import { Button } from "./Button";
@@ -27,6 +27,8 @@ function PlanImage({ unit, title, children, labels = [], onPoint }: {
   onPoint?: (point: [number, number]) => void;
 }) {
   const { url, failed } = usePlanUrl(unit.plan_path);
+  // Proporción real de la imagen: fija el ancho del marco para que las zonas la cubran exactamente.
+  const [ratio, setRatio] = useState<number>();
   if (!unit.plan_path) return <p className="builder-plan-empty">Este metraje aún no tiene plano oficial cargado.</p>;
   if (failed) return <p className="builder-plan-empty">No se pudo cargar el plano. Inténtalo de nuevo más tarde.</p>;
   if (!url) return <p className="builder-plan-empty" aria-live="polite">Cargando plano…</p>;
@@ -37,10 +39,10 @@ function PlanImage({ unit, title, children, labels = [], onPoint }: {
     onPoint([round((event.clientX - box.left) / box.width), round((event.clientY - box.top) / box.height)]);
   }
   return (
-    <div className={onPoint ? "plan-canvas plan-canvas-drawing" : "plan-canvas"}>
+    <div className={onPoint ? "plan-canvas plan-canvas-drawing" : "plan-canvas"} style={ratio ? { "--plan-ratio": ratio } as CSSProperties : undefined}>
       {/* El enlace es firmado y temporal; next/image no aplica a URLs de Storage privadas. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={url} alt={title} />
+      <img src={url} alt={title} onLoad={e => setRatio(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight || undefined)} />
       <svg viewBox="0 0 1 1" preserveAspectRatio="none" onClick={click} aria-hidden={onPoint ? true : undefined}>
         {children}
       </svg>

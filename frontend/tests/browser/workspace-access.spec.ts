@@ -66,7 +66,7 @@ test.beforeEach(async ({ page }) => {
         token_type: "bearer", expires_in: 3600, user: account.user,
       } });
     }
-    // Plano privado: enlace firmado ficticio y una imagen mínima.
+    // Plano privado: enlace firmado ficticio y una imagen con proporciones reales.
     if (pathname.startsWith("/storage/v1/object/sign/builder-plans/")) {
       if (request.method() === "POST") {
         authenticated(request.headers().authorization);
@@ -74,7 +74,8 @@ test.beforeEach(async ({ page }) => {
       }
       // La imagen se pide con el token del enlace firmado, sin cabecera de sesión.
       expect(searchParams.get("token")).toBe("local");
-      return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64") });
+      return route.fulfill({ contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1000"><rect width="1200" height="1000" fill="#eee"/></svg>' });
     }
     const { user, project, visit } = authenticated(request.headers().authorization);
     if (pathname === "/auth/v1/user") return route.fulfill({ json: user });
@@ -553,6 +554,14 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   const plan = page.getByRole("figure", { name: "Plano Torre Norte · 52 m²" });
   await expect(plan.getByRole("img", { name: "Plano Torre Norte · 52 m²" })).toBeVisible();
   await expect(page.getByText(/precio cerrado del metraje 52 m²/)).toBeVisible();
+  // Las zonas cubren exactamente la imagen visible, sin márgenes que las corran, en cualquier ancho.
+  for (const width of [1440, 820, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const [image, layer] = await Promise.all([plan.locator("img").boundingBox(), plan.locator("svg").first().boundingBox()]);
+    expect(Math.abs(image!.width / image!.height - 1.2)).toBeLessThan(0.01);
+    for (const side of ["x", "y", "width", "height"] as const) expect(Math.abs(image![side] - layer![side])).toBeLessThan(1);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
   const areas = plan.getByRole("group", { name: "Áreas del apartamento" });
   await expect(areas.getByRole("button")).toHaveText(["Cocina", "Sala"]);
   await expect(plan.getByRole("button", { name: "Configurar Sala" })).toHaveCount(1);
