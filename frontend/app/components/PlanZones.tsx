@@ -3,6 +3,7 @@
 import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { areaLabel, savePlanZones, usePlanUrl, type BuilderUnit, type PlanZone } from "../lib/useProjectTypes";
 import { labelPoint } from "../lib/plan-geometry";
+import type { RoomProgress } from "../../../backend/src/room-progress";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 
@@ -55,13 +56,13 @@ function PlanImage({ unit, title, children, labels = [], onPoint }: {
 }
 
 /** Plano del apartamento con sus zonas: se elige cada área para configurarla. */
-export function PlanCanvas({ unit, projectName, zones, failed, active, configured, onSelect, onEdit }: {
+export function PlanCanvas({ unit, projectName, zones, failed, active, progressOf, onSelect, onEdit }: {
   unit: BuilderUnit;
   projectName?: string;
   zones: PlanZone[] | null;
   failed: boolean;
   active?: string;
-  configured: (label: string) => boolean;
+  progressOf: (label: string) => RoomProgress;
   onSelect: (zone: { label: string; space: string }) => void;
   onEdit?: () => void;
 }) {
@@ -72,10 +73,10 @@ export function PlanCanvas({ unit, projectName, zones, failed, active, configure
     <figure className="builder-plan plan-zones" aria-label={title}>
       <PlanImage unit={unit} title={title} labels={marked ?? []}>
         {marked?.map(zone => {
-          const selected = active === zone.label;
-          return <g key={zone.label} className={selected ? "plan-zone is-active" : configured(zone.label) ? "plan-zone is-configured" : "plan-zone"}>
+          const { state, label } = progressOf(zone.label);
+          return <g key={zone.label} className={`plan-zone${active === zone.label ? " is-active" : state === "ready" ? " is-configured" : state === "started" ? " is-started" : ""}`}>
             <polygon points={toPoints(zone.points)} vectorEffect="non-scaling-stroke"
-              onClick={() => onSelect(zone)} role="button" tabIndex={0} aria-label={`Configurar ${zone.label}`}
+              onClick={() => onSelect(zone)} role="button" tabIndex={0} aria-label={`Configurar ${zone.label}. ${label}`}
               onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(zone); } }} />
           </g>;
         })}
@@ -89,11 +90,12 @@ export function PlanCanvas({ unit, projectName, zones, failed, active, configure
         {unit.plan_path ? "Las zonas de este plano aún no están marcadas. " : ""}Elige el área en la lista{onEdit ? " o márcalas sobre el plano" : ""}.
       </p>}
       <div role="group" aria-label="Áreas del apartamento" className="plan-zone-list">
-        {choices.map(zone => (
-          <button type="button" key={zone.label} aria-pressed={active === zone.label} onClick={() => onSelect(zone)}>
-            {configured(zone.label) && <Icon name="check" size={16} />}{zone.label}
-          </button>
-        ))}
+        {choices.map(zone => {
+          const { state, label } = progressOf(zone.label);
+          return <button type="button" key={zone.label} aria-pressed={active === zone.label} onClick={() => onSelect(zone)}>
+            {state === "ready" && <Icon name="check" size={16} />}<span>{zone.label}<small>{label}</small></span>
+          </button>;
+        })}
       </div>
       {onEdit && <Button className="mt-2" onClick={onEdit}><Icon name="ruler" size={16} />{marked ? "Editar zonas del plano" : "Marcar zonas del plano"}</Button>}
     </figure>

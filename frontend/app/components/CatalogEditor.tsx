@@ -181,10 +181,10 @@ export function CatalogEditor({
     focus("add-price");
   }
 
-  const status = cloud.loading ? "Recuperando borrador…"
+  const status = cloud.loading ? "Buscando lo último que guardaste…"
     : cloud.saving ? "Guardando cambios…"
     : submitted && errors.length && !cloud.conflicted ? "Revisa los campos marcados para guardar."
-    : cloud.dirty && errors.length && !cloud.conflicted ? "Completa los campos para guardar el borrador."
+    : cloud.dirty && errors.length && !cloud.conflicted ? "Completa los campos para que se guarde."
     : cloud.message;
 
   return (
@@ -207,13 +207,13 @@ export function CatalogEditor({
         <FormHeading
           id="edit-product-title"
           title="Editar ficha y precios"
-          context={<><span className={styles.catalog}>Catálogo</span><span className={styles.mobileDraft}>Borrador privado</span></>}
+          context={<><span className={styles.catalog}>Catálogo</span><span className={styles.mobileDraft}>Solo lo ves tú</span></>}
           detail={product.sku}
           closeLabel="Cerrar editor"
           busy={cloud.saving}
           onClose={close}
         >
-          <span className={styles.private}><LockSimpleIcon size={16} aria-hidden /> Borrador privado</span>
+          <span className={styles.private}><LockSimpleIcon size={16} aria-hidden /> Solo lo ves tú</span>
         </FormHeading>
 
         <div className="form-body">
@@ -263,7 +263,7 @@ export function CatalogEditor({
             {!!product.rates?.length && <section className="mt-4 rounded-lg bg-slate-50 p-4" aria-labelledby="catalog-current-rates">
               <h4 id="catalog-current-rates" className="text-sm font-bold">Tarifas que usa la cotización hoy</h4>
               <RateList rates={product.rates} />
-              <p className="mt-2 text-sm text-slate-600">{product.rates.some(rate => rate.test) && "Son precios de prueba, sin validez comercial. "}Lo que escribas aquí se guarda en tu borrador y no cambia estas tarifas.</p>
+              <p className="mt-2 text-sm text-slate-600">{product.rates.some(rate => rate.test) && "Son precios de prueba, sin validez comercial. "}Lo que escribas aquí no las cambia hasta que se publique.</p>
             </section>}
             {draft.prices.map((price, index) => {
               const city = field(`${index}-city`, "Ciudad", true, !!price.city && !cities.includes(price.city));
@@ -320,7 +320,7 @@ export function CatalogEditor({
                   </div>
                   <button type="button" className={styles.remove}
                     id={`catalog-remove-${index}`} aria-label={`Quitar tarifa ${number}`}
-                    title="Quitar tarifa del borrador" aria-expanded={removing === index}
+                    title="Quitar tarifa" aria-expanded={removing === index}
                     onClick={() => {
                       if (!price.city && !price.amount_cop && !price.valid_from && !price.valid_until)
                         return removePrice(index);
@@ -331,7 +331,7 @@ export function CatalogEditor({
                   </button>
                   {removing === index && (
                     <div className={styles.confirm} role="group" aria-label={`Quitar tarifa ${number}`}>
-                      <span>¿Quitar la tarifa {number} del borrador?</span>
+                      <span>¿Quitar la tarifa {number}?</span>
                       <Button id="catalog-cancel-removal" type="button" onClick={() => {
                         setRemoving(null);
                         focus(`remove-${index}`);
@@ -346,11 +346,11 @@ export function CatalogEditor({
 
           {cloud.conflicted && (
             <div role="alert" className={styles.alert}>
-              <strong>Hay dos versiones del borrador</strong>
-              <p>Elige cuál conservar. Archivaremos una copia local antes de continuar.</p>
+              <strong>Hay dos versiones de esta ficha</strong>
+              <p>Se cambió desde otro dispositivo. Elige con cuál seguir.</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button type="button" onClick={() => void cloud.resolve(true)}>Conservar mi edición</Button>
-                <Button type="button" onClick={() => void cloud.resolve(false)}>Recuperar la versión del servidor</Button>
+                <Button type="button" onClick={() => void cloud.resolve(true)}>Dejar lo de esta pantalla</Button>
+                <Button type="button" onClick={() => void cloud.resolve(false)}>Usar lo guardado</Button>
               </div>
             </div>
           )}
@@ -367,7 +367,7 @@ export function CatalogEditor({
             <Button type="button" disabled={cloud.saving} onClick={close}>Cerrar</Button>
             <Button type="submit" variant="primary" disabled={busy || cloud.conflicted || !cloud.dirty}>
               <FloppyDiskIcon aria-hidden size={18} />
-              {cloud.saving ? "Guardando…" : "Guardar borrador"}
+              {cloud.saving ? "Guardando…" : "Guardar"}
             </Button>
           </div>
         </footer>

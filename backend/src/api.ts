@@ -33,6 +33,7 @@ export type ApiDependencies = {
     get: (owner: string, room: string) => Promise<unknown>;
     save: (owner: string, room: string, input: unknown) => Promise<unknown>;
     upload: (owner: string, room: string, input: unknown) => Promise<unknown>;
+    progress: (filter: { owner: string }) => Promise<unknown>;
   };
   renders?: {
     list: (owner: string, room: string, isAdmin: boolean) => Promise<unknown>;
@@ -64,11 +65,13 @@ class ApiError extends Error {
   status: number;
   code: string;
   retryAfter?: number;
-  constructor(status: number, code: string, retryAfter?: number) {
+  issues?: unknown[];
+  constructor(status: number, code: string, retryAfter?: number, issues?: unknown[]) {
     super(code);
     this.status = status;
     this.code = code;
     this.retryAfter = retryAfter;
+    this.issues = issues;
   }
 }
 
@@ -355,10 +358,11 @@ export async function handleApi(
 
     if (path.length === 3 && path[0] === 'drafts') {
       if (!deps.privateDrafts) throw new ApiError(503, 'PRIVATE_DRAFTS_NOT_CONFIGURED');
-      if (!['catalog_product', 'image_plan'].includes(path[1]) || path[2].length > 100) {
+      if (!['catalog_product', 'image_plan', 'quotation_terms'].includes(path[1]) || path[2].length > 100) {
         throw new ApiError(400, 'INVALID_PRIVATE_DRAFT');
       }
       if (path[1] === 'image_plan') await ownedRow('project_visits', path[2]);
+      if (path[1] === 'quotation_terms') await ownedRow('projects', path[2]);
       try {
         return reply(
           request.method === 'GET'
@@ -374,6 +378,11 @@ export async function handleApi(
         }
         throw e;
       }
+    }
+
+    if (request.method === 'GET' && name === 'rooms/progress') {
+      if (!deps.rooms) throw new ApiError(503, 'ROOM_STORAGE_NOT_CONFIGURED');
+      return reply(await deps.rooms.progress({ owner: user.id }), 200, requestId);
     }
 
     if (path.length === 3 && path[0] === 'rooms' && ['configuration', 'photo-upload'].includes(path[2])) {
@@ -437,9 +446,9 @@ export async function handleApi(
         }
         throw new ApiError(404, 'ENDPOINT_NOT_FOUND');
       } catch (e) {
-        const error = e as { status?: number; code?: string };
+        const error = e as { status?: number; code?: string; issues?: unknown[] };
         if (error.status && [400, 404, 409, 422, 503].includes(error.status)) {
-          throw new ApiError(error.status, error.code ?? 'QUOTATION_NOT_CONFIGURED');
+          throw new ApiError(error.status, error.code ?? 'QUOTATION_NOT_CONFIGURED', undefined, error.issues);
         }
         throw e;
       }
@@ -624,6 +633,7 @@ export async function handleApi(
           code: e instanceof ApiError ? e.code : 'BACKEND_UNAVAILABLE',
           request_id: requestId,
           retryable: status === 503 || status === 429,
+          ...(e instanceof ApiError && e.issues?.length ? { issues: e.issues } : {}),
         },
       },
       status,

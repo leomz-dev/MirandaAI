@@ -87,6 +87,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
             get: (owner, room) => rooms.get(owner, room),
             save: (owner, room, input) => rooms.save(owner, room, input),
             upload: (owner, room, input) => rooms.upload(owner, room, input),
+            progress: (filter) => rooms.progress(filter),
           }
         : undefined,
       renders,

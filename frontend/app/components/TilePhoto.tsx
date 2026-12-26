@@ -50,6 +50,11 @@ function findSample(image: HTMLImageElement): Crop {
     width: spanX * .964 / width, height: spanY * .964 / height };
 }
 
+/** Pisos y enchapes: la foto se recorta a la muestra, porque muchas traen una pieza sobre fondo blanco. */
+export const isTile = ({ category, material }: { category?: string; material?: string }) =>
+  /\b(pisos?|pared(?:es)?|enchapes?|revestimientos?|baldosas?|azulejos?)\b/i.test(category ?? "")
+  || /^(cer[aá]mica|porcelanato|gres)$/i.test(material?.trim() ?? "");
+
 export function TilePhoto({ src, alt, onError }: { src: string; alt: string; onError: () => void }) {
   const [readable, setReadable] = useState(true);
   const [frame, setFrame] = useState<CSSProperties>();

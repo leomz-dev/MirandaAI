@@ -1,12 +1,14 @@
 "use client";
 import type { DirectoryProject as Project } from "../lib/teamDirectory";
 import { readVisitPosition } from "../lib/visit-position";
+import type { projectProgress } from "../lib/project-progress";
 import { dateLabel } from "../lib/types";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 export function DashboardPage({
   userId,
   projects,
+  progressOf,
   onCreate,
   onOpen,
   onProjects,
@@ -15,6 +17,7 @@ export function DashboardPage({
 }: {
   userId: string;
   projects: Project[];
+  progressOf: (project: Project) => ReturnType<typeof projectProgress>;
   onCreate: () => void;
   onOpen: (id: string) => void;
   onProjects: () => void;
@@ -31,7 +34,7 @@ export function DashboardPage({
     const room = project.visits.find(v => v.id === roomId) ?? project.visits[0];
     if (!room) return "Sin ambientes";
     const task = readVisitPosition(`visit-task:${userId}:${project.id}:${room.id}`);
-    const label = task === "visual" ? "Visualización" : task === "materials" ? "Materiales" : "Medidas";
+    const label = task === "visual" ? "Render" : task === "materials" ? "Materiales" : "Medidas";
     return `${room.space || room.name} · ${label}`;
   }
   return (
@@ -58,7 +61,7 @@ export function DashboardPage({
         {recent.map(p => <button key={p.id} className="home-visit" onClick={()=>onOpen(p.id)}>
           <Icon name="room"/>
           <span><strong>{p.name}</strong><small>{[p.client,p.city].filter(Boolean).join(" · ")}</small>
-          <small>{p.readOnly ? p.ownerLabel + " · Solo lectura" : roomContext(p)}</small></span>
+          <small>{p.readOnly ? p.ownerLabel + " · Solo lectura" : roomContext(p)}{p.visits.length > 0 && " · " + progressOf(p).label}</small></span>
           <span className="home-date">{p.executionDate ? "Ejecución prevista: " + dateLabel(p.executionDate) : "Fecha de ejecución pendiente"}</span>
           <Icon name="arrow" size={16}/>
         </button>)}
@@ -66,7 +69,7 @@ export function DashboardPage({
       <section className="home-shortcuts">
         <h2>Materiales y cotizaciones</h2>
         <button onClick={onCatalog}><Icon name="box"/><span><strong>Catálogo de materiales</strong><small>Busca por nombre, código o acabado.</small></span><Icon name="arrow" size={17}/></button>
-        <button onClick={onQuotes}><Icon name="file"/><span><strong>Cotizaciones</strong><small>Prepara una propuesta o busca una por folio.</small></span><Icon name="arrow" size={17}/></button>
+        <button onClick={onQuotes}><Icon name="file"/><span><strong>Cotizaciones</strong><small>Prepara una propuesta o busca una ya emitida.</small></span><Icon name="arrow" size={17}/></button>
       </section>
       </div>
       {projects.length > 0 && <dl className="home-counts">

@@ -1,13 +1,13 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { chosenFinishes } from "../../../backend/src/project-scope";
+import { chosenFinishes, selectionKey, shownWork } from "../../../backend/src/project-scope";
 import { roomTitle, type Visit } from "../lib/types";
 import { useCloudDraft } from "../lib/useCloudDraft";
 import { FormHeading, PhotoInput } from "./FormUI";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
-import { integrationMessages, integrationRequest } from "../lib/integration";
+import { errorCode, errorText, integrationMessages, integrationRequest } from "../lib/integration";
 import type { RoomState } from "./RoomConfigurator";
 
 type Reference = {
@@ -25,6 +25,8 @@ type Render = {
   url: string | null;
   photo_url: string | null;
   products: string[];
+  /** Lo que muestra, por referencia. Nulo en los primeros renders. */
+  work?: string | null;
   wall?: string | null;
   ceiling: string | null;
   instructions: string;
@@ -38,6 +40,11 @@ type Renders = {
 /** Los enlaces firmados duran una hora: se renuevan antes, y mientras tanto no cambian. */
 const LINK_MS = 45 * 60 * 1000;
 const usd = (value: number) => value.toLocaleString("es-CO", { style: "currency", currency: "USD" });
+/** Los primeros renders no guardaban la referencia: se comparan por zona y nombre, igual que en el servidor. */
+const sameNames = (a: string[], b: string[]) => {
+  const list = (items: string[]) => items.map((t) => t.replace(/\s+/g, " ").replace(/ ?: ?/, ":").trim().toLocaleLowerCase("es")).sort().join("|");
+  return list(a) === list(b);
+};
 const moment = (value: string) => new Date(value).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" });
 
 export function ImageStudio({
@@ -100,7 +107,7 @@ export function ImageStudio({
       setListError("");
       return items;
     } catch (e) {
-      setListError(e instanceof Error && e.name === "Error" ? e.message : "Sin conexión con el servidor. Volvemos a intentarlo en unos segundos.");
+      setListError(errorText(e, "Sin conexión. Volvemos a intentarlo en unos segundos."));
       return null;
     }
   }, [client, visit.id]);
@@ -135,8 +142,12 @@ export function ImageStudio({
   ];
   const photo = photos.find((p) => p.key === picked) ?? photos[0];
   const applied = [
-    ...(room?.selection.map((s) => ({ key: s.product_id, target: s.target, name: s.name || "Producto elegido" })) ?? []),
+    ...(room?.selection.map((s) => ({ key: selectionKey(s), target: s.target, name: [(s.name || "Producto elegido").trim(), s.finish].filter(Boolean).join(", ") })) ?? []),
     ...chosenFinishes(room),
+  ];
+  const names = [
+    ...(room?.selection.map((s) => `${s.target}: ${s.name ?? ""}`) ?? []),
+    ...chosenFinishes(room).map((f) => `${f.target}: ${f.name}`),
   ];
   const blocked = !saved ? "Esperando el guardado automático del ambiente."
     : !cloud.ready ? cloud.loading ? "Recuperando las fotos e indicaciones guardadas…" : "No se pudieron recuperar las fotos e indicaciones guardadas."
@@ -212,7 +223,7 @@ export function ImageStudio({
       }
       setMessage("");
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "No se pudo cargar la foto.");
+      setMessage(errorText(e, "No se pudo cargar la foto. Inténtalo de nuevo."));
     } finally {
       setBusy(false);
     }
@@ -234,10 +245,10 @@ export function ImageStudio({
       attempt.current = null;
       await refresh();
     } catch (e) {
-      const text = e instanceof Error && e.name === "Error" ? e.message : "";
+      const text = errorCode(e) === "OFFLINE" ? "" : errorText(e, "");
       const created = (await refresh())?.some((r) => !before.has(r.id));
       // El intento ya se conoce (o ya no se puede repetir): el próximo clic es una solicitud nueva.
-      if (created || text === integrationMessages.RENDER_REQUEST_CONFLICT) attempt.current = null;
+      if (created || errorCode(e) === "RENDER_REQUEST_CONFLICT") attempt.current = null;
       if (!created) setMessage(text || "Se perdió la conexión y el render no empezó. Vuelve a generarlo.");
     } finally {
       setStarting(false);
@@ -313,20 +324,19 @@ export function ImageStudio({
             </label>
           </div>
         </div>
-        {(cloud.dirty || (saved && !cloud.ready && !cloud.loading)) && (
+        {!cloud.conflicted && (cloud.failed || (saved && !cloud.ready && !cloud.loading)) && (
           <div className="status-note mt-4 flex flex-wrap items-center justify-between gap-2">
             <p role="status">{cloud.message}</p>
-            {!cloud.ready && !cloud.loading ? <Button onClick={cloud.reload}>Reintentar</Button>
-              : !cloud.saving && !cloud.conflicted && <Button onClick={() => void cloud.save()}>Guardar ahora</Button>}
+            <Button disabled={cloud.saving} onClick={() => cloud.ready ? void cloud.save() : cloud.reload()}>Reintentar</Button>
           </div>
         )}
         {message && <p role="alert" className="status-note mt-3">{message}</p>}
         {cloud.conflicted && (
           <div role="alert" className="mt-3 space-y-2 text-sm">
-            <p>Hay otra versión de las fotos e indicaciones guardada desde otro dispositivo. La tuya se conserva.</p>
+            <p>Las fotos o las indicaciones se cambiaron desde otro dispositivo.</p>
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => void cloud.resolve(true)}>Conservar la mía</Button>
-              <Button onClick={() => void cloud.resolve(false)}>Usar la guardada</Button>
+              <Button onClick={() => void cloud.resolve(true)}>Dejar lo de esta pantalla</Button>
+              <Button onClick={() => void cloud.resolve(false)}>Usar lo guardado</Button>
             </div>
           </div>
         )}
@@ -344,8 +354,11 @@ export function ImageStudio({
           <h3 className="form-subtitle"><Icon name="image" /> Renders de este ambiente</h3>
           {listError && <p role="alert" className="status-note mb-3">{listError}</p>}
           <ul className="render-list">
-            {renders.items.map((r) => (
-              <li key={r.id} aria-busy={r.status === "processing"}>
+            {renders.items.map((r) => {
+              const work = [...r.products, ...chosenFinishes(r).map((f) => `${f.target}: ${f.name}`)];
+              const chosen = room?.render_id === r.id;
+              const current = !!room && (r.work != null ? r.work === shownWork(room.selection, room) : sameNames(work, names));
+              return <li key={r.id} aria-busy={r.status === "processing"}>
                 <p className="render-meta">
                   <strong>{r.status === "processing" ? "Generando…" : r.status === "failed" ? "No se generó" : "Render"}</strong>
                   <span>{moment(r.created_at)}</span>
@@ -366,11 +379,21 @@ export function ImageStudio({
                   </div>
                 )}
                 <p className="form-help">
-                  {[...r.products, ...chosenFinishes(r).map((f) => `${f.target}: ${f.name}`)].join(" · ")}
+                  {work.join(" · ")}
                 </p>
-                {r.url && <a className="render-download" href={`${r.url}&download=render.jpg`}>Descargar render</a>}
-              </li>
-            ))}
+                {r.url && <div className="render-actions">
+                  {room && (current ? (
+                    <Button aria-pressed={chosen} disabled={room.pending} onClick={() => room.chooseRender(chosen ? null : r.id)}>
+                      <Icon name={chosen ? "check" : "image"} size={16} /> {chosen ? "Se muestra en la presentación" : "Usar en la presentación"}
+                    </Button>
+                  ) : <>
+                    <span className="form-help">Los acabados cambiaron después de este render{chosen ? ": ya no se le muestra al cliente" : ""}.</span>
+                    {chosen && <Button disabled={room.pending} onClick={() => room.chooseRender(null)}>Quitar de la presentación</Button>}
+                  </>)}
+                  <a className="render-download" href={`${r.url}&download=render.jpg`}>Descargar render</a>
+                </div>}
+              </li>;
+            })}
           </ul>
           <p className="form-help mt-3">Imagen de referencia creada con IA: los colores, medidas y detalles finales pueden variar.</p>
         </div>

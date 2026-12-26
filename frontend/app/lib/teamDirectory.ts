@@ -3,11 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readProject, readVisit, type Row } from "./drafts";
 import { integrationRequest } from "./integration";
-import type { Project } from "./types";
+import type { Project, Visit } from "./types";
 
 export type Owner = { owner_id: string; owner_email: string | null };
 export type DirectoryProject = Project & { ownerLabel?: string; ownerId?: string; readOnly?: boolean };
-type ProjectRow = Row & Owner & { visits: Row[] };
+type ProjectRow = Row & Owner & { visits: (Row & Pick<Visit, "choices">)[] };
 type Page<T> = { items: T[]; next_offset: number | null };
 
 export function ownerLabel(row: Owner) {
@@ -51,7 +51,7 @@ export function useTeamDirectory(client: SupabaseClient, userId: string, email: 
       .then(data => {
         if (controller.signal.aborted) return;
         setRows(data.map(row => ({
-          ...readProject(row, row.visits.map(readVisit)),
+          ...readProject(row, row.visits.map(v => ({ ...readVisit(v), choices: v.choices }))),
           ownerId: row.owner_id, ownerLabel: ownerLabel(row), readOnly: row.owner_id !== userId,
         })));
       })

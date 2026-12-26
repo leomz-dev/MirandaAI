@@ -1,4 +1,37 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { PricingIssue } from '../../../backend/src/quotations';
+export type { PricingIssue };
+/** Lleva el código del error: la pantalla decide por el código y no por las palabras del aviso. */
+export class IntegrationError extends Error {
+ code: string;
+ issues: PricingIssue[];
+ constructor(code: string, message: string, issues: PricingIssue[] = []) { super(message); this.code = code; this.issues = issues; }
+}
+export const errorCode = (e: unknown) => e instanceof IntegrationError ? e.code : '';
+/** El servidor respondió que no: repetir lo mismo no lo cambia. Sin conexión o con el servicio caído (también llega como NOT_CONFIGURED), sí. */
+export const isFinal = (code: string) => /CONFLICT$|^INVALID|^UNAUTHENTICATED$|NOT_FOUND$|REQUIRED$|REVOKED$/.test(code);
+export const OFFLINE = 'Sin conexión. Tus cambios siguen guardados en este dispositivo.';
+const SLOW = 'La conexión está muy lenta y no hubo respuesta. Tus cambios siguen guardados en este dispositivo.';
+/** Texto para el asesor. Los errores propios del navegador llegan en inglés y no le sirven. */
+export function errorText(e: unknown, fallback = 'No se pudo completar la operación. Inténtalo de nuevo.') {
+ if (e instanceof IntegrationError) return e.message;
+ if (e instanceof TypeError || (typeof navigator !== 'undefined' && !navigator.onLine)) return OFFLINE;
+ if (e instanceof DOMException) return ['TimeoutError','AbortError'].includes(e.name) ? SLOW : fallback;
+ return e instanceof Error && e.name === 'Error' && e.message ? e.message : fallback;
+}
+/** Operaciones que no dejan copia en el dispositivo: sin respuesta no se sabe si se hicieron. */
+export const outcomeText = (e: unknown, unknown: string) => errorCode(e) === 'OFFLINE' ? unknown : errorText(e, unknown);
+/** Qué falta para poner precio a un producto o acabado concreto. */
+const issueReasons: Record<string,string> = {
+ PRICE_NOT_FOUND:'sin precio para la ciudad y la fecha de ejecución',
+ PRICE_UNIT_MISMATCH:'la cantidad está en una unidad distinta a la de su precio',
+ PRODUCT_NOT_PUBLISHED:'ya no está en el catálogo',
+ PRODUCT_ID_MISMATCH:'cambió en el catálogo, hay que elegirlo de nuevo',
+ INVALID_SELECTION:'falta completar la cantidad o la zona',
+ MEASURES_REQUIRED:'faltan las medidas del ambiente',
+ AREA_PRICE_PENDING:'sin precio cerrado por metraje para la ciudad y la fecha de ejecución',
+};
+export const issueReason = (code: string) => issueReasons[code] ?? 'sin precio';
 export const integrationMessages: Record<string,string> = {
  ADMIN_NOT_CONFIGURED:'El servicio de administración no está configurado.',
  INVALID_INVITATION:'Revisa el correo y el rol de la persona.',
@@ -13,23 +46,23 @@ export const integrationMessages: Record<string,string> = {
  REMOVAL_PENDING:'El acceso ya está retirado. Vuelve al equipo y usa Reintentar para terminar la eliminación.',
  ADMIN_REQUIRED:'Solo un administrador puede realizar esta acción.',
  LAST_ADMINISTRATOR:'Debe permanecer al menos un administrador.',
- ADMIN_BACKEND_UNAVAILABLE:'No se pudo conectar con el servicio de administración.',
+ ADMIN_BACKEND_UNAVAILABLE:'No se pudo consultar la administración. Inténtalo de nuevo en unos minutos.',
  USER_NOT_FOUND:'La cuenta ya no está disponible. Actualiza la lista.',
- PRIVATE_DRAFTS_NOT_CONFIGURED:'No se pudo acceder al respaldo de Supabase. Tu edición local se conserva.',
- PRIVATE_DRAFT_REVISION_CONFLICT:'Otro dispositivo guardó una revisión diferente. Tu edición se conserva; compara antes de reemplazarla.',
- INVALID_PRIVATE_DRAFT:'Revisa el borrador y sus referencias. Tu edición sigue intacta.',
- ROOM_STORAGE_NOT_CONFIGURED:'La configuración persistente del ambiente espera habilitación de su esquema y almacenamiento. Tu preparación se conserva.',
- INVALID_ROOM_CONFIGURATION:'Revisa productos, cantidades y zona de aplicación. Las unidades requieren cantidades enteras.',
+ PRIVATE_DRAFTS_NOT_CONFIGURED:'No se pudo consultar lo guardado. Lo que escribiste sigue en este dispositivo.',
+ PRIVATE_DRAFT_REVISION_CONFLICT:'Se guardó una versión distinta desde otro dispositivo. La tuya se conserva: compara antes de reemplazarla.',
+ INVALID_PRIVATE_DRAFT:'Revisa los datos: hay alguno que no se puede guardar. Lo que escribiste sigue aquí.',
+ ROOM_STORAGE_NOT_CONFIGURED:'Por ahora no se pueden guardar los acabados del ambiente. Lo elegido sigue en este dispositivo.',
+ INVALID_ROOM_CONFIGURATION:'Revisa los productos: cantidades, unidades enteras y una sola vez cada producto por zona.',
  INVALID_ROOM_PHOTO:'La foto debe ser JPG o PNG, hasta 12 MB, y corresponder a este ambiente.',
- ROOM_REVISION_CONFLICT:'La configuración cambió en otra sesión. Conserva tu preparación y compara la versión guardada antes de reintentar.',
+ ROOM_REVISION_CONFLICT:'Este ambiente se cambió desde otra pestaña o dispositivo. Compara las dos versiones antes de seguir.',
  INVALID_CATALOG_EDIT:'Revisa la ficha y las tarifas: importe en pesos enteros, ciudad, fechas válidas y vigencias sin solaparse para la misma ciudad.',
- CATALOG_REVISION_CONFLICT:'Esta ficha fue modificada en otra pestaña. Conserva tus cambios y vuelve a consultar la ficha antes de guardarla.',
- CATALOG_NOT_APPROVED:'El catálogo sigue en staging. Todavía no hay referencias publicadas.',
+ CATALOG_REVISION_CONFLICT:'Esta ficha se cambió en otra pestaña. Tus cambios se conservan: consulta la ficha de nuevo antes de guardarla.',
+ CATALOG_NOT_APPROVED:'Todavía no hay productos publicados en el catálogo.',
  PRICES_NOT_APPROVED:'No hay tarifas aprobadas para consultar. No se usarán valores estimados.',
  EXECUTION_DATE_REQUIRED:'Guarda una fecha prevista de ejecución en el proyecto.',
- PRIVATE_STORAGE_NOT_CONFIGURED:'La carga privada de archivos aún no está habilitada. La imagen sigue únicamente en tu navegador.',
- RAG_INDEX_NOT_APPROVED:'La búsqueda de referencias IA espera imágenes verificadas e indexadas.',
- RENDER_NOT_CONFIGURED:'La generación con IA aún no está activada: falta la clave de OpenAI en el servidor.',
+ PRIVATE_STORAGE_NOT_CONFIGURED:'Por ahora no se pueden subir archivos. La imagen sigue solo en este dispositivo.',
+ RAG_INDEX_NOT_APPROVED:'La búsqueda de referencias con IA todavía no está disponible.',
+ RENDER_NOT_CONFIGURED:'La generación con IA aún no está activada. Pide a un administrador que la configure.',
  RENDER_NO_SELECTION:'Elige al menos un producto o un acabado de paredes o cielo raso antes de generar el render.',
  RENDER_IN_PROGRESS:'Ya se está generando un render de este ambiente. Espera a que termine.',
  RENDER_BUDGET_EXHAUSTED:'Se alcanzó el tope de gasto en renders. Un administrador puede ampliarlo.',
@@ -45,12 +78,12 @@ export const integrationMessages: Record<string,string> = {
  RENDER_PROVIDER_FAILED:'OpenAI no devolvió la imagen. Vuelve a intentarlo.',
  RENDER_TIMEOUT:'La generación tardó demasiado y se detuvo. Vuelve a intentarlo.',
  RENDER_FAILED:'No se pudo generar el render. Vuelve a intentarlo.',
- QUOTATION_NOT_CONFIGURED:'La cotización espera habilitación de tarifas, transporte y reglas de cálculo.',
+ QUOTATION_NOT_CONFIGURED:'No se pudo calcular la cotización. Inténtalo de nuevo en unos minutos.',
  INVALID_QUOTATION:'Revisa el proyecto, el descuento y el IVA antes de cotizar.',
  CITY_REQUIRED:'Guarda la ciudad del proyecto para resolver las tarifas.',
  UNAUTHENTICATED:'Vuelve a iniciar sesión para continuar.',
- BACKEND_UNAVAILABLE:'El servicio no está disponible. Conserva el borrador e intenta más tarde.',
- REVISION_CONFLICT:'La visita cambió. Guarda o resuelve su revisión antes de preparar la imagen.',
+ BACKEND_UNAVAILABLE:'El servicio no respondió. Tus cambios siguen guardados en este dispositivo; inténtalo de nuevo en unos minutos.',
+ REVISION_CONFLICT:'El ambiente cambió mientras lo editabas. Espera a que termine de guardarse e inténtalo de nuevo.',
  NO_SELECTION:'Elige al menos un producto o un acabado en los ambientes antes de cotizar.',
  CATALOG_NOT_PUBLISHED:'Aún no hay productos publicados para cotizar.',
  PRODUCT_NOT_PUBLISHED:'Una referencia elegida ya no está en el catálogo. Cámbiala antes de cotizar.',
@@ -62,14 +95,25 @@ export const integrationMessages: Record<string,string> = {
  MEASURES_REQUIRED:'Faltan las medidas del ambiente para calcular el estucado o el cielo raso.',
  TRANSPORT_NOT_FOUND:'No hay tarifa de transporte publicada para la ciudad y la fecha de ejecución.',
  AMBIGUOUS_TRANSPORT:'Hay más de una tarifa de transporte vigente para esa ciudad y fecha.',
+ QUOTATION_CHANGED:'Algo cambió mientras confirmabas y los valores se calcularon otra vez. Revísalos antes de emitir.',
  IDEMPOTENCY_KEY_REQUIRED:'No se pudo emitir la cotización. Intenta de nuevo.',
- IDEMPOTENCY_CONFLICT:'Esta emisión ya fue registrada con otro contenido. Recarga la cotización emitida.',
+ IDEMPOTENCY_CONFLICT:'Esta cotización ya se emitió con otros datos. Búscala en las cotizaciones emitidas.',
 };
 export async function integrationRequest<T>(client: SupabaseClient, path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string,string>): Promise<T> {
  const {data} = await client.auth.getSession();
- if (!data.session) throw new Error(integrationMessages.UNAUTHENTICATED);
- const result = await fetch(`/api/v1/${path}`, { method:body ? 'POST':'GET', headers:{Authorization:`Bearer ${data.session.access_token}`,...(body ? {'Content-Type':'application/json'}:{}),...(headers ?? {})}, ...(body ? {body:JSON.stringify(body)}:{}), signal:signal ?? AbortSignal.timeout(10000),cache:'no-store' });
- const response = await result.json();
- if (!result.ok) throw new Error(integrationMessages[response.error?.code] ?? 'No se pudo completar la solicitud. Tu borrador se conserva.');
+ if (!data.session) throw new IntegrationError('UNAUTHENTICATED', integrationMessages.UNAUTHENTICATED);
+ let result: Response;
+ try {
+  result = await fetch(`/api/v1/${path}`, { method:body ? 'POST':'GET', headers:{Authorization:`Bearer ${data.session.access_token}`,...(body ? {'Content-Type':'application/json'}:{}),...(headers ?? {})}, ...(body ? {body:JSON.stringify(body)}:{}), signal:signal ?? AbortSignal.timeout(10000),cache:'no-store' });
+ } catch (e) {
+  // Quien canceló la consulta espera su propio aviso; una caída de red, no.
+  if (e instanceof DOMException && e.name === 'AbortError') throw e;
+  throw new IntegrationError('OFFLINE', errorText(e, OFFLINE));
+ }
+ const response = await result.json().catch(() => null);
+ if (!result.ok || response === null) {
+  const code = response?.error?.code ?? 'BACKEND_UNAVAILABLE';
+  throw new IntegrationError(code, integrationMessages[code] ?? 'No se pudo completar la solicitud. Tus cambios se conservan.', response?.error?.issues);
+ }
  return response as T;
 }

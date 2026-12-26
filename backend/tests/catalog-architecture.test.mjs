@@ -194,6 +194,7 @@ test('roomService and privateDraftService accept canonical product UUIDs', async
     expected_project_revision: 1,
     selection: [{ product_id: canonicalProductId, quantity: '4.5', unit: 'm2', target: 'piso' }],
     photo_key: null,
+    render_id: null,
   };
   assert.equal(validRoomConfiguration(canonicalDraft), true);
 

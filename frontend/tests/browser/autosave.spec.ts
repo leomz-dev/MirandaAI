@@ -199,16 +199,16 @@ test("newest backup, autosave while typing, CAS pause, room configuration and im
   visit.width = "8";
   await width.fill("7");
   await expect(
-    page.getByRole("heading", { name: "Comparar conflicto antes de guardar" }),
+    page.getByRole("heading", { name: "El ambiente «Ambiente 1» del proyecto «Auto project» se cambió desde otro dispositivo" }),
   ).toBeVisible();
   await expect(width).toHaveValue("7");
   await page
-    .getByRole("button", { name: "Conservar mi edición sobre esta revisión" })
+    .getByRole("button", { name: "Dejar lo de esta pantalla" })
     .click();
   await expect.poll(() => visit.width).toBe("7");
   await page.getByRole("button",{name:"Foto y materiales",exact:true}).click();
   const room = page.getByRole("region", {
-    name: "Configuración persistente del ambiente",
+    name: "Acabados de Cocina",
   });
   await room
     .getByRole("button", { name: "Buscar referencias", exact: true })

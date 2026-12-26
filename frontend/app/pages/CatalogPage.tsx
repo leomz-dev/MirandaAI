@@ -2,7 +2,7 @@
 import { categoryOptions } from "../../../backend/src/catalog-taxonomy";
 import { useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { integrationRequest } from "../lib/integration";
+import { errorText, integrationRequest, outcomeText } from "../lib/integration";
 import {
   CatalogEditor,
   type EditableProduct,
@@ -105,7 +105,7 @@ export function CatalogPage({
       setCandidates(old => offset ? [...old, ...result.items] : result.items);
       setCandidatesNext(result.next_offset);
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "No se pudieron cargar los borradores.");
+      setMessage(errorText(e, "No se pudieron cargar los productos por publicar."));
     }
   }
   async function publish(candidate: PublicationCandidate) {
@@ -120,7 +120,7 @@ export function CatalogPage({
       await loadCandidates(0);
       await search(0);
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "No se pudo publicar el producto.");
+      setMessage(outcomeText(e, "No se pudo confirmar la publicación. Actualiza la lista antes de volver a intentarlo."));
     } finally { setBusy(false); }
   }
   async function search(offset = 0) {
@@ -155,9 +155,7 @@ export function CatalogPage({
     } catch (e) {
       if (seq === sequence.current) {
         setFailed(true);
-        setMessage(
-          e instanceof Error ? e.message : "No se pudo cargar el catálogo.",
-        );
+        setMessage(errorText(e, "No se pudo cargar el catálogo."));
       }
     } finally {
       if (seq === sequence.current) setBusy(false);
@@ -199,7 +197,7 @@ export function CatalogPage({
       </div>
       <p className="mt-6 rounded-lg bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
         {mode === "manage"
-          ? "Las fichas y tarifas se guardan automáticamente en tu respaldo privado de Supabase. No se publican ni se comparten con otras cuentas."
+          ? "Lo que edites se guarda solo y es privado: no cambia el catálogo ni las cotizaciones hasta publicarse."
           : catalogMode === "published"
             ? "Catálogo oficial publicado. Los precios vigentes dependen de la ciudad y la fecha prevista de ejecución del proyecto."
             : "Catálogo en revisión. El precio de cada referencia depende de la ciudad y la fecha de ejecución. Los precios de prueba no tienen validez comercial."}
@@ -207,14 +205,14 @@ export function CatalogPage({
       {mode === "manage" && isAdmin && (
         <section className="surface mt-5 p-5" aria-label="Publicación administrativa">
           <h2 className="text-lg font-semibold">Pendientes de publicación</h2>
-          <p className="mt-1 text-sm text-slate-600">Solo se publican productos canónicos en borrador, con imagen aprobada y tarifas verificadas.</p>
-          {candidates.length === 0 && <p className="mt-3 text-sm">No hay borradores canónicos pendientes.</p>}
+          <p className="mt-1 text-sm text-slate-600">Solo se publican productos con foto aprobada y tarifas verificadas.</p>
+          {candidates.length === 0 && <p className="mt-3 text-sm">No hay productos pendientes.</p>}
           <ul className="mt-3 space-y-3">
             {candidates.map(candidate => (
               <li key={`${candidate.owner_id}:${candidate.product_id}`} className="rounded-lg border p-3 text-sm">
                 <p className="font-semibold">{candidate.sku} · {candidate.draft.name}</p>
                 <p className="text-slate-600">{candidate.draft.category} · {candidate.unit} · {candidate.draft.prices?.length ?? 0} tarifas · {candidate.approved_image_count} imágenes aprobadas</p>
-                <p className="text-xs text-slate-500">Borrador revisión {candidate.revision}</p>
+                <p className="text-xs text-slate-500">Versión {candidate.revision}</p>
                 <Button className="mt-2" disabled={busy || candidate.approved_image_count < 1 || !candidate.draft.prices?.length}
                   onClick={() => void publish(candidate)}>Publicar producto y tarifas</Button>
               </li>
@@ -302,7 +300,7 @@ export function CatalogPage({
           {busy
             ? "Cargando referencias…"
             : total !== null
-              ? `${total} resultados · ${items.length} visibles`
+              ? `${total} ${total === 1 ? "resultado" : `resultados · ${items.length} visibles`}`
               : `${items.length} referencias visibles`}
         </p>
         <button
@@ -425,7 +423,7 @@ export function CatalogPage({
             );
             setEditing(null);
             setMessage(
-              "Ficha y precios sincronizados en tu respaldo privado de Supabase.",
+              "Ficha y precios guardados. Son privados hasta publicarse.",
             );
           }}
         />

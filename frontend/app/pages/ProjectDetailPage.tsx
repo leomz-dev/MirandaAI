@@ -1,12 +1,15 @@
 "use client";
 
-import { measureStatus, readVisitPosition, rememberVisitPosition } from "../lib/visit-position";
-import { useEffect, useState, type ReactNode } from "react";
+import { readVisitPosition, rememberVisitPosition } from "../lib/visit-position";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Project, Visit } from "../lib/types";
-import { dateLabel, roomSelection, spaces } from "../lib/types";
+import { dateLabel, roomSelection, roomTitles, spaces } from "../lib/types";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { roomAreas } from "../lib/room-areas";
+import { byArea, type ChoicesOf } from "../lib/project-progress";
+import { roomChoices, roomProgress, type RoomChoices } from "../../../backend/src/room-progress";
+import { DecimalInput } from "../components/DecimalInput";
 import { FormHeading } from "../components/FormUI";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
@@ -32,6 +35,10 @@ type Props = {
   isAdmin: boolean;
   onSelectVisit: (id: string) => void;
   onUpdateVisit: (patch: Partial<Visit>) => void;
+  onUpdateProject: (patch: Partial<Project>) => void;
+  /** Lo elegido en cada ambiente, y el aviso de que cambió. */
+  choicesOf: ChoicesOf;
+  onProgress: (visitId: string, choices: RoomChoices) => void;
   projectEditor: ReactNode;
   persistence: ReactNode;
 };
@@ -53,6 +60,9 @@ export function ProjectDetailPage({
   isAdmin,
   onSelectVisit,
   onUpdateVisit,
+  onUpdateProject,
+  choicesOf,
+  onProgress,
   projectEditor,
   persistence,
 }: Props) {
@@ -65,12 +75,44 @@ export function ProjectDetailPage({
   const builderUnit = builderCatalog?.units.find(u => u.id === project.builderUnitId);
   // Obra gris con metraje: los ambientes son las zonas del plano y no se miden.
   // No depende de que cargue el catálogo de constructoras, para no mostrar medidas un instante.
-  const planned = project.projectType === "obra_gris" && !!project.builderUnitId;
+  const planned = byArea(project);
   const { zones, failed: zonesFailed, reload: reloadZones } = usePlanZones(planned ? project.builderUnitId : null);
   const [editingZones, setEditingZones] = useState(false);
   const [saves, setSaves] = useState(0);
   const zoneLabels = (zones?.length ? zones : zonePresets).map(z => z.label.toLowerCase());
   const visitFor = (label: string) => project.visits.find(v => v.name.trim().toLowerCase() === label.toLowerCase());
+  const titles = roomTitles(project.visits);
+  const progressOf = (item?: Visit) => roomProgress(item ?? {}, item ? choicesOf(item) : roomChoices(null), planned);
+  // Al elegir un ambiente, la pantalla baja hasta él: queda debajo del plano o de la lista.
+  const [target, setTarget] = useState({ id: "", turn: 0 });
+  const reveal = (id: string) => setTarget(old => ({ id, turn: old.turn + 1 }));
+  useEffect(() => {
+    if (!target.turn) return;
+    let frame = requestAnimationFrame(() => {
+      // Un cuadro después: al volver de la cotización la página también se coloca en el encabezado.
+      frame = requestAnimationFrame(() => {
+        const element = document.getElementById(target.id);
+        element?.focus({ preventScroll: true });
+        element?.scrollIntoView({ block: "start" });
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target]);
+  const openRoom = (id: string) => { onSelectVisit(id); reveal("room-workspace"); };
+  const openZone = (zone: { label: string; space: string }) => { onOpenZone(zone); reveal("room-workspace"); };
+  /** El ambiente sin terminar que sigue al actual, en el orden del plano o de la lista. */
+  function nextRoom(current: Visit) {
+    // Sin zonas marcadas no se sabe qué áreas tiene el apartamento: solo cuentan las ya abiertas.
+    const marked = planned && zones?.length ? zones : [];
+    const listed = marked.length ? otherVisits : project.visits;
+    const steps = [
+      ...marked.map(zone => ({ visit: visitFor(zone.label), label: zone.label, go: () => openZone(zone) })),
+      ...listed.map(item => ({ visit: item as Visit | undefined, label: titles.get(item.id) ?? item.name, go: () => openRoom(item.id) })),
+    ];
+    const at = steps.findIndex(step => step.visit?.id === current.id);
+    return [...steps.slice(at + 1), ...steps.slice(0, Math.max(at, 0))]
+      .find(step => ["empty", "started"].includes(progressOf(step.visit).state));
+  }
   const otherVisits = planned ? project.visits.filter(v => !zoneLabels.includes(v.name.trim().toLowerCase())) : project.visits;
   return (
     <div className="project-workspace mx-auto max-w-6xl space-y-5 px-4 py-5 md:px-8">
@@ -120,21 +162,21 @@ export function ProjectDetailPage({
         </button>
       </nav>
       <section hidden={quoteOpen} aria-label="Visita y ambientes">
-        {planned && <section aria-labelledby="builder-plan-heading" className="builder-plan-section mb-4">
+        {planned && <section id="project-plan" tabIndex={-1} aria-labelledby="builder-plan-heading" className="builder-plan-section mb-4">
           <h2 id="builder-plan-heading" className="text-xl font-bold">Plano del apartamento</h2>
-          <p className="text-sm text-slate-700">Elige un área en el plano para configurarla. Muros, pintura, piso y cielo raso se cotizan con el precio cerrado del metraje{builderUnit ? " " + areaLabel(builderUnit.area_m2) : ""}: aquí solo se eligen acabados y productos.</p>
+          <p className="text-sm text-slate-700">Toca un área del plano para elegir sus acabados. Piso, muros, pintura y cielo raso ya están en el precio por metraje{builderUnit ? " de " + areaLabel(builderUnit.area_m2) : ""}; muebles, griferías, luminarias y mesones se cotizan aparte.</p>
           {!builderUnit ? <p className="builder-plan-empty" aria-live="polite">Cargando plano…</p> : editingZones && zones ? (
             <PlanZoneEditor unit={builderUnit} projectName={builderProjectName} zones={zones}
               onCancel={() => setEditingZones(false)} onSaved={() => { setEditingZones(false); reloadZones(); }} />
           ) : (
             <PlanCanvas unit={builderUnit} projectName={builderProjectName} zones={zones} failed={zonesFailed}
-              active={visit?.name} configured={label => !!visitFor(label)} onSelect={onOpenZone}
+              active={visit?.name} progressOf={label => progressOf(visitFor(label))} onSelect={openZone}
               onEdit={isAdmin && builderUnit.plan_path && zones ? () => setEditingZones(true) : undefined} />
           )}
         </section>}
-        {(!planned || otherVisits.length > 0) && <><div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        {(!planned || otherVisits.length > 0) && <><div id="project-rooms" tabIndex={-1} className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xl font-bold">{planned ? "Otros ambientes guardados" : "Ambientes del proyecto"}</h2>
-          {!planned && <Button onClick={onAddVisit}>
+          {!planned && <Button onClick={() => { onAddVisit(); reveal("room-workspace"); }}>
             <Icon name="plus" size={16} />
             Añadir ambiente
           </Button>}
@@ -148,11 +190,11 @@ export function ProjectDetailPage({
             <button
               key={item.id}
               aria-pressed={visit?.id === item.id}
-              onClick={() => onSelectVisit(item.id)}
+              onClick={() => openRoom(item.id)}
               className="visit-room-card"
             >
               <Icon name="room"/>
-              <span><strong>{item.space || item.name}</strong><small>{item.space ? item.name + " · " : ""}{planned ? "Sin zona en el plano" : measureStatus(item)}</small></span>
+              <span><strong>{item.space || item.name}</strong><small>{item.space && item.space !== item.name ? item.name + " · " : ""}{progressOf(item).label}</small></span>
             </button>
           ))}
         </div></>}
@@ -166,18 +208,24 @@ export function ProjectDetailPage({
             visit={visit}
             onUpdateVisit={onUpdateVisit}
             onQuote={() => onSectionChange(true)}
+            next={nextRoom(visit)}
+            onProgress={onProgress}
             onSaved={() => setSaves(n => n + 1)}
             fixed={planned}
           />
         ) : (
           <p className="mt-4 text-sm">
-            {planned ? "Elige un área del plano para elegir sus acabados y productos." :
+            {planned ? "Toca un área del plano para empezar." :
               "Añade el primer ambiente para registrar sus medidas, foto y materiales."}
           </p>
         )}
       </section>
       <div hidden={!quoteOpen}>
-        <QuotationStudio key={project.id} client={client} project={project} visible={quoteOpen} saves={saves} area={builderUnit ? areaLabel(builderUnit.area_m2) : undefined} onRoom={id => { onSectionChange(false); onSelectVisit(id); }} />
+        <QuotationStudio key={project.id} client={client} userId={userId} project={project} visible={quoteOpen} saves={saves}
+          area={builderUnit ? areaLabel(builderUnit.area_m2) : undefined}
+          onRoom={id => { onSectionChange(false); openRoom(id); }}
+          onRooms={() => { onSectionChange(false); reveal(planned ? "project-plan" : "project-rooms"); }}
+          onExecutionDate={executionDate => onUpdateProject({ executionDate })} />
       </div>
     </div>
   );
@@ -190,10 +238,13 @@ function RoomWorkspace({
   visit,
   onUpdateVisit,
   onQuote,
+  next,
   onSaved,
+  onProgress,
   fixed,
-}: Pick<Props, "client" | "userId" | "project" | "onUpdateVisit"> & {
+}: Pick<Props, "client" | "userId" | "project" | "onUpdateVisit" | "onProgress"> & {
   visit: Visit;
+  next?: { label: string; go: () => void };
   onQuote: () => void;
   onSaved: () => void;
   /** Obra gris con metraje: sin paso de medidas, el precio sale del metraje. */
@@ -210,10 +261,11 @@ function RoomWorkspace({
     selectTool(next);
   }
   const [room, setRoom] = useState<RoomState | null>(null);
+  const report = useRef((choices: RoomChoices) => onProgress(visit.id, choices)).current;
   const areas = roomAreas(visit);
   const tool = fixed && selected === "measures" ? "materials" : selected;
   return (
-    <div className="mt-5">
+    <div id="room-workspace" tabIndex={-1} className="room-workspace mt-5">
       <div
         role="group"
         aria-label="Tareas del ambiente"
@@ -267,10 +319,10 @@ function RoomWorkspace({
                   <label key={key} className="form-field">
                     {label}
                     <span className="form-affix">
-                      <input type="number" inputMode="decimal" min="0.01" step="0.01"
+                      <DecimalInput
                         aria-invalid={invalid} aria-describedby={invalid ? `measure-${key}` : undefined}
                         placeholder="0,00" value={visit[key]}
-                        onChange={e => onUpdateVisit({ [key]: e.target.value })}
+                        onChange={value => onUpdateVisit({ [key]: value })}
                         aria-label={`${label} del espacio en metros`} />
                       <span aria-hidden>m</span>
                     </span>
@@ -321,9 +373,11 @@ function RoomWorkspace({
           userId={userId}
           project={project}
           visit={visit}
+          next={next}
           onQuote={onQuote}
           onState={setRoom}
           onSaved={onSaved}
+          onProgress={report}
         />
       </div>
       <div hidden={tool !== "visual"}>

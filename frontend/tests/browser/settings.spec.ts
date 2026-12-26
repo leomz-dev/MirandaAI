@@ -55,6 +55,7 @@ async function settings(page: Page, failStatus = false, failRemoval = false) {
       return route.fulfill({json:{drafts:true,room_photos:true,quotations:true,catalog_review:true,
         visual_search:false,render_jobs:false}});
     }
+    if (path.endsWith("/rooms/progress")) return route.fulfill({json:{}});
     if (path.endsWith("/admin/workspace/projects")) return route.fulfill({json:{items:[],next_offset:null}});
     throw new Error("Unexpected request "+path);
   });

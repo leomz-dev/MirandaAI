@@ -3,8 +3,11 @@ import { useCallback, useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { roomTitles, type Project } from "./types";
 import { integrationRequest } from "./integration";
+import { isTile } from "../components/TilePhoto";
 import { ceilingLabel, chosenFinishes, wallLabel } from "../../../backend/src/project-scope";
-import type { QuotationSnapshot } from "../components/QuotationDocument";
+import { lineSurface } from "../../../backend/src/general-prices";
+import { roomChoices, type RoomChoices } from "../../../backend/src/room-progress";
+import type { QuotationSnapshot } from "../../../backend/src/quotations";
 
 export type ProposalItem = {
   product_id: string;
@@ -13,13 +16,22 @@ export type ProposalItem = {
   target: string;
   quantity: string;
   image: string | null;
+  /** La foto es una muestra de piso o enchape: se recorta igual que en el catálogo. */
+  tile: boolean;
   detail: string;
+  /** Piso, enchape o pintura: en Obra gris lo cubre el precio por metraje. */
+  covered: boolean;
 };
 export type ProposalRoom = {
   id: string;
   name: string;
   space: string;
   photo: string | null;
+  /** Render elegido para el cliente. Nulo si no hay o si los acabados cambiaron después. */
+  render: string | null;
+  /** Se eligió un render, pero los acabados cambiaron después: ya no se muestra. */
+  outdated: boolean;
+  choices: RoomChoices;
   wall: string;
   ceiling: string;
   /** Estucado y cielo raso elegidos: no son productos y se cobran por m² o por metraje. */
@@ -34,9 +46,12 @@ type Selection = { product_id: string; sku: string; name: string; target: string
 type Configuration = {
   record: { snapshot: { selection?: Selection[]; finishes?: { wall?: string | null; ceiling?: string | null } } } | null;
   photo_url: string | null;
+  render_url?: string;
+  render_outdated?: boolean;
 };
-type CatalogItem = { id: string; sku: string; material?: string; finish?: string; dimensions?: string; review_required?: boolean; images?: { url: string | null; ambiguous?: boolean }[] };
+type CatalogItem = { id: string; sku: string; category?: string; material?: string; finish?: string; dimensions?: string; review_required?: boolean; images?: { url: string | null; ambiguous?: boolean }[] };
 
+const none: string[] = [];
 // Las fotos firmadas del catálogo duran 10 minutos: se reutilizan menos tiempo y se piden de nuevo al reabrir.
 const PHOTO_MS = 5 * 60 * 1000;
 const products = new Map<string, { at: number; item: Promise<CatalogItem | null> }>();
@@ -62,13 +77,16 @@ function productFor(client: SupabaseClient, line: Selection) {
  */
 export function useProposalRooms(client: SupabaseClient, project: Project, visible: boolean, saves: number) {
   const [rooms, setRooms] = useState<ProposalRoom[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string[]>([]);
   const [attempt, setAttempt] = useState(0);
   const saved = project.visits.filter(v => v.revision);
+  /** Lectura a la que corresponden los `rooms`: mientras no sea la actual, son los de antes. */
+  const [loaded, setLoaded] = useState("");
   const signature = saved.map(v => `${v.id}:${v.revision}:${v.name}:${v.space}`).join("|");
+  const wanted = `${signature}~${attempt}~${saves}`;
   useEffect(() => {
     let active = true;
-    if (!signature || !visible) return;
+    if (!signature || !visible) return setLoaded("");
     const titles = roomTitles(project.visits);
     void (async () => {
       const results = await Promise.allSettled(saved.map(async visit => {
@@ -78,17 +96,18 @@ export function useProposalRooms(client: SupabaseClient, project: Project, visib
           const product = await productFor(client, line);
           // Una foto sin confirmar no se le muestra al cliente.
           const image = product?.images?.find(i => i.url && !i.ambiguous)?.url ?? null;
-          const detail = [product?.material, product?.finish, product?.dimensions].filter(Boolean).join(", ");
+          const detail = [product?.material, product?.finish, product?.dimensions].filter(Boolean).join(" · ");
           return {
             product_id: line.product_id, sku: line.sku, name: line.name || line.sku,
             target: line.target, quantity: line.quantity,
-            image,
+            image, tile: isTile(product ?? {}), covered: !!lineSurface(product?.category, line),
             // La misma foto ilustra varios colores del catálogo.
             detail: image && product?.review_required ? `${detail}. La foto muestra el diseño, no el color` : detail,
           };
         }));
         return {
           id: visit.id, name: titles.get(visit.id)!, space: visit.space, photo: config.photo_url,
+          render: config.render_url ?? null, outdated: !!config.render_outdated, choices: roomChoices(config.record?.snapshot),
           wall: wallLabel(config.record?.snapshot.finishes?.wall),
           ceiling: ceilingLabel(config.record?.snapshot.finishes?.ceiling),
           finishes: chosenFinishes(config.record?.snapshot.finishes).map(f => f.key), items,
@@ -96,14 +115,15 @@ export function useProposalRooms(client: SupabaseClient, project: Project, visib
       }));
       if (!active) return;
       setRooms(results.flatMap(r => r.status === "fulfilled" ? [r.value] : []));
-      setFailed(results.some(r => r.status === "rejected"));
+      setFailed(saved.filter((_, i) => results[i].status === "rejected").map(v => v.id));
+      setLoaded(wanted);
     })();
     return () => { active = false; };
     // La firma resume los ambientes guardados; `saved` cambia de identidad en cada render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, signature, attempt, visible, saves]);
   const reload = useCallback(() => setAttempt(n => n + 1), []);
-  return { rooms: signature ? rooms : [], signature, failed: !!signature && failed, reload };
+  return { rooms: signature ? rooms : [], fresh: !signature || loaded === wanted, signature, failed: signature ? failed : none, reload };
 }
 
 /**

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { DirectoryProject } from "../lib/teamDirectory";
 import { OwnerFilter } from "../components/OwnerFilter";
-import { measureStatus } from "../lib/visit-position";
+import type { projectProgress } from "../lib/project-progress";
 import { SearchField } from "../components/FormUI";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
@@ -13,6 +13,8 @@ export function ProjectsPage({
   team,
   query,
   setQuery,
+  progressOf,
+  more,
   onCreate,
   onOpen,
 }: {
@@ -20,6 +22,9 @@ export function ProjectsPage({
   team: boolean;
   query: string;
   setQuery: (value: string) => void;
+  progressOf: (project: DirectoryProject) => ReturnType<typeof projectProgress>;
+  /** Quedan proyectos por traer. */
+  more?: { busy: boolean; load: () => void };
   onCreate: () => void;
   onOpen: (id: string) => void;
 }) {
@@ -51,15 +56,14 @@ export function ProjectsPage({
         </span>
       </div>
       <section className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <div className="project-columns" aria-hidden="true"><span>Proyecto y cliente</span><span>Medición de ambientes</span><span>Última actividad</span><span/></div>
+        <div className="project-columns" aria-hidden="true"><span>Proyecto y cliente</span><span>Avance</span><span>Última actividad</span><span/></div>
         {visible.length ? (
           [...visible].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(project => {
-            const count = project.visits.filter(v=>measureStatus(v)==="Medidas completas").length;
-            const total = project.visits.length;
+            const { ready, total, pending, label } = progressOf(project);
             return <button key={project.id} onClick={()=>onOpen(project.id)} className="project-line">
               <span className="project-identity"><Icon name="grid" size={22}/><span><strong>{project.name}</strong><small>{project.client} · {project.city || "Ciudad pendiente"}</small>{project.ownerLabel && <small>{project.ownerLabel}</small>}</span></span>
-              <span className="project-progress"><span>{total ? `${count} de ${total} con medidas` : "Sin ambientes"}</span>
-                {total > 0 && <progress aria-label="Ambientes con medidas" value={count} max={total}/>}</span>
+              <span className="project-progress"><span>{label}</span>
+                {total > 0 && !pending && <progress aria-label="Ambientes listos" value={ready} max={total}/>}</span>
               <time dateTime={project.updatedAt}>{project.updatedAt ? new Date(project.updatedAt).toLocaleDateString("es-CO",{day:"numeric",month:"short",year:"numeric"}) : "Sin fecha"}</time>
               <span className="project-resume">{project.readOnly ? "Ver proyecto" : "Continuar visita"} <Icon name="arrow" size={16}/></span>
             </button>;
@@ -86,6 +90,7 @@ export function ProjectsPage({
           </div>
         )}
       </section>
+      {more && <div className="mt-4 text-center"><Button disabled={more.busy} onClick={more.load}>{more.busy ? "Cargando…" : "Ver más proyectos"}</Button></div>}
     </div>
   );
 }

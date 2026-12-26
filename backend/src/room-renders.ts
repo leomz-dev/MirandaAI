@@ -3,7 +3,7 @@ import { uuid } from './domain.ts';
 import { isAllowedSupabaseOrigin } from './config.ts';
 import { sanitizeImage } from './image-processing.ts';
 import { RoomError, type RoomSelection } from './room-configuration.ts';
-import { chosenFinishes, normalizeFinishes, type CeilingOption, type RoomFinishes } from './project-scope.ts';
+import { chosenFinishes, normalizeFinishes, shownWork, type CeilingOption, type RoomFinishes } from './project-scope.ts';
 import {
   RenderProviderError, renderSize, usageCostMicros,
   type EditImage, type ImageUsage, type RenderProvider,
@@ -12,6 +12,8 @@ import {
 export type RenderRequest = { photo_key: string; configuration_revision: number; instructions: string };
 type SavedSelection = RoomSelection & { sku?: string; name?: string };
 export type RenderProduct = {
+  /** Referencia exacta: dos acabados del mismo modelo se llaman igual. */
+  product_id?: string;
   name: string;
   target: string;
   /** Unidades cuando el producto se cuenta; los metros cuadrados no describen la imagen. */
@@ -173,6 +175,7 @@ export function roomRenderService(options: RoomRenderOptions) {
         ? [['Material', d.Material], ['Finish', d.Acabado_Color], ['Size in cm', d.Medidas_cm], ['Look', d.Descripcion_Visual_IA]]
         : [['Category', p?.category], ['Material', p?.material], ['Finish', p?.finish], ['Size', p?.dimensions], ['Description', p?.description]];
       return {
+        product_id: s.product_id,
         name: s.name || text(d?.Nombre_Comercial),
         target: s.target,
         units: s.unit === 'unit' ? Number(s.quantity) : null,
@@ -273,6 +276,8 @@ export function roomRenderService(options: RoomRenderOptions) {
             url: renders.get(r.storage_key) ?? null,
             photo_url: photos.get(r.request.photo_key) ?? null,
             products: (r.request.products ?? []).map((p: any) => `${p.target}: ${p.name}`),
+            // Nulo en los primeros renders, que no guardaban la referencia de cada producto.
+            work: (r.request.products ?? []).every((p: any) => p.product_id) ? shownWork(r.request.products ?? [], r.request.finishes) : null,
             wall: r.request.finishes?.wall ?? null,
             ceiling: r.request.finishes?.ceiling ?? null,
             instructions: r.request.instructions ?? '',

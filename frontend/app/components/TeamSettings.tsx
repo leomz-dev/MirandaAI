@@ -6,7 +6,7 @@ import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { EnvelopeSimpleIcon } from "@phosphor-icons/react/dist/csr/EnvelopeSimple";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
-import { integrationRequest } from "../lib/integration";
+import { integrationRequest, outcomeText } from "../lib/integration";
 import type { WorkspaceRole as Role } from "../../../backend/src/access";
 import { Dialog } from "./Dialog";
 import { EmailField, FormHeading, SearchField } from "./FormUI";
@@ -170,8 +170,7 @@ function RemoveDialog({ client, member, onClose, onRefresh, onRemoved }: {
       if (result.status !== "removed") throw new Error("No se pudo confirmar la eliminación. Actualiza el equipo.");
       onRemoved();
     } catch (e) {
-      setError(e instanceof Error && e.name === "Error" ? e.message :
-        "No se pudo confirmar la operación. Comprueba la lista antes de volver a intentarlo.");
+      setError(outcomeText(e, "No se pudo confirmar la operación. Comprueba la lista antes de volver a intentarlo."));
       setBusy(false);
       onRefresh();
     }
@@ -230,7 +229,7 @@ function RoleDialog({ client, change: { member, next }, self, onClose, onSaved }
       await integrationRequest(client, "admin/users/role", { user_id: member.id, role: next }, AbortSignal.timeout(50000));
       onSaved();
     } catch (e) {
-      setError(e instanceof Error && e.name === "Error" ? e.message : "No se pudo confirmar el cambio. Actualiza el equipo.");
+      setError(outcomeText(e, "No se pudo confirmar el cambio. Actualiza el equipo."));
       setBusy(false);
     }
   }
@@ -289,8 +288,7 @@ export function InviteDialog({ client, member, onClose, onCreated }: {
       }
       onCreated((result.token ? "Enlace generado para " : "Invitación enviada a ") + email.trim() + " · " + roleNames[result.role]);
     } catch (err) {
-      setError(err instanceof Error && err.name === "Error" ? err.message :
-        "No pudimos confirmar el alta. Actualiza el equipo antes de volver a intentarlo.");
+      setError(outcomeText(err, "No pudimos confirmar el alta. Actualiza el equipo antes de volver a intentarlo."));
     } finally { setBusy(false); }
   }
 

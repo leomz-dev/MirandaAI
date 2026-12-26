@@ -21,28 +21,33 @@ import {
 import { draftApi } from "./supabase";
 
 export const errorMessage = (error: unknown) => {
-  const status =
-    error instanceof DraftError ? error.status : "network_or_schema_error";
+  const status = error instanceof DraftError ? error.status : "offline";
   return (
     (
       {
         schema_not_ready:
-          "El esquema de desarrollo no está listo: faltan tablas, columnas o funciones de borrador. Tu edición se conserva localmente. Verifica las migraciones antes de reintentar.",
+          "Por ahora no se puede guardar. Tus cambios siguen en este dispositivo; avisa a un administrador.",
         revision_conflict:
-          "Conflicto de revisión. Tu edición sigue intacta. Compara con el servidor antes de resolver.",
+          "Otro dispositivo cambió este proyecto. Tus cambios siguen aquí: elige con cuál versión seguir.",
         IDEMPOTENCY_KEY_REUSED:
-          "El UUID ya existe con otro contenido. Borrador conservado; requiere revisión, no se sobrescribió.",
-        not_found: "Registro no disponible o sin permiso. Borrador conservado.",
+          "No se pudo crear el proyecto. Tus cambios siguen en este dispositivo; avisa a un administrador.",
+        not_found: "Ese proyecto no está disponible para tu cuenta.",
         validation_error:
-          "Datos no válidos. Revisa campos obligatorios, fecha y nombre de foto.",
+          "Hay un dato que no se puede guardar. Revisa los campos obligatorios, las fechas y las medidas.",
         unauthenticated:
-          "La sesión no es válida. Vuelve a iniciar sesión para recuperar tu borrador.",
+          "Vuelve a iniciar sesión para guardar. Tus cambios siguen en este dispositivo.",
+        offline: "Sin conexión. Tus cambios siguen guardados en este dispositivo.",
         network_or_schema_error:
-          "No se pudo completar la operación. Revisa conexión y esquema de desarrollo. El borrador se conserva.",
+          "El servicio no respondió. Tus cambios siguen guardados en este dispositivo y lo reintentamos en unos segundos.",
       } as Record<string, string>
-    )[status] ?? "Respuesta inesperada. Borrador conservado."
+    )[status] ?? "No se pudo guardar. Tus cambios siguen en este dispositivo."
   );
 };
+export const SAVED = "Cambios guardados";
+const SAVING = "Guardando tus cambios…";
+const NO_SPACE = "Este dispositivo no tiene espacio para guardar una copia. No cierres la página hasta que diga «Cambios guardados».";
+/** Fallos que se resuelven solos al reintentar. */
+const passing = (status: string) => ["offline", "network_or_schema_error"].includes(status);
 export function useDrafts(client: SupabaseClient, userId: string) {
   const [projects, setState] = useState<Project[]>([]);
   const state = useRef<Project[]>([]);
@@ -51,6 +56,8 @@ export function useDrafts(client: SupabaseClient, userId: string) {
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const [message, setMessage] = useState("");
+  /** El guardado automático se detuvo: hay que reintentar a mano. */
+  const [failed, setFailed] = useState(false);
   const [conflict, setConflict] = useState<{
     id: string;
     remote: Project[];
@@ -68,32 +75,45 @@ export function useDrafts(client: SupabaseClient, userId: string) {
   const [wake, setWake] = useState(0);
   const latestRun = useRef<() => Promise<void>>(async () => {});
 
+  /** No cupo la copia de este dispositivo: lo único que protege los cambios es enviarlos. */
+  const full = useRef(false);
+  /** Aviso del fallo que detuvo el guardado: sigue a la vista hasta resolverlo. */
+  const stopped = useRef("");
+
   function store(next: Project[]) {
-    // Fail closed before sending data if the durable checkpoint cannot be written.
-    localStorage.setItem(
-      key.current,
-      JSON.stringify({ version: 3, savedAt: Date.now(), projects: next }),
-    );
+    try {
+      localStorage.setItem(
+        key.current,
+        JSON.stringify({ version: 3, savedAt: Date.now(), projects: next }),
+      );
+      full.current = false;
+    } catch {
+      full.current = true;
+    }
     state.current = next;
     if (alive.current) setState(next);
   }
+  /** El estado real: lo pendiente detenido no se anuncia como si se estuviera guardando. */
+  function announce() {
+    if (!alive.current) return;
+    const waiting = state.current.some(pending);
+    const held = waiting && paused.current;
+    setFailed(held);
+    setMessage(!waiting ? SAVED : held ? stopped.current : full.current ? NO_SPACE
+      : navigator.onLine ? SAVING : errorMessage(null));
+  }
   function edit(updater: (old: Project[]) => Project[]) {
     if (!ready) return;
-    const next = stampEdits(state.current, updater(state.current));
     retryAt.current = 0;
     if (lastError.current === "validation_error") paused.current = false;
-    try {
-      store(next);
-      setMessage(
-        "Cambios respaldados en este navegador. Guardado automático pendiente…",
-      );
-    } catch {
-      state.current = next;
-      setState(next);
-      setMessage(
-        "No se pudo respaldar el borrador. No cierres esta pestaña; exporta una copia antes de continuar.",
-      );
-    }
+    store(stampEdits(state.current, updater(state.current)));
+    announce();
+  }
+  async function requireSession() {
+    const { data, error } = await client.auth.getUser();
+    // Sin red no se puede comprobar la sesión, que no es lo mismo que haberla perdido.
+    if (error?.name === "AuthRetryableFetchError") throw new DraftError("offline");
+    if (error || data.user?.id !== userId) throw new DraftError("unauthenticated");
   }
   useEffect(() => {
     alive.current = true;
@@ -125,15 +145,15 @@ export function useDrafts(client: SupabaseClient, userId: string) {
       setRecoveries(keys.filter((k) => k !== key.current));
       if (damaged)
         setMessage(
-          "Se omitieron respaldos dañados, conservados sin sobrescribir.",
+          "Una copia de este dispositivo no se pudo leer. Se conserva sin cambios.",
         );
       setReady(true);
       setMessage(
-        "Últimos respaldos de este usuario recuperados. Consultando Supabase…",
+        "Buscando lo último que guardaste…",
       );
     } catch {
       setMessage(
-        "No se pudo leer el respaldo local. No se sobrescribirá; revisa el almacenamiento del navegador.",
+        "No se pudo leer la copia de este dispositivo. No se reemplazará; revisa el almacenamiento del navegador.",
       );
     }
     return () => {
@@ -159,11 +179,9 @@ export function useDrafts(client: SupabaseClient, userId: string) {
     if (running.current || !ready) return;
     running.current = true;
     setBusy(true);
-    setMessage(save ? "Guardando en el servidor…" : "Cargando proyectos…");
+    if (save || !paused.current) setMessage(save ? SAVING : "Cargando proyectos…");
     try {
-      const { data, error } = await client.auth.getUser();
-      if (error || data.user?.id !== userId)
-        throw new DraftError("unauthenticated");
+      await requireSession();
       if (save) {
         const eligible = state.current.filter(
           (p) =>
@@ -188,25 +206,33 @@ export function useDrafts(client: SupabaseClient, userId: string) {
         const start = more ? offset.current : 0;
         const page = await listDrafts(api, start);
         store(mergePage(state.current, page));
-        offset.current = start + page.length;
-        setHasMore(page.length === PROJECT_PAGE_SIZE);
+        // Actualizar trae solo la primera página: las demás ya cargadas siguen contando.
+        const last = page.length < PROJECT_PAGE_SIZE;
+        if (more || last || offset.current <= PROJECT_PAGE_SIZE) {
+          offset.current = start + page.length;
+          setHasMore(!last);
+        }
+        // El servicio volvió a aceptar a esta cuenta: lo pendiente se envía solo.
+        if (["unauthenticated", "schema_not_ready"].includes(lastError.current)) paused.current = false;
       }
-      if (alive.current)
-        setMessage(
-          save
-            ? "Guardado confirmado por el servidor."
-            : "Listado actualizado; las ediciones locales se conservaron.",
-        );
+      announce();
     } catch (e) {
-      const status =
-        e instanceof DraftError ? e.status : "network_or_schema_error";
-      lastError.current = status;
-      paused.current = status !== "network_or_schema_error";
+      const status = e instanceof DraftError ? e.status : "offline";
+      // Un fallo al actualizar no reanuda lo que el servidor ya había rechazado.
+      const held = !save && paused.current && state.current.some(pending);
+      if (!held) {
+        lastError.current = status;
+        paused.current = !passing(status);
+        stopped.current = passing(status) && full.current && state.current.some(pending) ? NO_SPACE : errorMessage(e);
+      }
       if (!paused.current)
         retryAt.current =
           Date.now() +
           Math.min(30000, 2000 * 2 ** Math.min(failures.current++, 4));
-      if (alive.current) setMessage(errorMessage(e));
+      if (alive.current) {
+        setMessage(stopped.current);
+        setFailed(true);
+      }
       if (e instanceof DraftError && e.status === "revision_conflict" && e.id) {
         try {
           // Fetch only the conflicting project's rows, including projects beyond page 1.
@@ -231,7 +257,7 @@ export function useDrafts(client: SupabaseClient, userId: string) {
         } catch {
           if (alive.current)
             setMessage(
-              "Conflicto confirmado. No se pudo cargar la comparación; reintenta guardar cuando vuelva la conexión.",
+              "Otro dispositivo cambió este proyecto y no se pudo cargar esa versión. Reintenta cuando vuelva la conexión.",
             );
         }
       }
@@ -313,9 +339,7 @@ export function useDrafts(client: SupabaseClient, userId: string) {
     running.current = true;
     setBusy(true);
     try {
-      const { data: auth, error: authError } = await client.auth.getUser();
-      if (authError || auth.user?.id !== userId)
-        throw new DraftError("unauthenticated");
+      await requireSession();
       const { data: row, error } = await client
         .from("projects")
         .select("*")
@@ -332,9 +356,7 @@ export function useDrafts(client: SupabaseClient, userId: string) {
           ),
         ]),
       );
-      setMessage(
-        "Proyecto del enlace recuperado; las ediciones locales se conservaron.",
-      );
+      announce();
     } catch (error) {
       if (alive.current) setMessage(errorMessage(error));
     } finally {
@@ -350,10 +372,11 @@ export function useDrafts(client: SupabaseClient, userId: string) {
       .find((v) => v.id === conflict.id);
     if (!remoteProject && !remoteVisit) {
       setMessage(
-        "El registro ya no está disponible. Conserva o exporta el borrador.",
+        "Esa versión ya no está disponible. Descarga una copia de tus cambios antes de seguir.",
       );
       return;
     }
+    paused.current = false;
     edit((old) =>
       old.map((p) =>
         p.id === conflict.id && remoteProject
@@ -375,8 +398,6 @@ export function useDrafts(client: SupabaseClient, userId: string) {
             },
       ),
     );
-    paused.current = false;
-    retryAt.current = 0;
     setConflict(null);
     setWake((v) => v + 1);
   }
@@ -388,7 +409,7 @@ export function useDrafts(client: SupabaseClient, userId: string) {
       ).projects;
       edit((old) => reconcile(recovered, old));
     } catch {
-      setMessage("No se pudo leer ese respaldo. Se conserva sin cambios.");
+      setMessage("No se pudo leer esa copia. Se conserva sin cambios.");
     }
   }
   return {
@@ -397,6 +418,7 @@ export function useDrafts(client: SupabaseClient, userId: string) {
     ready,
     busy,
     message,
+    failed,
     hasMore,
     loadProject,
     loadMore: () => run(false, true),

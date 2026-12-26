@@ -1,3 +1,5 @@
+import type { RoomChoices } from "../../../backend/src/room-progress";
+
 export type Visit = {
   localEditedAt?: number;
   revision?: number;
@@ -13,6 +15,8 @@ export type Visit = {
   floor: string;
   lighting: string;
   photoName: string;
+  /** Solo en proyectos de otra cuenta, que se consultan sin abrirlos. */
+  choices?: RoomChoices;
 };
 
 export type Project = {
@@ -44,5 +48,5 @@ export { roomHeadings as spaces, roomSelection } from "../../../backend/src/cata
 export const cities = ["Barranquilla", "Bogotá", "Cali", "Medellín"];
 export const emptyVisit = (index: number): Visit => ({ id: crypto.randomUUID(), name: `Ambiente ${index}`, space: "", width: "", length: "", wallHeight: "", plumbing: "", floor: "", lighting: "", photoName: "" });
 export { roomTitle, roomTitles } from "../../../backend/src/project-scope";
-export const dateLabel = (value: string) => value ? new Date(`${value}T12:00:00`).toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" }) : "Sin fecha";
+export { dateLabel } from "../../../backend/src/quotation-format";
 export const isVisitComplete = (visit?: Visit) => Boolean(visit?.space && visit.width && visit.length && visit.wallHeight && visit.plumbing && visit.floor && visit.lighting && visit.photoName);

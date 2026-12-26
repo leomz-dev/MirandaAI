@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type SetStateAction } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { integrationRequest } from "./integration";
+import { errorCode, errorText, integrationRequest, isFinal } from "./integration";
 type RecordValue<T> = { revision: number; payload: T };
 type LocalBackup<T> = {
   savedAt?: number;
@@ -9,8 +9,11 @@ type LocalBackup<T> = {
   expected_revision?: number;
   payload?: T;
 };
-const content = (value: unknown) =>
-  JSON.stringify(value, (key, val) => (key === "revision" ? undefined : val));
+/** La base devuelve las claves en otro orden: se compara por contenido. */
+export const stable = (value: unknown, skip?: string) => JSON.stringify(value ?? null, (key, v) =>
+  skip && key === skip ? undefined : v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+const content = (value: unknown) => stable(value, "revision");
 export function useCloudDraft<T extends object>(
   client: SupabaseClient,
   kind: string,
@@ -32,10 +35,13 @@ export function useCloudDraft<T extends object>(
   const [reload, setReload] = useState(0);
   const loaded = useRef(false);
   const [conflicted, setConflicted] = useState(false);
+  /** El último guardado falló: mientras tanto se puede reintentar a mano. */
+  const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState(
-    "Recuperando el último respaldo de Supabase…",
+    "Buscando lo último que guardaste…",
   );
-  const paused = useRef(false);
+  /** Motivo por el que repetir el guardado no sirve. Vacío si se guarda solo. */
+  const paused = useRef("");
   const retry = useRef(0);
   const [wake, setWake] = useState(0);
   const mounted = useRef(true);
@@ -90,12 +96,17 @@ export function useCloudDraft<T extends object>(
     pending.current = true;
     setState(next);
     setDirty(true);
+    // El servidor rechazó un dato: al corregirlo se vuelve a intentar.
+    if (paused.current.startsWith("INVALID")) paused.current = "";
     try {
       checkpoint(next);
-      setMessage("Respaldo local actualizado. Guardado automático pendiente…");
+      if (!paused.current) {
+        setMessage("Guardando…");
+        setFailed(false);
+      }
     } catch {
       setMessage(
-        "No se pudo respaldar en este navegador. Mantén la página abierta.",
+        "Este dispositivo no tiene espacio para guardar. Mantén la página abierta.",
       );
     }
   }
@@ -136,24 +147,24 @@ export function useCloudDraft<T extends object>(
           pending.current = true;
           setDirty(true);
           setState(old);
-          paused.current = !!remote && revision.current !== remote.revision;
-          setConflicted(paused.current);
+          paused.current = remote && revision.current !== remote.revision ? "REVISION_CONFLICT" : "";
+          setConflicted(!!paused.current);
           setMessage(
             paused.current
-              ? "El respaldo local y Supabase tienen revisiones distintas. Tu edición se conserva; compara antes de reintentar."
-              : "Última edición local recuperada. Se sincronizará automáticamente.",
+              ? "Hay dos versiones distintas. La tuya se conserva: elige con cuál seguir."
+              : "Recuperamos tu última edición. Se guardará sola.",
           );
         } else {
           pending.current = false;
           setDirty(false);
-          paused.current = false;
+          paused.current = "";
           setConflicted(false);
           revision.current = remote?.revision ?? 0;
           current.current = remote?.payload ?? initial;
           setState(current.current);
           setMessage(
             remote
-              ? "Último respaldo recuperado de Supabase."
+              ? "Guardado"
               : "Sin cambios pendientes.",
           );
           if (local) clearAcknowledged(current.current);
@@ -170,10 +181,8 @@ export function useCloudDraft<T extends object>(
             setDirty(true);
           }
         } catch {}
-        paused.current = true;
-        setMessage(
-          e instanceof Error ? e.message : "No se pudo recuperar Supabase.",
-        );
+        paused.current = errorCode(e) || "UNKNOWN";
+        setMessage(errorText(e, "No se pudo consultar lo guardado."));
       } finally {
         if (mounted.current && gen === generation.current) setLoading(false);
       }
@@ -195,7 +204,8 @@ export function useCloudDraft<T extends object>(
     setSaving(true);
     const sent = structuredClone(current.current);
     try {
-      checkpoint(sent);
+      // Sin espacio para la copia se envía igual: el servidor es quien la confirma.
+      try { checkpoint(sent); } catch {}
       const result = await integrationRequest<{ record: RecordValue<T> }>(
         client,
         url,
@@ -205,26 +215,26 @@ export function useCloudDraft<T extends object>(
         },
       );
       revision.current = result.record.revision;
-      paused.current = false;
+      paused.current = "";
       retry.current = 0;
+      setFailed(false);
       if (content(current.current) === content(sent)) {
         pending.current = false;
         setDirty(false);
         clearAcknowledged(sent);
-        setMessage("Guardado automático confirmado en Supabase.");
+        setMessage("Guardado");
       } else {
-        checkpoint(current.current);
-        setMessage("Cambios recientes pendientes de sincronizar…");
+        try { checkpoint(current.current); } catch {}
+        setMessage("Guardando los últimos cambios…");
       }
     } catch (e) {
-      const text = e instanceof Error ? e.message : "No se pudo guardar.";
-      paused.current =
-        /revisión|revisiones|Otro dispositivo|Revisa|sesión|habilit|configurad/i.test(
-          text,
-        );
-      setConflicted(/revisión|revisiones|Otro dispositivo/i.test(text));
+      const code = errorCode(e);
+      // Reintentar solo sirve si falló la conexión o el servicio, no si el servidor rechazó los datos.
+      paused.current = isFinal(code) ? code : "";
+      setConflicted(/REVISION_CONFLICT$/.test(code));
+      setFailed(true);
       retry.current = Math.min(retry.current + 1, 4);
-      setMessage(text + " El respaldo local se conserva.");
+      setMessage(errorText(e, "No se pudo guardar. Lo reintentamos en unos segundos."));
     } finally {
       running.current = false;
       if (mounted.current) {
@@ -294,16 +304,17 @@ export function useCloudDraft<T extends object>(
           localStorage.removeItem(key);
         }
       }
-      paused.current = false;
+      paused.current = "";
       setConflicted(false);
+      setFailed(false);
       setWake((v) => v + 1);
       setMessage(
         keepLocal
-          ? "Tu edición se enviará sobre la revisión que acabas de confirmar."
-          : "Última versión de Supabase recuperada.",
+          ? "Guardando tu versión…"
+          : "Seguimos con la versión guardada.",
       );
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "No se pudo comparar.");
+      setMessage(errorText(e, "No se pudieron comparar las versiones."));
     }
   }
   return {
@@ -317,10 +328,11 @@ export function useCloudDraft<T extends object>(
     message,
     assets,
     conflicted,
+    failed,
     resolve,
     reload: () => setReload((v) => v + 1),
     save: () => {
-      paused.current = false;
+      paused.current = "";
       return save();
     },
     revision: revision.current,

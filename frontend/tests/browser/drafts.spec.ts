@@ -38,6 +38,8 @@ test.beforeEach(async ({ page }) => {
 test("Auth, create, partial retry, refresh, conflict resolution and logout (mock API)", async ({
   page,
 }) => {
+  // Espera los guardados automáticos y sus reintentos, sin botones para acelerarlos.
+  test.setTimeout(60_000);
   const user = {
     id: "00000000-0000-4000-8000-000000000001",
     email: "local@example.test",
@@ -212,19 +214,16 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   await page.getByLabel("Altura del muro del espacio en metros").fill("2.4");
   await expect(page.getByRole("heading", { name: /^Render de / })).toBeHidden();
   await page.screenshot({ path: "test-results/workspace.png", fullPage: true });
-  await page
-    .getByRole("button", { name: "Guardar cambios en servidor" })
-    .click();
   await expect(
-    page.getByRole("status").filter({ hasText: "No se pudo completar" }),
-  ).toBeVisible();
+    page.getByRole("status").filter({ hasText: "Tus cambios siguen guardados en este dispositivo" }),
+  ).toBeVisible({ timeout: 10000 });
   expect(Object.keys(rows.projects)).toHaveLength(1);
   expect(Object.keys(rows.project_visits)).toHaveLength(0);
   await page
-    .getByRole("button", { name: "Guardar cambios en servidor" })
+    .getByRole("button", { name: "Reintentar" })
     .click();
   await expect(
-    page.getByRole("status").filter({ hasText: "Guardado confirmado" }),
+    page.getByRole("status").filter({ hasText: "Cambios guardados" }),
   ).toBeVisible();
   const visitId = Object.keys(rows.project_visits)[0];
   expect(rows.project_visits[visitId].wall_height).toBe("2.4");
@@ -232,7 +231,7 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   await expect(page.getByRole("heading", { name: /^Render de / })).toBeVisible();
   await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
   const configurator = page.getByRole("region", {
-    name: "Configuración persistente del ambiente",
+    name: /^Acabados de /,
   });
   await configurator
     .getByRole("button", { name: "Buscar referencias", exact: true })
@@ -242,7 +241,7 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
     .click();
   await expect(configurator.getByLabel("Cantidad", { exact: true })).toHaveValue("");
   await configurator.getByRole("button", { name: /^Paredes ·/ }).click();
-  await expect(configurator.getByLabel("Cantidad", { exact: true })).toHaveValue("33.6");
+  await expect(configurator.getByLabel("Cantidad", { exact: true })).toHaveValue("33,6");
   await configurator.getByRole("button", { name: /^Piso ·.*disponibles/ }).click();
   await expect(configurator.getByLabel("Cantidad", { exact: true })).toHaveValue("12");
   await configurator.locator("fieldset").filter({ hasText: "PIS-TEST" }).screenshot({ path: "test-results/superficie.png" });
@@ -250,12 +249,7 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
     .getByLabel("Zona de aplicación", { exact: true })
     .fill("piso");
   await configurator.getByLabel("Cantidad", { exact: true }).fill("3");
-  await configurator
-    .getByRole("button", { name: "Guardar configuración", exact: true })
-    .click();
-  await expect(configurator.getByRole("status")).toContainText(
-    "Configuración confirmada",
-  );
+  await expect(configurator.getByRole("status").filter({ hasText: /^Guardado$/ })).toBeVisible({ timeout: 10000 });
   expect(configuration.snapshot.selection[0].quantity).toBe("3");
   await configurator.getByRole("button",{name:"Cambiar referencia"}).click();
   await configurator.getByRole("button",{name:"Comparar",exact:true}).first().click();
@@ -267,7 +261,6 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   await configurator.getByRole("button",{name:"Dividir superficie"}).click();
   await configurator.getByLabel(/Área para la segunda referencia/).fill("1");
   await configurator.getByRole("article").filter({hasText:"Piso de prueba"}).getByRole("button",{name:"Elegir esta referencia"}).click();
-  await configurator.getByRole("button",{name:"Guardar configuración",exact:true}).click();
   await expect.poll(()=>configuration.snapshot.selection.map((line:{quantity:string})=>line.quantity)).toEqual(["2","1"]);
 
   await page.reload();
@@ -280,34 +273,29 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   ).toBeVisible();
   await expect(
     page.getByLabel("Altura del muro del espacio en metros"),
-  ).toHaveValue("2.4");
+  ).toHaveValue("2,4");
   await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
   await expect(configurator.getByRole("button",{name:/Piso alternativo · 2 m²/})).toBeVisible();
   await page.getByRole("button", { name: "Medidas y condiciones" }).click();
-  await page.getByLabel("Altura del muro del espacio en metros").fill("2.8");
+  await page.getByLabel("Altura del muro del espacio en metros").fill("2,8");
   rows.project_visits[visitId].revision += 1;
   rows.project_visits[visitId].wall_height = "3.0";
-  await page
-    .getByRole("button", { name: "Guardar cambios en servidor" })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Comparar conflicto antes de guardar" }),
-  ).toBeVisible();
+  const conflict = page.getByRole("alert").filter({ hasText: "se cambió desde otro dispositivo" });
+  await expect(conflict).toBeVisible({ timeout: 10000 });
+  // Se comparan los datos con sus nombres, sin códigos.
+  await expect(conflict.getByRole("row", { name: /Altura del muro/ })).toContainText(/2,8 m.*3,0 m/);
   await expect(
     page.getByLabel("Altura del muro del espacio en metros"),
-  ).toHaveValue("2.8");
-  await page
-    .getByRole("button", { name: "Conservar mi edición sobre esta revisión" })
-    .click();
-  await page
-    .getByRole("button", { name: "Guardar cambios en servidor" })
+  ).toHaveValue("2,8");
+  await conflict
+    .getByRole("button", { name: "Dejar lo de esta pantalla" })
     .click();
   await expect(
-    page.getByRole("status").filter({ hasText: "Guardado confirmado" }),
-  ).toBeVisible();
+    page.getByRole("status").filter({ hasText: "Cambios guardados" }),
+  ).toBeVisible({ timeout: 10000 });
   expect(rows.project_visits[visitId].wall_height).toBe("2.8");
   expect(methods).not.toContain("PATCH");
-  await page.getByText("Sincronización y respaldos", { exact: true }).click();
+  await page.getByText("Copias y sesión", { exact: true }).click();
   await page
     .getByRole("button", { name: "Cerrar sesión", exact: true })
     .click();
@@ -443,7 +431,7 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("textbox", { name: "Nombre" })).toBeFocused();
   const add = dialog.getByRole("button", { name: "Añadir vigencia" });
-  const save = dialog.getByRole("button", { name: "Guardar borrador" });
+  const save = dialog.getByRole("button", { name: "Guardar", exact: true });
   const city = dialog.getByRole("combobox", { name: "Ciudad" });
   await add.click();
   await expect(city).toBeFocused();
@@ -461,14 +449,14 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
   await dialog.getByLabel("Desde").fill("2028-01-01");
   await dialog.getByLabel("Hasta (incluido)").fill("2028-12-31");
   await save.click();
-  await expect(dialog.getByRole("status")).toContainText("conserva");
+  await expect(dialog.getByRole("status")).toContainText("siguen guardados en este dispositivo");
   await expect(amount).toHaveValue("85.000");
   await expect(city).toHaveValue("Bogotá");
   expect(submitted.draft.prices[0].city).toBe("Bogotá");
   expect(submitted.draft.prices[0].amount_cop).toBe("85000");
   expect(submitted.draft.prices[0].valid_until).toBe("2029-01-01");
   await save.click();
-  await expect(dialog.getByRole("status")).toContainText("confirmado");
+  await expect(dialog.getByRole("status")).toContainText("Guardado");
   await page.setViewportSize({ width: 390, height: 844 });
   await add.click();
   await expect(city.nth(1)).toBeFocused();
@@ -491,7 +479,7 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
   await dialog.getByRole("button", { name: "Quitar", exact: true }).click();
   await expect(city).toHaveCount(1);
   await expect(city).toHaveValue("Bogotá");
-  await expect(dialog.getByRole("status")).toContainText("confirmado");
+  await expect(dialog.getByRole("status")).toContainText("Guardado");
   await dialog.getByRole("button", { name: "Cerrar", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -601,13 +589,13 @@ test("direct project link loads an owned project outside the first list page", a
   ).toBeVisible();
   await expect(
     page.getByLabel("Altura del muro del espacio en metros"),
-  ).toHaveValue("2.4");
+  ).toHaveValue("2,4");
   await page.getByRole("button", { name: "Cotización", exact: true }).click();
   await expect(page).toHaveURL(/step=quote/);
   await expect(page.getByRole("region", { name: "Cotización del proyecto" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Ambientes del proyecto" })).toBeHidden();
   await page.goBack();
-  await expect(page.getByLabel("Altura del muro del espacio en metros")).toHaveValue("2.4");
+  await expect(page.getByLabel("Altura del muro del espacio en metros")).toHaveValue("2,4");
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/?view=Proyectos&project=${id}&room=${room}&step=quote`);
@@ -615,7 +603,7 @@ test("direct project link loads an owned project outside the first list page", a
   await page.getByRole("button", { name: /^Ambientes \(/ }).click();
   await page.getByRole("button", { name: "Continuar con foto y materiales" }).click();
   await page.getByText("Foto del ambiente",{exact:true}).click();
-  await expect(page.getByLabel("Subir foto privada del ambiente")).toBeVisible();
+  await expect(page.getByLabel("Subir foto del ambiente")).toBeVisible();
   await expect(page.getByLabel("Altura del muro del espacio en metros")).toBeHidden();
   await page.getByRole("button", { name: "Volver a cotizaciones" }).click();
   await expect(page).toHaveURL(/view=Cotizaciones/);

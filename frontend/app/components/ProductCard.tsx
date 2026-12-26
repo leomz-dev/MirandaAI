@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
-import { TilePhoto } from "./TilePhoto";
+import { isTile, TilePhoto } from "./TilePhoto";
 import { ratePrice, ratesOf, type Rate } from "../lib/rates";
 
 export type ProductCardData = {
@@ -34,14 +34,59 @@ type Props = {
   variant?: "catalog" | "room";
   /** Precio ya resuelto para la ciudad y la fecha del proyecto. */
   price?: string;
+  /** Por qué no se puede elegir ahora: se escribe en el botón. */
+  reason?: string;
+  /** Acabados del mismo modelo. */
+  children?: ReactNode;
 };
+
+/** «cartagena » → «Cartagena»: el catálogo escribe los acabados de varias formas. */
+export function finishName(product?: Pick<ProductCardData, "finish">) {
+  const name = product?.finish?.trim() ?? "";
+  return name.charAt(0).toLocaleUpperCase("es") + name.slice(1);
+}
+
+/** Junta las referencias que solo cambian de acabado, en el orden del catálogo. */
+export function byModel<T extends ProductCardData>(products: T[]): T[][] {
+  const models = new Map<string, T[]>();
+  for (const product of products) {
+    const key = [product.name, product.category, product.material, product.dimensions]
+      .map(value => (value ?? "").trim().toLocaleLowerCase("es")).join("|");
+    const model = models.get(key);
+    // Sin acabado, o con uno repetido, no se distinguirían dentro de la misma tarjeta.
+    if (model && finishName(product) && model.every(other => finishName(other) && finishName(other) !== finishName(product))) model.push(product);
+    else models.set(model ? `${key}|${product.id}` : key, [product]);
+  }
+  return Array.from(models.values());
+}
+
+type CardState = { price: string; selected: boolean; reason: string; onAction: () => void };
+/** Una tarjeta por modelo, con sus acabados para elegir dentro. */
+export function ModelCard<T extends ProductCardData>({ options, stateOf, children, ...card }: Pick<Props, "catalogMode" | "action"> & {
+  options: T[];
+  stateOf: (product: T) => CardState;
+  children?: (product: T) => ReactNode;
+}) {
+  const [picked, setPicked] = useState("");
+  const product = options.find(o => o.id === picked) ?? options.find(o => stateOf(o).selected) ?? options[0];
+  const state = stateOf(product);
+  return <div className="material-choice">
+    <ProductCard {...card} {...state} variant="room" product={product} disabled={!!state.reason}>
+      {options.length > 1 && <fieldset className="product-finishes">
+        <legend>{options.length} acabados</legend>
+        {options.map(option => <button type="button" key={option.id} aria-pressed={option === product} onClick={() => setPicked(option.id ?? "")}>
+          {stateOf(option).selected && <Icon name="check" size={14} />}{finishName(option)}</button>)}
+      </fieldset>}
+    </ProductCard>
+    {children?.(product)}
+  </div>;
+}
 
 export function ProductPhoto({ product, onPreview }: Pick<Props, "product" | "onPreview">) {
   const [failed, setFailed] = useState<readonly string[]>([]);
   const images = [...new Set(product.images?.map(image => image.url).filter((url): url is string => Boolean(url)))];
   const src = images.find(url => !failed.includes(url));
-  const tile = /\b(pisos?|pared(?:es)?|enchapes?|revestimientos?|baldosas?|azulejos?)\b/i.test(product.category ?? "")
-    || /^(cer[aá]mica|porcelanato|gres)$/i.test(product.material?.trim() ?? "");
+  const tile = isTile(product);
   const photoClass = tile && src ? "product-photo product-photo--tile" : "product-photo";
   const alt = onPreview ? "" : product.name;
   const onError = () => src && setFailed(previous => [...previous, src]);
@@ -56,7 +101,7 @@ export function ProductPhoto({ product, onPreview }: Pick<Props, "product" | "on
     : <div className={photoClass}>{content}</div>;
 }
 
-export function ProductCard({ product, catalogMode, action, onAction, onPreview, selected = false, disabled = false, variant = "catalog", price }: Props) {
+export function ProductCard({ product, catalogMode, action, onAction, onPreview, selected = false, disabled = false, variant = "catalog", price, reason, children }: Props) {
   const count = product.prices?.length ?? 0;
   const published = catalogMode === "published";
   const rates = ratesOf(product);
@@ -64,26 +109,27 @@ export function ProductCard({ product, catalogMode, action, onAction, onPreview,
   const rate = price ?? (lowest
     ? `Desde ${ratePrice(lowest)}${lowest.test ? " · precio de prueba" : ""}`
     : count
-    ? `${count} ${count === 1 ? "tarifa" : "tarifas"} ${published ? (count === 1 ? "publicada" : "publicadas") : "en borrador"}`
+    ? `${count} ${count === 1 ? "tarifa" : "tarifas"} ${published ? (count === 1 ? "publicada" : "publicadas") : "sin publicar"}`
     : published ? "Tarifa pendiente" : "Sin precio publicado");
-  const specs = [["Material", product.material], ["Acabado", product.finish], ["Medidas", product.dimensions]]
+  const specs = [["Material", product.material], ["Acabado", finishName(product)], ["Medidas", product.dimensions]]
     .filter(([, value]) => value?.trim());
   const icon: IconName = selected ? "check" : variant === "room" ? "plus" : "arrow";
   return (
     <article className={`product-card product-card--${variant}`} data-selected={selected || undefined}>
-      <ProductPhoto product={product} onPreview={onPreview} />
+      <ProductPhoto key={product.id} product={product} onPreview={onPreview} />
       <div className="product-info">
         <div className="product-id">{product.category && <span>{product.category}</span>}<code>{product.sku}</code></div>
         <h3>{product.name}</h3>
         {specs.length > 0 ? <dl className="product-specs">{specs.map(([label, value]) => (
           <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
         ))}</dl> : product.description && <p className="product-description">{product.description}</p>}
-        {product.review_required && <p className="product-warning">Por revisar: asociación o duplicado de imagen</p>}
+        {product.review_required && <p className="product-warning">{variant === "room" ? "La foto es de referencia: puede mostrar otro acabado." : "Revisa la foto: puede ser de otra referencia."}</p>}
+        {children}
       </div>
       <footer className="product-footer">
-        <p>{rate}{!price && lowest && !published && !!product.revision && count > 0 && <><br />Tu borrador de precios aún no se usa al cotizar</>}</p>
+        <p>{rate}{!price && lowest && !published && !!product.revision && count > 0 && <><br />Tienes precios sin publicar: aún no se usan al cotizar</>}</p>
         <button type="button" disabled={disabled || selected} className="product-action" onClick={onAction}>
-          {selected ? "Añadido al ambiente" : action}<Icon name={icon} size={18} />
+          {selected ? "Ya está en el ambiente" : reason || action}<Icon name={icon} size={18} />
         </button>
       </footer>
     </article>

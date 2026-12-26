@@ -3,9 +3,10 @@ import { uuid } from './domain.ts';
 import { chosenFinishes } from './project-scope.ts';
 import { quotationService } from './quotations.ts';
 import { roomService, type RoomSelection } from './room-configuration.ts';
+import { roomChoices, type RoomChoices } from './room-progress.ts';
 
 const PAGE_SIZE = 50;
-const PROJECT_FIELDS = 'id,owner_id,name,client,city,base_date,execution_date,revision,created_at,updated_at';
+const PROJECT_FIELDS = 'id,owner_id,name,client,city,base_date,execution_date,project_type,builder_id,builder_project_id,builder_unit_id,revision,created_at,updated_at';
 const VISIT_FIELDS = 'id,project_id,owner_id,name,space,width,length,wall_height,plumbing,floor,lighting,photo_name,revision,created_at,updated_at';
 const QUOTE_FIELDS = 'id,owner_id,project_id,folio,created_at,totals:snapshot->totals,test_prices:snapshot->test_prices';
 const QUOTE_PROJECT = 'project_name:snapshot->project->>name,client:snapshot->project->>client,city:snapshot->project->>city';
@@ -100,11 +101,15 @@ export function teamWorkspaceService(
         select: VISIT_FIELDS, project_id: `in.(${projects.map(project => project.id).join(',')})`,
         order: 'created_at.asc,id.asc',
       }) : [];
+      // El avance acompaña la lista; si no se puede leer, la lista sale igual.
+      const progress: Record<string, RoomChoices> | null = features.rooms && visits.length
+        ? await rooms.progress({ rooms: visits.map(visit => visit.id) }).catch(() => null) : null;
       return {
         items: projects.map(project => ({
           ...project,
           owner_email: users.get(project.owner_id) ?? null,
-          visits: visits.filter(visit => visit.project_id === project.id && visit.owner_id === project.owner_id),
+          visits: visits.filter(visit => visit.project_id === project.id && visit.owner_id === project.owner_id)
+            .map(visit => ({ ...visit, ...(progress ? { choices: progress[visit.id] ?? roomChoices(null) } : {}) })),
         })),
         next_offset: page.length > PAGE_SIZE ? offset + PAGE_SIZE : null,
       };

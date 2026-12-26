@@ -2,7 +2,8 @@ import { uuid } from './domain.ts';
 import { isAllowedSupabaseOrigin } from './config.ts';
 import { sanitizeImage } from './image-processing.ts';
 import { createHash } from 'node:crypto';
-import { normalizeFinishes, validFinishes, type RoomFinishes } from './project-scope.ts';
+import { chosenFinishes, normalizeFinishes, selectionKey, shownWork, validFinishes, type RoomFinishes } from './project-scope.ts';
+import { roomChoices, type RoomChoices } from './room-progress.ts';
 
 export type RoomSelection = { product_id: string; quantity: string; unit: 'unit' | 'm2' | 'ml'; target: string };
 export type RoomConfiguration = {
@@ -13,6 +14,8 @@ export type RoomConfiguration = {
   photo_key: string | null;
   /** Cielo raso, altura de enchape, tipo de piso y confirmación del resumen. */
   finishes?: RoomFinishes;
+  /** Render que ve el cliente en la presentación en lugar de la foto actual. */
+  render_id?: string | null;
 };
 
 export class RoomError extends Error {
@@ -43,9 +46,9 @@ export function validRoomConfiguration(v: unknown): v is RoomConfiguration {
     d.source_revision > 0 &&
     (d.photo_key === null || typeof d.photo_key === 'string') &&
     validFinishes(d.finishes) &&
+    (d.render_id === undefined || d.render_id === null || uuid(d.render_id)) &&
     Array.isArray(d.selection) &&
     d.selection.length <= 20 &&
-    new Set(d.selection.map((s) => s?.product_id)).size === d.selection.length &&
     d.selection.every(
       (s) =>
         s &&
@@ -58,8 +61,28 @@ export function validRoomConfiguration(v: unknown): v is RoomConfiguration {
         typeof s.target === 'string' &&
         !!s.target.trim() &&
         s.target.length <= 80,
-    )
+    ) &&
+    // El mismo producto puede ir en el piso y en la pared, pero una sola vez por zona.
+    new Set(d.selection.map(selectionKey)).size === d.selection.length
   );
+}
+
+type SavedRoom = { selection?: (RoomSelection & { name?: string })[]; finishes?: unknown };
+type RenderedProduct = { product_id?: string; name?: string; target?: string };
+/** El render muestra unos acabados concretos: si después se cambiaron, ya no representa la propuesta. */
+export function renderMatches(request: { products?: RenderedProduct[]; finishes?: unknown } | null | undefined, room: SavedRoom) {
+  if (!request) return false;
+  const products = request.products ?? [];
+  const known = products.filter((p): p is { product_id: string; target: string } => !!p.product_id && !!p.target);
+  if (known.length === products.length) {
+    return shownWork(known, normalizeFinishes(request.finishes)) === shownWork(room.selection ?? [], normalizeFinishes(room.finishes));
+  }
+  // Los primeros renders no guardaban la referencia: solo se pueden comparar por zona y nombre.
+  const list = (items: RenderedProduct[] | undefined, finishes: unknown) => [
+    ...(items ?? []).map((p) => `${p.target?.trim()}|${p.name?.trim()}`),
+    ...chosenFinishes(normalizeFinishes(finishes)).map((f) => `${f.target}|${f.name}`),
+  ].sort().join('\n').toLocaleLowerCase('es');
+  return list(products, request.finishes) === list(room.selection, room.finishes);
 }
 
 export function roomService(origin: string, secret: string, allowedOrigin?: string) {
@@ -84,16 +107,51 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
     const d = await api(`/storage/v1/object/sign/room-draft-photos/${key}`, { expiresIn: 600 });
     return `${origin}/storage/v1${d.signedURL}`;
   }
+  const saved = async (owner: string, room: string) =>
+    (await api(`/rest/v1/room_configuration_drafts?room_id=eq.${room}&owner_id=eq.${owner}&select=snapshot&limit=1`))[0]?.snapshot;
+  async function renderOf(owner: string, room: string, id: string) {
+    const rows = await api(`/rest/v1/room_renders?id=eq.${id}&room_id=eq.${room}&owner_id=eq.${owner}&status=eq.succeeded&select=id,storage_key,request&limit=1`);
+    return rows[0]?.storage_key === `${owner}/${room}/${id}.jpg` ? rows[0] : null;
+  }
+  /** El render elegido para la presentación. Si algo falla, el ambiente se muestra con su foto. */
+  async function chosenRender(owner: string, room: string, snapshot: SavedRoom & { render_id?: string } | undefined) {
+    if (!uuid(snapshot?.render_id)) return {};
+    try {
+      const render = await renderOf(owner, room, snapshot.render_id);
+      if (!render) return {};
+      if (!renderMatches(render.request, snapshot)) return { render_outdated: true };
+      const signed = await api(`/storage/v1/object/sign/room-renders/${render.storage_key}`, { expiresIn: 3600 });
+      return signed.signedURL ? { render_url: `${origin}/storage/v1${signed.signedURL}` } : {};
+    } catch { return {}; }
+  }
   return {
+    /** Lo elegido en cada ambiente guardado: todos los del propietario o solo los indicados. */
+    async progress(filter: { owner: string } | { rooms: string[] }): Promise<Record<string, RoomChoices>> {
+      const queries: string[] = [];
+      if ('owner' in filter) queries.push(`owner_id=eq.${filter.owner}`);
+      // En lotes: los identificadores viajan en la dirección de la consulta.
+      else for (let i = 0; i < filter.rooms.length; i += 100) queries.push(`room_id=in.(${filter.rooms.slice(i, i + 100).join(',')})`);
+      const result: Record<string, RoomChoices> = {};
+      const limit = 500;
+      for (const query of queries) {
+        for (let offset = 0; ; offset += limit) {
+          const rows = await api(`/rest/v1/room_configuration_drafts?${query}&select=room_id,selection:snapshot->selection,finishes:snapshot->finishes&order=room_id&limit=${limit}&offset=${offset}`);
+          for (const row of rows) result[row.room_id] = roomChoices(row);
+          if (rows.length < limit) break;
+        }
+      }
+      return result;
+    },
     async get(owner: string, room: string) {
       if (!uuid(owner) || !uuid(room)) throw new RoomError(400, 'INVALID_ROOM_CONFIGURATION');
       const rows = await api(`/rest/v1/room_configuration_drafts?room_id=eq.${room}&owner_id=eq.${owner}&select=*&limit=1`);
       const record = rows[0] ?? null;
       const key = record?.snapshot?.photo_key;
+      const render = await chosenRender(owner, room, record?.snapshot);
       if (key && !photoPath(key, owner, room)) {
-        return { record: { ...record, snapshot: { ...record.snapshot, photo_key: null } }, photo_url: null };
+        return { record: { ...record, snapshot: { ...record.snapshot, photo_key: null } }, photo_url: null, ...render };
       }
-      return { record, photo_url: key ? await sign(key) : null };
+      return { record, photo_url: key ? await sign(key) : null, ...render };
     },
     async upload(owner: string, room: string, input: unknown) {
       const payload = (input && typeof input === 'object' ? input : {}) as {
@@ -205,10 +263,15 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
         photoAssetId = registered.asset_id;
       }
       const finishes = normalizeFinishes(input.finishes);
-      if (input.finishes && !('wall' in input.finishes)) {
-        // Una pestaña abierta antes de existir esta opción no la conoce: se conserva lo guardado.
-        const rows = await api(`/rest/v1/room_configuration_drafts?room_id=eq.${room}&owner_id=eq.${owner}&select=snapshot&limit=1`);
-        finishes.wall = normalizeFinishes(rows[0]?.snapshot?.finishes).wall;
+      let renderId = input.render_id ?? null;
+      const oldTab = { wall: !!input.finishes && !('wall' in input.finishes), render: !('render_id' in input) };
+      if (oldTab.wall || oldTab.render) {
+        // Una pestaña abierta antes de existir estas opciones no las conoce: se conserva lo guardado.
+        const before = await saved(owner, room);
+        if (oldTab.wall) finishes.wall = normalizeFinishes(before?.finishes).wall;
+        if (oldTab.render) renderId = uuid(before?.render_id) ? before.render_id : null;
+      } else if (renderId && !(await renderOf(owner, room, renderId))) {
+        throw new RoomError(400, 'INVALID_ROOM_CONFIGURATION');
       }
       const { wall, ...others } = finishes;
       const result = await api('/rest/v1/rpc/save_room_configuration_draft', {
@@ -222,6 +285,7 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
           selection,
           // Sin estucado se omite la clave, igual que en lo guardado antes, para reconocer un reintento idéntico.
           finishes: wall ? finishes : others,
+          ...(renderId ? { render_id: renderId } : {}),
           project_revision: project.revision,
           city: project.city,
           execution_date: project.execution_date,

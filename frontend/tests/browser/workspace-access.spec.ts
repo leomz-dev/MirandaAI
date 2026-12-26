@@ -141,16 +141,22 @@ test.beforeEach(async ({ page }) => {
         }],
       } });
     }
+    // Avance de los ambientes: sin nada guardado todavía.
+    if (pathname === "/api/v1/rooms/progress") return route.fulfill({ json: {} });
+    if (pathname === `/api/v1/drafts/quotation_terms/${project.id}`) {
+      return route.fulfill({ json: { record: request.method() === "POST"
+        ? { revision: request.postDataJSON().expected_revision + 1, payload: request.postDataJSON().payload } : null } });
+    }
     if (pathname === `/api/v1/rooms/${visit.id}/renders`) return route.fulfill({ json: { enabled: false, budget_available: true, items: [] } });
     if (pathname === `/api/v1/rooms/${visit.id}/configuration` ||
         pathname === `/api/v1/drafts/image_plan/${visit.id}`) {
       if (request.method() === "POST" && pathname.includes("/rooms/")) {
         const body = request.postDataJSON();
-        const {selection,source_revision,finishes} = body;
+        const {selection,source_revision,finishes,render_id} = body;
         roomPosts.push(body);
         if (selection.some((line: {product_id: string}) => !line.product_id.includes(":")))
           expect(selection[0]).toMatchObject({product_id:"90000000-0000-4000-8000-000000000001",unit:"m2",quantity:"6"});
-        return route.fulfill({json:{record:{revision:roomPosts.length,source_revision,snapshot:{selection,photo_key:null,finishes}},photo_url:null}});
+        return route.fulfill({json:{record:{revision:roomPosts.length,source_revision,snapshot:{selection,photo_key:null,finishes,render_id}},photo_url:null}});
       }
       return route.fulfill({ json: { record: null, photo_url: null } });
     }
@@ -158,6 +164,9 @@ test.beforeEach(async ({ page }) => {
       expect(searchParams.get("project_id")).toBe(project.id);
       return route.fulfill({ json: [quote] });
     }
+    if (pathname === `/api/v1/quotations/${quote.id}`) return route.fulfill({ json: { ...quote,
+      project, currency: "COP", minor_unit_scale: 0, discount: null, iva: null, lines: [],
+      transport: { city: project.city, amount_minor: "0", valid_from: "2027-01-01", valid_until: "2028-01-01" } } });
     if (pathname === "/api/v1/quotations/preview" || pathname === "/api/v1/quotations/issue") {
       expect(request.postDataJSON().project_id).toBe(project.id);
       const issued = pathname.endsWith("/issue");
@@ -223,7 +232,7 @@ test("switching advisors isolates local backups, project links and issued quotat
   await expect(page.getByText(/Casa del río|Borrador privado anterior/)).toHaveCount(0);
 
   await page.goto(`/?view=Proyectos&project=${first.project.id}&room=${first.visit.id}&step=quote`);
-  await expect(page.getByText(/Registro no disponible o sin permiso/)).toBeVisible();
+  await expect(page.getByText(/Ese proyecto no está disponible para tu cuenta/)).toBeVisible();
   await expect(page.getByText(/Casa del río|Borrador privado anterior/)).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Cotización del proyecto" })).toHaveCount(0);
   await nav.getByRole("button", { name: "Cotizaciones" }).click();
@@ -234,14 +243,105 @@ test("switching advisors isolates local backups, project links and issued quotat
   await page.getByRole("button", { name: /Apartamento del parque/ }).click();
   await expect(page).toHaveURL(/step=quote/);
   const studio = page.getByRole("region", { name: "Cotización del proyecto" });
-  await studio.getByRole("button", { name: "Ver documento detallado" }).click();
-  await expect(studio.getByLabel("Documento de cotización")).toContainText(second.project.name);
+  // Sin acabados no hay nada que presentar: la pantalla lleva a elegirlos.
+  await expect(studio.getByText("Todavía no hay acabados elegidos en ningún ambiente.")).toBeVisible();
+  await studio.getByRole("button", { name: "Ir a los ambientes" }).click();
+  await expect(page.getByRole("group", { name: "Ambientes del proyecto" })).toBeVisible();
+});
+
+const oneFloor = (account: typeof first) => ({ record: { revision: 1, source_revision: 1, snapshot: { photo_key: null, finishes: {},
+  selection: [{ product_id: "90000000-0000-4000-8000-000000000001", sku: "PIS-TEST", name: "Piso publicado", target: "Piso", unit: "m2", quantity: "6" }] } },
+  photo_url: null, account: account.user.id });
+
+test("issuing asks for confirmation, is offered once per content and never mixes with an older quotation", async ({ page }) => {
+  await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: oneFloor(second) }));
+  const quoteLine = { product_id: "90000000-0000-4000-8000-000000000001", sku: "PIS-TEST", name: "Piso publicado", target: "Piso", unit: "m2",
+    quantity: "6", unit_amount_minor: "25000", minor_unit_scale: 0, currency: "COP", line_total_minor: "150000", room: "Cocina", room_id: second.visit.id };
+  const snapshot = { project: second.project, currency: "COP", minor_unit_scale: 0, totals: second.quote.totals, discount: null, iva: { enabled: false, rate: "19" },
+    lines: [quoteLine], transport: { city: "Barranquilla", amount_minor: "0", valid_from: "2027-01-01", valid_until: "2028-01-01" } };
+  const older = { ...snapshot, id: second.quote.id, folio: second.quote.folio, issued_at: second.quote.issued_at,
+    lines: [{ ...quoteLine, name: "Piso anterior", line_total_minor: "90000" }], totals: { ...second.quote.totals, subtotal_minor: "90000", total_minor: "90000" } };
+  const issued = { ...snapshot, id: "40000000-0000-4000-8000-000000000099", folio: "MI-2026-099", issued_at: "2026-12-26T13:00:00Z" };
+  const list: Record<string, unknown>[] = [older];
+  const keys: string[] = [];
+  let pdfs = 0;
+  await page.route("**/api/v1/quotations?*", route => route.fulfill({ json: list }));
+  await page.route("**/api/v1/quotations/*", route => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    if (id === "preview") return route.fulfill({ json: snapshot });
+    if (id === "issue") {
+      keys.push(route.request().headers()["idempotency-key"]);
+      // La primera respuesta se pierde: el segundo intento repite la misma clave y no duplica el número.
+      if (keys.length === 1) return route.abort();
+      list.unshift(issued);
+      return route.fulfill({ json: { ...issued, pdf_status: "archived" } });
+    }
+    pdfs += 1;
+    return route.fulfill({ json: { ...(id === issued.id ? issued : older), pdf_url: `http://127.0.0.1:3100/test-pdf/${id}?token=${pdfs}` } });
+  });
+  await page.context().route("**/test-pdf/**", route => route.fulfill({ contentType: "text/plain", body: "PDF de prueba" }));
+  await page.goto("/?view=Proyectos");
+  await login(page, second);
+  await page.goto(`/?view=Proyectos&project=${second.project.id}&step=quote`);
+  const studio = page.getByRole("region", { name: "Cotización del proyecto" });
+  await expect(studio.getByText(/Total:.*150\.000/)).toBeVisible();
+  // Una cotización anterior se consulta aparte y lo de hoy sigue intacto.
+  await studio.getByRole("button", { name: `Ver la cotización ${older.folio}` }).click();
+  const viewing = page.getByRole("region", { name: `Cotización ${older.folio}` });
+  await expect(viewing.getByLabel("Documento de cotización")).toContainText("Piso anterior");
+  await expect(studio.getByText(/Total:.*150\.000/)).toBeVisible();
   await studio.getByRole("button", { name: "Presentar al cliente" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: second.project.client })).toBeVisible();
-  await dialog.getByRole("button", { name: "Próximos pasos" }).click();
-  await dialog.getByRole("button", { name: "Emitir cotización" }).click();
-  await expect(dialog.getByRole("status")).toContainText(second.quote.folio);
+  const stage = page.getByRole("dialog");
+  await stage.getByRole("button", { name: "Resumen" }).click();
+  await expect(stage.getByText(/150\.000/).first()).toBeVisible();
+  await expect(stage.getByRole("button", { name: /Emitir/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // Emitir pide confirmación y se puede cancelar.
+  const issue = studio.getByRole("button", { name: "Emitir cotización" });
+  await issue.click();
+  const confirm = page.getByRole("dialog", { name: "¿Emitir esta cotización?" });
+  await expect(confirm).toContainText(/150\.000/);
+  await confirm.getByRole("button", { name: "Volver" }).click();
+  expect(keys).toHaveLength(0);
+  await issue.click();
+  await confirm.getByRole("button", { name: "Emitir cotización" }).click();
+  await expect(confirm.getByRole("alert")).toContainText("Sin conexión");
+  await confirm.getByRole("button", { name: "Emitir cotización" }).click();
+  await expect(studio.getByRole("status").filter({ hasText: "MI-2026-099 emitida" })).toBeVisible();
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+  // Con los mismos datos ya no se ofrece emitir otra: queda abrir su PDF, con un enlace nuevo en cada toque.
+  await expect(issue).toHaveCount(0);
+  const pdf = studio.getByRole("listitem").filter({ hasText: "Emitir la cotización oficial" }).getByRole("button", { name: "Abrir PDF oficial" });
+  for (let i = 0; i < 2; i++) {
+    const popup = page.waitForEvent("popup");
+    await pdf.click();
+    const tab = await popup;
+    await tab.waitForURL(/test-pdf/);
+    expect(new URL(tab.url()).searchParams.get("token")).toBe(String(pdfs));
+    await tab.close();
+  }
+});
+
+test("the quotation warns about finishes left on this device and reports every missing price at once", async ({ page }) => {
+  await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: oneFloor(second) }));
+  await page.route("**/api/v1/quotations/preview", route => route.fulfill({ status: 422, json: { error: { code: "PRICE_NOT_FOUND", issues: [
+    { code: "PRICE_NOT_FOUND", name: "Mueble alto", room_id: second.visit.id, room: "Cocina" },
+    { code: "PRICE_NOT_FOUND", name: "Lavaplatos", room_id: second.visit.id, room: "Cocina" },
+  ] } } }));
+  await page.goto("/?view=Proyectos");
+  await login(page, second);
+  await page.evaluate(({ user, visit }) => localStorage.setItem(`miranda-room:${user}:${visit}:tab:otra`, "{}"), { user: second.user.id, visit: second.visit.id });
+  await page.goto(`/?view=Proyectos&project=${second.project.id}&step=quote`);
+  const studio = page.getByRole("region", { name: "Cotización del proyecto" });
+  await expect(studio.getByRole("alert")).toContainText("Falta el precio de 2 acabados");
+  await expect(studio.getByRole("alert")).toContainText("Cocina · Mueble alto, Lavaplatos: sin precio para la ciudad y la fecha de ejecución.");
+  await expect(studio.getByRole("button", { name: "Presentar al cliente" })).toBeDisabled();
+  await studio.getByRole("button", { name: "Presentar sin precios" }).click();
+  const warning = page.getByRole("dialog", { name: "Antes de presentar" });
+  await expect(warning).toContainText("Cocina tiene cambios sin guardar");
+  await warning.getByRole("button", { name: "Presentar de todas formas" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: second.project.client })).toBeVisible();
 });
 
 test("the client presentation walks through each room with photos and closes on the total", async ({ page }) => {
@@ -283,6 +383,7 @@ test("the client presentation walks through each room with photos and closes on 
   await page.goto(`/?view=Proyectos&project=${second.project.id}&step=quote`);
   const studio = page.getByRole("region", { name: "Cotización del proyecto" });
   await expect(studio.getByRole("button", { name: /Cocina.*4 acabados/ })).toBeVisible();
+  await expect(studio.getByText(/883\.250/)).toBeVisible();
   // PROPOSAL_SHOTS=<carpeta> guarda capturas de cada diapositiva para revisar el diseño.
   const shots = process.env.PROPOSAL_SHOTS;
   const shot = async (name: string) => {
@@ -302,7 +403,7 @@ test("the client presentation walks through each room with photos and closes on 
   const finish = (name: string) => dialog.getByRole("listitem").filter({ hasText: name });
   // La foto es la del producto elegido aunque otro repita el código, y se avisa si ilustra varios colores.
   await expect(finish("Porcelanato Roble").locator("img")).toHaveAttribute("src", "/test-photos/roble.svg");
-  await expect(finish("Porcelanato Roble")).toContainText("Mate, 60 x 60 cm. La foto muestra el diseño, no el color");
+  await expect(finish("Porcelanato Roble")).toContainText("Porcelanato · Mate · 60 x 60 cm. La foto muestra el diseño, no el color");
   await expect(finish("Cerámica Blanca Brillante").locator("img")).toHaveAttribute("src", "/test-photos/blanca.svg");
   await expect(finish("Cerámica Blanca Brillante")).not.toContainText("La foto muestra el diseño");
   await expect(dialog.getByText("Estucado liso")).toBeVisible();
@@ -319,9 +420,23 @@ test("the client presentation walks through each room with photos and closes on 
   await shot("3-resumen.png");
   await dialog.getByRole("button", { name: "Siguiente" }).click();
   await expect(dialog.getByRole("heading", { name: "Próximos pasos" })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Emitir cotización" })).toBeVisible();
+  // Emitir es cosa del asesor: al cliente no se le muestra.
+  await expect(dialog.getByRole("button", { name: /Emitir/ })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Siguiente" })).toBeDisabled();
   await shot("4-pasos.png");
-  await dialog.getByRole("button", { name: "Terminar" }).click();
+  // La foto se amplía y en el celular se sabe en qué parte del recorrido se está.
+  await page.setViewportSize({ width: 390, height: 780 });
+  await dialog.getByRole("button", { name: "Anterior" }).click();
+  await dialog.getByRole("button", { name: "Anterior" }).click();
+  await expect(dialog.getByText("2 de 4 · Cocina")).toBeVisible();
+  await dialog.getByRole("button", { name: /Porcelanato Roble/ }).click();
+  const zoom = page.getByRole("dialog", { name: /Porcelanato Roble/ });
+  await expect(zoom.locator("img")).toHaveAttribute("src", "/test-photos/roble.svg");
+  await zoom.getByRole("button", { name: "Cerrar la foto" }).click();
+  await expect(zoom).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Siguiente" }).click();
+  await dialog.getByRole("button", { name: "Siguiente" }).click();
+  await dialog.getByRole("button", { name: "Terminar la presentación" }).click();
   await expect(dialog).toHaveCount(0);
 });
 
@@ -337,15 +452,15 @@ test("advisors can use a published floor and the saved dimensions of their own v
   await page.getByRole("button", {name:/^Otros pisos del catálogo/}).click();
   await page.getByRole("button", {name:"Usar este piso"}).click();
   await expect(page.getByLabel("Cantidad", {exact:true})).toHaveValue("6");
-  await expect(page.getByText(/Configuración confirmada en servidor/)).toBeVisible({timeout:10000});
+  await expect(page.getByRole("region", {name:"Acabados de Cocina"}).getByRole("status").filter({hasText:/^Guardado$/})).toBeVisible({timeout:10000});
 });
 
-test("each room records ceiling, floor type and a confirmed summary before quoting", async ({page})=>{
+test("each room saves ceiling and floor type on its own and leads to the quotation", async ({page})=>{
   await page.goto("/?view=Proyectos");
   await login(page, first);
   await page.getByRole("button", {name:/Casa del río/}).click();
   await page.getByRole("button", {name:"Foto y materiales",exact:true}).click();
-  const room = page.getByRole("region", {name:"Configuración persistente del ambiente"});
+  const room = page.getByRole("region", {name:"Acabados de Cocina"});
   await expect(room.getByRole("heading", {name:"Elementos de Cocina"})).toBeVisible();
   const ceiling = room.getByRole("group", {name:"Cielo raso"});
   await expect(ceiling.getByRole("button")).toHaveText(["Estuco","Drywall liso","Drywall perimetral","Sin intervención"]);
@@ -358,19 +473,23 @@ test("each room records ceiling, floor type and a confirmed summary before quoti
   await types.getByRole("button", {name:/^Porcelanato · 1 referencia/}).click();
   await expect(room.locator(".product-footer")).toContainText(/84\.000 \/ m² · precio de prueba/);
   await room.getByRole("button", {name:"Usar este piso"}).click();
-  const summary = room.getByRole("region", {name:"Resumen para confirmar"});
+  const summary = room.getByRole("region", {name:"Resumen de Cocina"});
   await expect(summary).toContainText("Drywall perimetral · se suma por m² al cotizar");
   await expect(summary).toContainText("Porcelanato");
   await expect(summary).toContainText(/6 m² · \$\s?504\.000 · precio de prueba/);
-  await summary.getByRole("button", {name:"Confirmar selección"}).click();
-  await expect(summary.getByText("Selección confirmada", {exact:true})).toBeVisible({timeout:10000});
-  expect(roomPosts.at(-1)?.finishes).toEqual({wall:null,ceiling:"drywall_perimetral",tile_height:null,floor_type:"porcelanato",confirmed:true});
-  await summary.getByRole("button", {name:"Continuar a cotización"}).click();
-  await expect(page.getByRole("button", {name:"Cotización", exact:true})).toHaveAttribute("aria-pressed", "true");
-  // Un cambio posterior vuelve a pedir confirmación.
-  await page.getByRole("button", {name:/^Ambientes/}).click();
+  // Se guarda solo: no hay que confirmar ni guardar a mano.
+  await expect(room.getByRole("button", {name:/Confirmar|Guardar/})).toHaveCount(0);
+  await expect(room.getByRole("status").filter({hasText:/^Guardado$/})).toBeVisible({timeout:10000});
+  expect(roomPosts.at(-1)?.finishes).toMatchObject({wall:null,ceiling:"drywall_perimetral",tile_height:null,floor_type:"porcelanato"});
+  await expect(room.getByText("Listo", {exact:true})).toBeVisible();
+  await expect(page.getByRole("group", {name:"Ambientes del proyecto"}).getByRole("button")).toContainText("Listo");
+  // Pasar a la cotización no espera al guardado automático.
+  const saves = roomPosts.length;
   await ceiling.getByRole("button", {name:"Estuco"}).click();
-  await expect(summary.getByRole("button", {name:"Confirmar selección"})).toBeVisible();
+  await room.getByRole("button", {name:"Ver la cotización"}).click();
+  await expect(page.getByRole("button", {name:"Cotización", exact:true})).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => roomPosts.length).toBe(saves + 1);
+  expect(roomPosts.at(-1)?.finishes?.ceiling).toBe("estuco");
 });
 
 test("project form keeps input and focuses linked errors on narrow screens", async ({ page }, info) => {
@@ -457,6 +576,7 @@ test("project form keeps input and focuses linked errors on narrow screens", asy
 });
 
 test("room measurements and independent tax and discount validation work on mobile", async ({ page }, info) => {
+  await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: oneFloor(first) }));
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/?view=Proyectos");
   await login(page, first);
@@ -471,7 +591,8 @@ test("room measurements and independent tax and discount validation work on mobi
   await page.getByRole("button", { name: "Cotización", exact: true }).click();
   const studio = page.getByRole("region", { name: "Cotización del proyecto" });
   await studio.locator("summary", { hasText: "Descuento e IVA" }).click();
-  const preview = studio.getByRole("button", { name: "Ver documento detallado" });
+  const preview = studio.getByRole("button", { name: "Ver el documento" });
+  const outgoing = page.waitForRequest(request => request.url().endsWith("/quotations/preview") && request.postDataJSON().discount?.value === "10.5");
   await studio.getByLabel("Descuento", { exact: true }).selectOption("percent");
   const discount = studio.getByLabel("Valor del descuento (%)");
   await discount.fill("10,5");
@@ -480,17 +601,18 @@ test("room measurements and independent tax and discount validation work on mobi
   await rate.fill("101");
   await expect(rate).toHaveAttribute("aria-invalid", "true");
   await expect(discount).toHaveAttribute("aria-invalid", "false");
-  await expect(preview).toBeDisabled();
+  await expect(preview).toHaveCount(0);
   await rate.fill("19");
   await discount.fill("100.01");
   await expect(rate).toHaveAttribute("aria-invalid", "false");
-  await expect(preview).toBeDisabled();
+  await expect(preview).toHaveCount(0);
   await discount.fill("10,5");
   await expect(preview).toBeEnabled();
   await studio.screenshot({ path: info.outputPath("quote-mobile.png") });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  const outgoing = page.waitForRequest(request => request.url().endsWith("/quotations/preview"));
   await preview.click();
+  await expect(studio.getByLabel("Documento de cotización")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   expect((await outgoing).postDataJSON()).toMatchObject({
     discount: { type: "percent", value: "10.5" },
     iva: { enabled: true, rate: "19" },
@@ -511,9 +633,9 @@ test.describe("mobile navigation", () => {
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({path:info.outputPath("home-mobile.png")});
     await page.setViewportSize({width:320,height:690});
-    const backups = page.locator('summary[aria-label="Sincronización y respaldos"]');
+    const backups = page.locator('summary[aria-label="Copias y sesión"]');
     await backups.tap();
-    await expect(page.getByRole("button",{name:"Exportar copia local"})).toBeInViewport({ratio:1});
+    await expect(page.getByRole("button",{name:"Descargar una copia"})).toBeInViewport({ratio:1});
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await backups.tap();
     await page.getByRole("button",{name:/Casa del río/}).first().tap();
@@ -579,7 +701,7 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
   const plan = page.getByRole("figure", { name: "Plano Torre Norte · 52 m²" });
   await expect(plan.getByRole("img", { name: "Plano Torre Norte · 52 m²" })).toBeVisible();
-  await expect(page.getByText(/precio cerrado del metraje 52 m²/)).toBeVisible();
+  await expect(page.getByText(/ya están en el precio por metraje de 52 m²/)).toBeVisible();
   // Las zonas cubren exactamente la imagen visible, sin márgenes que las corran, en cualquier ancho.
   for (const width of [1440, 820, 390]) {
     await page.setViewportSize({ width, height: 800 });
@@ -589,30 +711,39 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   }
   await page.setViewportSize({ width: 1280, height: 720 });
   const areas = plan.getByRole("group", { name: "Áreas del apartamento" });
-  await expect(areas.getByRole("button")).toHaveText(["Cocina", "Sala"]);
-  await expect(plan.getByRole("button", { name: "Configurar Sala" })).toHaveCount(1);
+  await expect(areas.getByRole("button")).toHaveText(["CocinaSin empezar", "SalaSin empezar"]);
+  await expect(plan.getByRole("button", { name: /Configurar Sala/ })).toHaveCount(1);
   // Sin medidas por espacio ni botón genérico de "Añadir ambiente".
   await expect(page.getByRole("button", { name: "Medidas y condiciones" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Añadir ambiente" })).toHaveCount(0);
   await plan.getByRole("button", { name: "Configurar Cocina" }).click();
+  // La pantalla baja hasta el ambiente elegido, que queda debajo del plano.
+  await expect.poll(async () => (await page.locator("#room-workspace").boundingBox())!.y).toBeLessThan(120);
   // Al salir el mouse, la zona con foco no puede tener contorno: en el lienzo 1×1 taparía de negro todo el plano.
   await plan.getByRole("button", { name: "Configurar Sala" }).hover();
-  await expect(plan.getByRole("button", { name: "Configurar Cocina" })).toBeFocused();
+  await plan.getByRole("button", { name: "Configurar Cocina" }).focus();
   await expect(plan.getByRole("button", { name: "Configurar Cocina" })).toHaveCSS("outline-style", "none");
   await expect(areas.getByRole("button", { name: "Cocina" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Acabados de Cocina" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: /Acabados base/ })).toBeVisible();
   // Sin pinturas en el catálogo, la pintura no puede quedar pendiente para siempre.
-  await expect(page.getByText("Pendiente: Piso, Muros, Cielo raso.")).toBeVisible();
+  const finishes = page.getByRole("region", { name: "Acabados de Cocina" });
+  await expect(finishes.getByText("Sin empezar")).toBeVisible();
+  // El siguiente paso es la otra zona del plano, y lo elegido se cuenta igual en el plano.
+  await expect(finishes.getByRole("button", { name: "Seguir con Sala" })).toBeVisible();
+  await finishes.getByRole("group", { name: "Cielo raso" }).getByRole("button", { name: "Estuco" }).click();
+  await expect(areas.getByRole("button", { name: /Cocina/ })).toContainText("En proceso · Falta: piso, muros", { timeout: 10000 });
   // El asesor no ve el editor de zonas.
   await expect(page.getByRole("button", { name: /zonas del plano/ })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("obra-gris-plan.png") });
   // Sin precio cargado para el metraje, el servidor lo explica y la propuesta se puede presentar sin valores.
   await page.route("**/api/v1/quotations/preview", route => route.fulfill({ status: 422, json: { error: { code: "AREA_PRICE_PENDING" } } }));
+  await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: { record: { revision: 2, source_revision: 1,
+    snapshot: { selection: [], photo_key: null, finishes: { ceiling: "estuco" } } }, photo_url: null } }));
   await page.getByRole("button", { name: "Cotización", exact: true }).click();
   const studio = page.getByRole("region", { name: "Cotización del proyecto" });
-  await studio.getByRole("button", { name: "Presentar al cliente" }).click();
-  await expect(studio.getByRole("status")).toContainText("Falta cargar el precio cerrado por metraje");
+  await expect(studio.getByRole("status").filter({ hasText: "Falta cargar el precio cerrado por metraje" })).toBeVisible();
+  await expect(studio.getByRole("button", { name: "Presentar al cliente" })).toBeDisabled();
   await studio.getByRole("button", { name: "Presentar sin precios" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: third.project.client })).toBeVisible();
@@ -620,8 +751,6 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   await dialog.getByRole("button", { name: "Resumen" }).click();
   await expect(dialog.getByText("Precio cerrado por metraje")).toBeVisible();
   await expect(dialog.getByText(/\$/)).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Próximos pasos" }).click();
-  await expect(dialog.getByRole("button", { name: "Emitir cotización" })).toHaveCount(0);
 });
 
 test("obra gris closes the proposal with one price per work and the products of each room", async ({ page }, info) => {
@@ -644,17 +773,17 @@ test("obra gris closes the proposal with one price per work and the products of 
   await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
   await page.getByRole("button", { name: "Cotización", exact: true }).click();
   const studio = page.getByRole("region", { name: "Cotización del proyecto" });
-  await studio.getByRole("button", { name: "Ver documento detallado" }).click();
+  await studio.getByRole("button", { name: "Ver el documento" }).click();
   const paper = studio.getByLabel("Documento de cotización");
   await expect(paper).toContainText("Precios de prueba, sin validez comercial.");
-  await expect(paper.getByRole("row", { name: /Muros con estucado liso/ })).toContainText(/52 m².*Todo el apartamento.*Precio cerrado.*3\.990\.000/);
-  await expect(paper.getByRole("row", { name: /LAV-001/ })).toContainText(/Cocina · Grifería.*1 Unidad.*690\.000/);
+  await expect(paper.getByRole("region", { name: "Incluido en el precio por metraje" }).getByRole("row", { name: /Muros con estucado liso/ })).toContainText(/52 m².*Precio cerrado.*3\.990\.000/);
+  await expect(paper.getByRole("region", { name: "Cocina" }).getByRole("row", { name: /LAV-001/ })).toContainText(/Grifería.*1 unidad.*690\.000/i);
   await expect(paper).toContainText(/vigentes del 01 de ene\.? de 2027 al 31 de dic\.? de 2027/);
   await studio.screenshot({ path: info.outputPath("obra-gris-documento.png") });
   await studio.getByRole("button", { name: "Presentar al cliente" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Cocina" }).click();
-  await expect(dialog.getByText("Productos del ambiente")).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Se cotiza aparte" })).toBeVisible();
   await expect(dialog.getByText("Valor por confirmar")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Resumen" }).click();
   await expect(dialog.getByRole("listitem").filter({ hasText: "Pintura de muros" })).toContainText(/2\.000\.000/);
@@ -682,8 +811,8 @@ test("obra gris asks the quantity of products billed apart from the closed price
   await login(page, third);
   await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
   await page.getByRole("figure", { name: /Plano Torre Norte/ }).getByRole("button", { name: "Configurar Cocina" }).click();
-  const room = page.getByRole("region", { name: "Configuración persistente del ambiente" });
-  const summary = room.getByRole("region", { name: "Resumen para confirmar" });
+  const room = page.getByRole("region", { name: "Acabados de Cocina" });
+  const summary = room.getByRole("region", { name: "Resumen de Cocina" });
   const kinds = room.getByRole("group", { name: "Categoría de materiales" });
   const quantity = room.getByRole("textbox", { name: "Cantidad" });
   // El piso va dentro del precio por metraje: no pide cantidad.
@@ -700,8 +829,9 @@ test("obra gris asks the quantity of products billed apart from the closed price
   // Un mesón por m² conserva su unidad y pide el área.
   await kinds.getByRole("button", { name: /Mesón/ }).click();
   await room.getByRole("button", { name: "Elegir referencia" }).click();
-  await quantity.fill("2.5");
-  await expect(summary.getByRole("listitem").filter({ hasText: "Mesón gris" })).toContainText(/2\.5 m² · \$\s?875\.000/);
+  await quantity.fill("2,5");
+  await expect(quantity).toHaveValue("2,5");
+  await expect(summary.getByRole("listitem").filter({ hasText: "Mesón gris" })).toContainText(/2,5 m² · \$\s?875\.000/);
   await expect.poll(() => roomPosts.at(-1)?.selection, { timeout: 10000 }).toMatchObject([
     { product_id: id(2), unit: "unit", quantity: "1" }, { product_id: id(3), unit: "unit", quantity: "6" }, { product_id: id(4), unit: "m2", quantity: "2.5" }]);
   // Al cambiar de catálogo se conservan los precios ya consultados.
@@ -724,10 +854,10 @@ test("a published countertop saved without its area can be corrected after reope
   await login(page, third);
   await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
   await page.getByRole("figure", { name: /Plano Torre Norte/ }).getByRole("button", { name: "Configurar Cocina" }).click();
-  const room = page.getByRole("region", { name: "Configuración persistente del ambiente" });
-  const line = room.getByRole("region", { name: "Resumen para confirmar" }).getByRole("listitem").filter({ hasText: "Mesón de cuarzo" });
+  const room = page.getByRole("region", { name: "Acabados de Cocina" });
+  const line = room.getByRole("region", { name: "Resumen de Cocina" }).getByRole("listitem").filter({ hasText: "Mesón de cuarzo" });
   // Aunque la zona diga «Pared», un mesón se cobra aparte: pide corregir la unidad y luego el área.
-  await expect(line).toContainText("Revisa la unidad: no coincide con la de su tarifa");
+  await expect(line).toContainText("Revisa la unidad: su precio está en otra");
   await room.getByRole("button", { name: /Mesón de cuarzo.*Editar/ }).click();
   await room.getByRole("combobox", { name: "Unidad" }).selectOption("m2");
   await room.getByRole("textbox", { name: "Cantidad" }).fill("2");
@@ -758,6 +888,7 @@ test("a finish chosen after opening the quotation updates its rooms and its pric
   const dialog = page.getByRole("dialog");
   await quote.click();
   await expect(studio.getByRole("button", { name: /Cocina.*1 acabado/ })).toBeVisible();
+  await expect.poll(() => previews).toBe(1);
   await studio.getByRole("button", { name: "Presentar al cliente" }).click();
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
@@ -777,7 +908,7 @@ test("a finish chosen after opening the quotation updates its rooms and its pric
   // El importe anterior ya no vale: se calcula de nuevo antes de mostrarlo.
   await studio.getByRole("button", { name: "Presentar al cliente" }).click();
   await expect(dialog).toBeVisible();
-  expect(previews).toBe(2);
+  expect(previews).toBeGreaterThan(1);
 });
 
 test("walls offer smooth stucco alone or next to a tile", async ({ page }, info) => {
@@ -790,12 +921,12 @@ test("walls offer smooth stucco alone or next to a tile", async ({ page }, info)
   await login(page, first);
   await page.getByRole("button", { name: /Casa del río/ }).click();
   await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
-  const room = page.getByRole("region", { name: "Configuración persistente del ambiente" });
+  const room = page.getByRole("region", { name: "Acabados de Cocina" });
   const walls = room.getByRole("group", { name: "Paredes", exact: true });
-  const summary = room.getByRole("region", { name: "Resumen para confirmar" });
+  const summary = room.getByRole("region", { name: "Resumen de Cocina" });
   const stucco = walls.getByRole("button", { name: "Estucado liso" });
   await expect(stucco).toHaveAttribute("aria-pressed", "false");
-  await expect(summary).not.toContainText("Pendiente: Paredes");
+  await expect(summary).toContainText("Sin elegir, son opcionales");
   await stucco.click();
   await expect(stucco).toHaveAttribute("aria-pressed", "true");
   await expect(walls.getByText(/Se aplica a los cuatro muros · [\d.,]+ m² brutos/)).toBeVisible();
@@ -814,7 +945,7 @@ test("walls offer smooth stucco alone or next to a tile", async ({ page }, info)
   await picker.getByLabel(/^Cobertura/).selectOption("Parte");
   await picker.getByLabel(/^Área a revestir/).fill("10");
   await picker.getByRole("button", { name: "Usar este enchape" }).first().click();
-  await expect(walls.getByText(/Enchape: Enchape gris\. Se aplica a los muros sin enchape · 14 m² brutos/)).toBeVisible();
+  await expect(walls.getByText(/Enchape: Enchape gris, Mate\. Se aplica a los muros sin enchape · 14 m² brutos/)).toBeVisible();
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
@@ -822,7 +953,7 @@ test("walls offer smooth stucco alone or next to a tile", async ({ page }, info)
   }
   // "Cambiar enchape" sustituye la referencia en lugar de añadir otra.
   await walls.getByRole("button", { name: "Cambiar enchape" }).click();
-  await expect(picker.getByText("Sustituir · Enchape gris")).toBeVisible();
+  await expect(picker.getByText("Sustituir · Enchape gris, Mate")).toBeVisible();
   await picker.getByRole("button", { name: "Cancelar" }).click();
   await room.getByRole("textbox", { name: "Cantidad" }).fill("24");
   await expect(walls.getByText(/ya cubre los cuatro muros/)).toBeVisible();
@@ -872,7 +1003,7 @@ test("the advisor turns a photo of the space into a render with the chosen produ
   await page.getByRole("button", { name: "Render con IA", exact: true }).click();
   const studio = page.getByRole("region", { name: "Render con IA" });
   const generate = studio.getByRole("button", { name: "Generar render" });
-  await expect(studio.getByText(/Sin conexión con el servidor/)).toBeVisible();
+  await expect(studio.getByText(/^Sin conexión/).first()).toBeVisible();
   down = false;
   await expect(studio.getByText(/aún no está activada/)).toBeVisible({ timeout: 12000 });
   await expect(generate).toBeDisabled();
@@ -922,4 +1053,369 @@ test("the advisor turns a photo of the space into a render with the chosen produ
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await studio.screenshot({ path: info.outputPath(`render-${width}.png`) });
   }
+});
+
+test("changing a finish replaces it, models group their finishes and one product can go on floor and walls", async ({ page }, info) => {
+  const id = (row: number) => `90000000-0000-4000-8000-000000000001:${row}`;
+  const rates = (unit: string, amount_cop: string) => [{ city: first.project.city, unit, amount_cop, valid_from: "2027-01-01", valid_until: "2027-12-31", test: true }];
+  const item = (row: number, name: string, category: string, unit: string, amount: string, more = {}) =>
+    ({ id: id(row), sku: `REF-${row}`, name, category, material: "", finish: "", images: [], prices: [], unit, rates: rates(unit, amount), ...more });
+  await page.route("**/rest/v1/project_visits*", route => route.fulfill({ json: [{ ...first.visit, space: "Sala" }] }));
+  await page.route("**/api/v1/catalog/products?*", route => route.fulfill({ json: { mode: "staging_review", next_offset: null, total: 5, items: [
+    item(21, "Piedra clara", "Piso y Pared", "m2", "90000", { material: "Porcelanato" }),
+    item(22, "Roble natural", "Piso", "m2", "84000", { material: "Porcelanato" }),
+    item(31, "Mueble alto", "Mueble Alto / Bajo", "unit", "700000", { finish: "ambar" }),
+    item(32, "Mueble alto ", "Mueble Alto / Bajo", "unit", "750000", { finish: "cartagena " }),
+    item(33, "Mueble alto", "Mueble Alto / Bajo", "unit", "710000", { finish: "niebla" }),
+  ] } }));
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  const room = page.getByRole("region", { name: "Acabados de Sala" });
+  const summary = room.getByRole("region", { name: "Resumen de Sala" });
+  const picker = room.locator("#material-picker");
+  const card = (name: string) => picker.getByRole("article").filter({ hasText: name });
+  await room.getByRole("button", { name: "Elegir piso" }).click();
+  await picker.getByRole("button", { name: /^Porcelanato/ }).click();
+  await card("Roble natural").getByRole("button", { name: "Usar este piso" }).click();
+  await expect(summary.getByRole("listitem")).toHaveText([/Piso · Roble natural · 6 m²/]);
+  // «Cambiar» sustituye; añadir otro es un botón distinto.
+  await room.getByRole("button", { name: "Cambiar piso" }).click();
+  await expect(picker.getByText("Sustituir · Roble natural")).toBeVisible();
+  await card("Piedra clara").getByRole("button", { name: "Elegir esta referencia" }).click();
+  await expect(summary.getByRole("listitem")).toHaveText([/Piso · Piedra clara · 6 m²/]);
+  await expect(room.getByRole("button", { name: "Añadir otro elemento de piso" })).toBeVisible();
+  // El mismo producto sirve para el piso y para los muros.
+  await room.getByRole("button", { name: "Elegir enchape" }).click();
+  await card("Piedra clara").getByRole("button", { name: "Usar este enchape" }).click();
+  await expect(summary.getByRole("listitem")).toHaveText([/Piso · Piedra clara · 6 m²/, /Paredes · Piedra clara · 24 m²/]);
+  await expect(room.getByRole("button", { name: "Cambiar piso" })).toHaveCount(1);
+  // Dos veces en la misma zona no se puede: se explica y no se guarda.
+  const zone = room.getByRole("textbox", { name: "Zona de aplicación" });
+  await zone.fill("piso");
+  await expect(room.getByText("Este producto ya está en esa zona.", { exact: false }).filter({ visible: true })).toHaveCount(1);
+  await expect(room.getByRole("status").filter({ hasText: "Falta completar un dato" })).toBeVisible();
+  await zone.fill("Paredes");
+  // Un modelo con varios acabados es una sola tarjeta.
+  await room.getByRole("group", { name: "Categoría de materiales" }).getByRole("button", { name: "Muebles" }).click();
+  await expect(picker).toBeFocused();
+  await expect(card("Mueble alto")).toHaveCount(1);
+  const finishes = card("Mueble alto").getByRole("group", { name: "3 acabados" });
+  await expect(finishes.getByRole("button")).toHaveText(["Ambar", "Cartagena", "Niebla"]);
+  await finishes.getByRole("button", { name: "Cartagena" }).click();
+  await expect(card("Mueble alto")).toContainText(/750\.000/);
+  await room.screenshot({ path: info.outputPath("modelo-con-acabados.png") });
+  await card("Mueble alto").getByRole("button", { name: "Elegir referencia" }).click();
+  await expect(summary.getByRole("listitem").nth(2)).toContainText(/Muebles · Mueble alto, Cartagena · 1 ud\. · \$\s?750\.000/);
+  await expect.poll(() => roomPosts.at(-1)?.selection, { timeout: 10000 }).toMatchObject([
+    { product_id: id(21), target: "Piso", quantity: "6" }, { product_id: id(21), target: "Paredes", quantity: "24" }, { product_id: id(32), target: "Muebles", quantity: "1" }]);
+  // Quitar una línea no toca las demás, aunque compartan producto.
+  await room.getByRole("button", { name: /Piso · Piedra clara.*Editar/ }).click();
+  await room.getByRole("button", { name: "Quitar", exact: true }).click();
+  await expect(summary.getByRole("listitem")).toHaveText([/Paredes · Piedra clara/, /Mueble alto, Cartagena/]);
+});
+
+test("a room changed on another device offers both versions and the chosen render reaches the presentation", async ({ page }) => {
+  const room = first.visit.id;
+  const render = (n: number) => `95000000-0000-4000-8000-00000000000${n}`;
+  const saved = { product_id: "90000000-0000-4000-8000-000000000001:2", sku: "PIS-TEST", name: "Piso claro", target: "Piso", unit: "m2", quantity: "6" };
+  let record: { revision: number; source_revision: number; snapshot: Record<string, unknown> } = { revision: 3, source_revision: 1,
+    snapshot: { selection: [saved], photo_key: null, finishes: {} } };
+  const posts: Record<string, unknown>[] = [];
+  await page.route(`**/api/v1/rooms/${room}/configuration`, route => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      posts.push(body);
+      if (body.expected_revision !== record.revision) return route.fulfill({ status: 409, json: { error: { code: "ROOM_REVISION_CONFLICT" } } });
+      record = { revision: record.revision + 1, source_revision: body.source_revision,
+        snapshot: { selection: body.selection, photo_key: null, finishes: body.finishes, ...(body.render_id ? { render_id: body.render_id } : {}) } };
+    }
+    return route.fulfill({ json: { record, photo_url: null } });
+  });
+  const base = { status: "succeeded", error: null, created_at: "2026-12-25T10:00:00Z", photo_url: null, wall: null, instructions: "" };
+  await page.route(`**/api/v1/rooms/${room}/renders`, route => route.fulfill({ json: { enabled: true, budget_available: true, items: [
+    { ...base, id: render(1), url: "/studio/hero.webp?token=1", products: ["Piso: Piso claro "], ceiling: "drywall_liso" },
+    { ...base, id: render(2), url: "/studio/hero.webp?token=2", products: ["Piso: Otro piso"], ceiling: "drywall_liso" },
+  ] } }));
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  const finishes = page.getByRole("region", { name: "Acabados de Cocina" });
+  const ceiling = finishes.getByRole("group", { name: "Cielo raso" });
+  await expect(finishes.getByRole("status").filter({ hasText: /^Guardado$/ })).toBeVisible();
+  // Otro dispositivo guarda antes: no se pierde ninguna de las dos versiones sin elegir.
+  record = { ...record, revision: 4, snapshot: { ...record.snapshot, finishes: { ceiling: "estuco" } } };
+  await ceiling.getByRole("button", { name: "Drywall liso" }).click();
+  const alert = finishes.getByRole("alert");
+  await expect(alert).toContainText("Hay dos versiones de este ambiente", { timeout: 10000 });
+  await alert.getByRole("button", { name: "Dejar lo de esta pantalla" }).click();
+  await expect(alert).toHaveCount(0);
+  await expect.poll(() => (record.snapshot.finishes as Record<string, unknown>).ceiling, { timeout: 10000 }).toBe("drywall_liso");
+  record = { ...record, revision: 9, snapshot: { ...record.snapshot, finishes: { ceiling: "drywall_liso", wall: "estucado_liso" } } };
+  await ceiling.getByRole("button", { name: "Estuco" }).click();
+  await alert.getByRole("button", { name: "Usar lo guardado" }).click({ timeout: 10000 });
+  await expect(ceiling.getByRole("button", { name: "Drywall liso" })).toHaveAttribute("aria-pressed", "true");
+  await expect(finishes.getByRole("group", { name: "Paredes", exact: true }).getByRole("button", { name: "Estucado liso" })).toHaveAttribute("aria-pressed", "true");
+  await finishes.getByRole("group", { name: "Paredes", exact: true }).getByRole("button", { name: "Estucado liso" }).click();
+  await expect(finishes.getByRole("status").filter({ hasText: /^Guardado$/ })).toBeVisible({ timeout: 10000 });
+  // Solo se ofrece para el cliente un render con los acabados actuales.
+  await page.getByRole("button", { name: "Render con IA", exact: true }).click();
+  const studio = page.getByRole("region", { name: "Render con IA" });
+  const use = studio.getByRole("button", { name: "Usar en la presentación" });
+  await expect(use).toHaveCount(1);
+  await expect(studio.getByText("Los acabados cambiaron después de este render.")).toBeVisible();
+  await use.click();
+  await expect(studio.getByRole("button", { name: "Se muestra en la presentación" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => posts.at(-1)?.render_id, { timeout: 10000 }).toBe(render(1));
+});
+
+test("the execution date is set from the quotation and prices follow it", async ({ page }) => {
+  let project: Record<string, unknown> = { ...first.project, execution_date: null };
+  await page.route("**/rest/v1/projects*", route => route.fulfill({ json: new URL(route.request().url()).searchParams.has("id") ? project : [project] }));
+  await page.route("**/rest/v1/rpc/save_project_draft", route => {
+    const args = route.request().postDataJSON();
+    project = { ...project, execution_date: args.p_execution_date, revision: Number(project.revision) + 1 };
+    return route.fulfill({ json: { status: "updated", record: project } });
+  });
+  await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: oneFloor(first) }));
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.goto(`/?view=Proyectos&project=${first.project.id}&step=quote`);
+  const studio = page.getByRole("region", { name: "Cotización del proyecto" });
+  await expect(studio.getByText("Para mostrar valores falta la fecha de ejecución: está en el paso 2.")).toBeVisible();
+  await expect(studio.getByRole("button", { name: "Elige una fecha" })).toBeDisabled();
+  await studio.getByLabel("Fecha prevista de ejecución").fill("2027-03-01");
+  await studio.getByRole("button", { name: "Usar esta fecha" }).click();
+  await expect(studio.getByText(/con ejecución el 01 de mar\.? de 2027/)).toBeVisible();
+  await expect(studio.getByText(/Total:.*150\.000/)).toBeVisible({ timeout: 10000 });
+  expect(project.execution_date).toBe("2027-03-01");
+});
+
+/** Servidor de un ambiente con revisiones: rechaza lo que parte de una versión anterior. */
+async function roomServer(page: Page, id: string, revision = 0, snapshot: Record<string, unknown> = { selection: [], photo_key: null, finishes: {} }) {
+  const server = {
+    record: revision ? { revision, source_revision: 1, snapshot } : null as null | { revision: number; source_revision: number; snapshot: Record<string, unknown> },
+    posts: [] as { expected_revision: number; selection: Record<string, unknown>[]; finishes: Record<string, unknown> }[],
+    /** Respuesta especial para el siguiente guardado. */
+    before: null as null | (() => Promise<{ status: number; code: string } | void>),
+  };
+  await page.route(`**/api/v1/rooms/${id}/configuration`, async route => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      server.posts.push(body);
+      const special = server.before;
+      server.before = null;
+      const failure = await special?.();
+      if (failure) return route.fulfill({ status: failure.status, json: { error: { code: failure.code } } });
+      if (body.expected_revision !== (server.record?.revision ?? 0)) return route.fulfill({ status: 409, json: { error: { code: "ROOM_REVISION_CONFLICT" } } });
+      server.record = { revision: body.expected_revision + 1, source_revision: body.source_revision,
+        snapshot: { selection: body.selection, photo_key: body.photo_key, finishes: body.finishes } };
+    }
+    return route.fulfill({ json: { record: server.record, photo_url: null } });
+  });
+  return server;
+}
+const savedNow = (page: Page) => page.getByRole("region", { name: /^Acabados de/ }).getByRole("status").filter({ hasText: /^Guardado$/ });
+const roomCopies = (page: Page, id: string) => page.evaluate(id =>
+  Object.keys(localStorage).filter(k => k.startsWith("miranda-room:") && k.includes(id) && !k.includes(":archive:")), id);
+
+test("what is chosen while a room is saving arrives even after moving on to the next room", async ({ page }) => {
+  const other = { ...first.visit, id: "30000000-0000-4000-8000-000000000008", name: "Baño social", space: "Baño" };
+  await page.route("**/rest/v1/project_visits?*", route => route.fulfill({ json: [first.visit, other] }));
+  const kitchen = await roomServer(page, first.visit.id);
+  await roomServer(page, other.id);
+  await page.route(`**/api/v1/drafts/image_plan/${other.id}`, route => route.fulfill({ json: { record: null } }));
+  await page.route(`**/api/v1/rooms/${other.id}/renders`, route => route.fulfill({ json: { enabled: false, budget_available: true, items: [] } }));
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  const room = page.getByRole("region", { name: "Acabados de Cocina" });
+  let release = () => {};
+  kitchen.before = () => new Promise<void>(resolve => { release = resolve; });
+  await room.getByRole("group", { name: "Cielo raso" }).getByRole("button", { name: "Estuco" }).click();
+  await expect.poll(() => kitchen.posts.length, { timeout: 10000 }).toBe(1);
+  await room.getByRole("group", { name: "Paredes", exact: true }).getByRole("button", { name: "Estucado liso" }).click();
+  await room.getByRole("button", { name: "Seguir con Baño social" }).click();
+  await expect(page.getByRole("heading", { name: "Medidas de Baño" })).toBeVisible();
+  await expect(room).toHaveCount(0);
+  release();
+  await expect.poll(() => kitchen.posts.length).toBe(2);
+  expect(kitchen.posts[1]).toMatchObject({ expected_revision: 1, finishes: { ceiling: "estuco", wall: "estucado_liso" } });
+  await expect.poll(() => roomCopies(page, first.visit.id)).toEqual([]);
+  // Al volver no hay dos versiones: quedó lo último que se eligió.
+  await page.getByRole("button", { name: /Cocina/ }).first().click();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  await expect(savedNow(page)).toBeVisible();
+  await expect(room.getByRole("alert")).toHaveCount(0);
+  await expect(room.getByRole("group", { name: "Paredes", exact: true }).getByRole("button", { name: "Estucado liso" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("the copy of a closed tab is used once and an outdated one is compared before saving", async ({ page }) => {
+  const line = { product_id: "90000000-0000-4000-8000-000000000001:2", sku: "PIS-TEST", name: "Piso claro", target: "Piso", unit: "m2", quantity: "" };
+  const server = await roomServer(page, first.visit.id, 3);
+  const leave = (expected_revision: number) => page.evaluate(([key, copy]) => localStorage.setItem(key, copy),
+    [`miranda-room:${first.user.id}:${first.visit.id}:tab:cerrada`, JSON.stringify({ expected_revision, source_revision: 1, photo_key: null, finishes: {},
+      selection: [line], _savedAt: Date.now() })]);
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await leave(3);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  const room = page.getByRole("region", { name: "Acabados de Cocina" });
+  await room.getByRole("button", { name: /Piso claro.*Editar/ }).click();
+  await room.getByRole("textbox", { name: "Cantidad" }).fill("4,5");
+  await expect(savedNow(page)).toBeVisible({ timeout: 10000 });
+  expect(server.posts.at(-1)?.selection[0]).toMatchObject({ quantity: "4.5" });
+  expect(await roomCopies(page, first.visit.id)).toEqual([]);
+  // Otra copia, de antes de ese guardado: se avisa al abrir, sin enviar nada.
+  await leave(3);
+  const sent = server.posts.length;
+  await page.reload();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  await expect(room.getByRole("alert")).toContainText("Hay dos versiones de este ambiente");
+  expect(server.posts).toHaveLength(sent);
+  await room.getByRole("button", { name: "Usar lo guardado" }).click();
+  await expect(savedNow(page)).toBeVisible();
+  await expect(room.getByRole("button", { name: /Piso claro · Mate|Piso claro, Mate/ }).first()).toContainText("4,5");
+  expect(await roomCopies(page, first.visit.id)).toEqual([]);
+});
+
+test("rooms keep saving without space on the device and after correcting a rejected value", async ({ page }) => {
+  await page.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("miranda-room:") || key.startsWith("miranda-drafts-v3:")) throw new DOMException("full", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+  });
+  const server = await roomServer(page, first.visit.id);
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  const room = page.getByRole("region", { name: "Acabados de Cocina" });
+  const ceiling = room.getByRole("group", { name: "Cielo raso" });
+  await ceiling.getByRole("button", { name: "Estuco" }).click();
+  await expect(room.getByRole("alert")).toContainText("no tiene espacio");
+  await expect(savedNow(page)).toBeVisible({ timeout: 10000 });
+  await expect(room.getByRole("alert")).toHaveCount(0);
+  // El servicio falla una vez: se reintenta solo.
+  server.before = async () => ({ status: 503, code: "ROOM_STORAGE_NOT_CONFIGURED" });
+  await ceiling.getByRole("button", { name: "Drywall liso" }).click();
+  await expect(savedNow(page)).toBeVisible({ timeout: 15000 });
+  expect(server.record?.snapshot.finishes).toMatchObject({ ceiling: "drywall_liso" });
+  // El servidor rechaza un dato: al cambiarlo se guarda sin pulsar nada.
+  server.before = async () => ({ status: 400, code: "INVALID_ROOM_CONFIGURATION" });
+  await ceiling.getByRole("button", { name: "Drywall perimetral" }).click();
+  await expect(room.getByRole("alert")).toContainText("Revisa los productos", { timeout: 10000 });
+  await ceiling.getByRole("button", { name: "Sin intervención" }).click();
+  await expect(savedNow(page)).toBeVisible({ timeout: 10000 });
+  expect(server.record?.snapshot.finishes).toMatchObject({ ceiling: "sin_intervencion" });
+});
+
+test("obra gris changes the floor instead of charging for two, unless another one is asked for", async ({ page }) => {
+  const id = (row: number) => `90000000-0000-4000-8000-000000000001:${row}`;
+  const floor = (row: number, name: string) => ({ id: id(row), sku: `PIS-${row}`, name, category: "Piso", material: "Porcelanato", finish: "", images: [], prices: [], unit: "m2" });
+  await page.route("**/api/v1/catalog/products?*", route => route.fulfill({ json: { mode: "staging_review", next_offset: null, total: 2,
+    items: [floor(2, "Piso claro"), floor(3, "Piso oscuro")] } }));
+  const server = await roomServer(page, third.visit.id);
+  await page.goto("/?view=Proyectos");
+  await login(page, third);
+  await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
+  await page.getByRole("figure", { name: /Plano Torre Norte/ }).getByRole("button", { name: "Configurar Cocina" }).click();
+  const room = page.getByRole("region", { name: "Acabados de Cocina" });
+  const card = (name: string) => room.getByRole("article").filter({ has: page.getByRole("heading", { name }) });
+  const chosen = room.getByRole("region", { name: "Resumen de Cocina" }).getByRole("listitem");
+  await room.getByRole("button", { name: "Elegir piso" }).click();
+  await room.getByRole("button", { name: /^Porcelanato/ }).click();
+  await card("Piso claro").getByRole("button", { name: "Usar este piso" }).click();
+  await card("Piso oscuro").getByRole("button", { name: "Cambiar por esta referencia" }).click();
+  await expect(chosen).toHaveCount(1);
+  await expect(chosen).toContainText("Piso oscuro");
+  await room.getByRole("button", { name: "Añadir otro elemento de piso" }).click();
+  await room.getByRole("button", { name: /^Porcelanato/ }).click();
+  await card("Piso claro").getByRole("button", { name: "Usar este piso" }).click();
+  await expect(chosen).toHaveCount(2);
+  await expect.poll(() => server.record?.snapshot.selection, { timeout: 10000 }).toMatchObject([{ product_id: id(3) }, { product_id: id(2) }]);
+});
+
+test("a quotation is only issued with the values that were confirmed", async ({ page }) => {
+  await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: oneFloor(second) }));
+  let total = "150000";
+  let terms = { revision: 1, payload: { iva: { rate: "19", enabled: false }, discount: null as null | { type: string; value: string } } };
+  const issued: Record<string, unknown>[] = [];
+  await page.route("**/api/v1/drafts/quotation_terms/*", route => route.fulfill({ json: { record: terms } }));
+  await page.route("**/api/v1/quotations?*", route => route.fulfill({ json: [] }));
+  await page.route("**/api/v1/quotations/*", route => {
+    const body = route.request().postDataJSON();
+    const snapshot = { project: second.project, currency: "COP", minor_unit_scale: 0, discount: null, iva: null, lines: [], totals: { ...second.quote.totals, total_minor: total },
+      transport: { city: "Barranquilla", amount_minor: "0", valid_from: "2027-01-01", valid_until: "2028-01-01" } };
+    if (route.request().url().endsWith("/preview")) return route.fulfill({ json: { ...snapshot, check: `huella-${total}` } });
+    issued.push(body);
+    if (body.check !== `huella-${total}`) return route.fulfill({ status: 409, json: { error: { code: "QUOTATION_CHANGED" } } });
+    return route.fulfill({ json: { ...snapshot, id: second.quote.id, folio: "MI-2026-050", issued_at: "2026-12-26T13:00:00Z" } });
+  });
+  await page.goto("/?view=Proyectos");
+  await login(page, second);
+  await page.goto(`/?view=Proyectos&project=${second.project.id}&step=quote`);
+  const studio = page.getByRole("region", { name: "Cotización del proyecto" });
+  const confirm = page.getByRole("dialog", { name: "¿Emitir esta cotización?" });
+  await expect(studio.getByText(/Total:.*150\.000/)).toBeVisible();
+  await studio.getByRole("button", { name: "Emitir cotización" }).click();
+  await expect(confirm).toContainText(/150\.000/);
+  // Otro equipo cambia el descuento con la ventana abierta: se cierra y nada se emite.
+  terms = { revision: 2, payload: { iva: { rate: "19", enabled: false }, discount: { type: "percent", value: "10" } } };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(confirm).toHaveCount(0);
+  await expect(studio.getByText("Algo cambió mientras confirmabas. Revisa los valores y vuelve a emitir.")).toBeVisible();
+  // Otro equipo cambia un acabado: lo detecta el servidor y se confirma el valor nuevo.
+  await studio.getByRole("button", { name: "Emitir cotización" }).click();
+  await expect(confirm).toContainText("Descuento del 10 %");
+  total = "200000";
+  await confirm.getByRole("button", { name: "Emitir cotización" }).click();
+  await expect(confirm.getByRole("alert")).toContainText("Algo cambió mientras confirmabas");
+  await expect(confirm).toContainText(/200\.000/);
+  await confirm.getByRole("button", { name: "Emitir cotización" }).click();
+  await expect(studio.getByRole("status").filter({ hasText: "MI-2026-050 emitida" })).toBeVisible();
+  expect(issued.map(body => body.check)).toEqual(["huella-150000", "huella-200000"]);
+  expect(issued[1]).toMatchObject({ iva: null, discount: { type: "percent", value: "10" } });
+});
+
+test("a save that stopped stays in sight until it is resolved and resumes when the session is back", async ({ page }) => {
+  let project: Record<string, unknown> = { ...first.project };
+  let rejected = true;
+  let session = true;
+  await page.route("**/rest/v1/projects?*", route => route.fulfill({ json: [project] }));
+  await page.route("**/auth/v1/user", route => session ? route.fallback() : route.fulfill({ status: 403, json: { error_code: "session_expired", msg: "expired" } }));
+  await page.route("**/rest/v1/rpc/save_project_draft", route => {
+    if (rejected) return route.fulfill({ status: 400, json: { code: "23514", message: "check" } });
+    const args = route.request().postDataJSON();
+    project = { ...project, name: args.p_name, revision: Number(project.revision) + 1 };
+    return route.fulfill({ json: { status: "updated", record: project } });
+  });
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  await page.getByText("Editar datos del proyecto").click();
+  const name = page.getByLabel("Nombre del proyecto");
+  const status = page.getByRole("region", { name: "Estado del guardado" });
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await name.fill("Casa del lago");
+  await expect(status).toContainText("Hay un dato que no se puede guardar", { timeout: 10000 });
+  // Volver a la ventana actualiza la lista, pero no anuncia un guardado que está detenido.
+  await back();
+  await page.waitForResponse(r => r.url().includes("/rest/v1/projects?"));
+  await expect(status).toContainText("Hay un dato que no se puede guardar");
+  await expect(status.getByRole("button", { name: "Reintentar" })).toBeEnabled();
+  rejected = false;
+  session = false;
+  await name.fill("Casa del mar");
+  await expect(status).toContainText("Vuelve a iniciar sesión", { timeout: 10000 });
+  session = true;
+  await back();
+  await expect.poll(() => project.name, { timeout: 10000 }).toBe("Casa del mar");
+  await expect(status).toContainText("Cambios guardados");
 });

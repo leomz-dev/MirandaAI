@@ -18,7 +18,7 @@ const fields = {
   city: ["Ciudad", "Selecciona una ciudad."],
   date: ["Fecha de visita", "Indica la fecha de la visita."],
   executionDate: ["Fecha prevista de ejecución", ""],
-  projectType: ["Tipo de proyecto", ""],
+  projectType: ["Tipo de proyecto", "Elige el tipo de proyecto."],
   builderId: ["Constructora", "Selecciona la constructora."],
   builderProjectId: ["Proyecto de la constructora", "Selecciona el proyecto de la constructora."],
   builderUnitId: ["Metraje", "Selecciona el metraje del apartamento."],
@@ -29,7 +29,8 @@ type Values = Pick<Project, Field>;
 const builderFields: Field[] = ["builderId", "builderProjectId", "builderUnitId"];
 function issues(values: Values) {
   // Constructora, proyecto y metraje solo se exigen en Obra gris.
-  return (Object.keys(fields) as Field[]).filter(key => fields[key][1] && !values[key]?.trim() &&
+  // Sin elegir, el tipo es Remodelación: es lo que ya muestra la lista.
+  return (Object.keys(fields) as Field[]).filter(key => fields[key][1] && key !== "projectType" && !values[key]?.trim() &&
     (!builderFields.includes(key) || values.projectType === "obra_gris"));
 }
 
@@ -99,7 +100,7 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
     const attrs = {
       id: id(key), name: key, required, value: shown[key] ?? "",
       "aria-invalid": invalid,
-      "aria-describedby": invalid ? id(key) + "-error" : !required ? id(key) + "-help" : undefined,
+      "aria-describedby": invalid ? id(key) + "-error" : !required || key === "projectType" ? id(key) + "-help" : undefined,
       onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => choose(key, e.target.value),
     };
     return (
@@ -168,7 +169,7 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
         {typesReady && type === "obra_gris" && field("builderUnitId")}
         {typesReady && (
           <p id={id("projectType") + "-help"} className="form-help col-span-full">
-            Remodelación conserva el recorrido actual por espacio. Obra gris pide la constructora, uno de sus proyectos y el metraje, muestra el plano oficial y se centra en pisos, muros, pintura y cielo raso.
+            Remodelación se cotiza midiendo cada ambiente; Obra gris es un apartamento de constructora, con su plano y un precio cerrado por metraje.
             {failed ? " No se pudo leer la lista de constructoras; inténtalo de nuevo más tarde." :
               catalog && !obraGrisReady ? " La lista de constructoras aún no está cargada." :
               pending ? " El cambio a Obra gris se guarda al elegir el metraje." : ""}
@@ -216,13 +217,13 @@ export function CreateProjectModal({ onClose, onSubmit }: {
   return (
     <Dialog className="form-dialog form-dialog-project" titleId="create-title" onClose={onClose}>
       <form onSubmit={create} noValidate className="form-editor">
-        <FormHeading context="Proyectos" detail="Borrador" id="create-title" title="Crear proyecto" onClose={onClose} />
+        <FormHeading context="Proyectos" detail="Nuevo" id="create-title" title="Crear proyecto" onClose={onClose} />
         <div className="form-body">
           <ProjectFields creating submitted={submitted} values={values}
             onChange={(key, value) => setValues(current => ({ ...current, [key]: value }))} />
         </div>
         <footer className="form-footer">
-          <p><Icon name="clock" size={18} /> El borrador se guarda primero en este dispositivo.</p>
+          <p><Icon name="check" size={18} /> Se guarda solo mientras trabajas.</p>
           <div>
             <Button type="button" onClick={onClose}>Cancelar</Button>
             <Button type="submit" variant="primary">Crear proyecto <Icon name="arrow" size={16} /></Button>

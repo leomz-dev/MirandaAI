@@ -38,6 +38,14 @@ export function chosenFinishes(f?: { wall?: string | null; ceiling?: string | nu
   ];
 }
 
+/** Identidad de una línea elegida: el mismo producto en otra zona es otra línea. «Pared» o «Muros» son «Paredes». */
+export const selectionKey = (s: { product_id: string; target: string }) =>
+  `${s.product_id}|${s.target.trim().toLocaleLowerCase('es').replace(/^(pared|muros?)$/, 'paredes')}`;
+
+/** Lo que muestra un render: cada referencia en su zona y los acabados sin producto. Si cambia, ya no representa la propuesta. */
+export const shownWork = (products: { product_id: string; target: string }[], finishes?: { wall?: string | null; ceiling?: string | null } | null) =>
+  [...products.map(selectionKey), ...chosenFinishes(finishes).map((f) => `${f.key}|${f.name}`)].sort().join('\n');
+
 /** Tipos de piso nombrados por el negocio. Se reconocen por el campo Material del catálogo. */
 export const floorTypes = [
   { id: 'ceramica', label: 'Cerámica', pattern: /^cer[aá]mica$/i },

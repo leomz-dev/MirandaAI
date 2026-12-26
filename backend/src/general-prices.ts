@@ -30,6 +30,10 @@ export function surfaceOf(category: string, line: { name?: string; target: strin
   return headings.includes('Pared') ? 'enchape' : 'piso';
 }
 
+/** Igual que `surfaceOf`, también cuando el producto ya no está en el catálogo: entonces decide la zona. */
+export const lineSurface = (category: string | undefined, line: { name?: string; target: string }) =>
+  surfaceOf(category ?? (isWallTarget(line.target) ? 'Pared' : isFloorTarget(line.target) ? 'Piso' : line.target), line);
+
 /** Obra gris: trabajo por metraje que corresponde a una referencia de piso, enchape o pintura. */
 export function areaFinish(surface: Surface, material?: string | null): GeneralFinish {
   if (surface === 'pintura') return { item: 'pintura', finish: 'general' };

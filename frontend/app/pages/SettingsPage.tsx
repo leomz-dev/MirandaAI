@@ -12,7 +12,7 @@ import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwis
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { Avatar, InviteDialog, TeamSettings, type Member } from "../components/TeamSettings";
-import { integrationRequest } from "../lib/integration";
+import { errorText, integrationRequest } from "../lib/integration";
 import styles from "./settings.module.css";
 
 type Props = {
@@ -38,7 +38,7 @@ function useSettingsData<T>(client: SupabaseClient, path: "admin/users" | "capab
       .then(value => { if (!request.signal.aborted) setData(value); })
       .catch(e => {
         if (request.signal.aborted) return;
-        setError(e instanceof Error && e.name === "Error" ? e.message : "No se pudo completar la consulta.");
+        setError(errorText(e, "No se pudo completar la consulta."));
       })
       .finally(() => { if (!request.signal.aborted) setBusy(false); });
     return () => request.abort();

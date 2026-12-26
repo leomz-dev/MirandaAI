@@ -133,8 +133,8 @@ export function AppShell({
           {children}
         </main>
         <footer className="flex flex-wrap justify-between gap-3 px-5 py-8 text-xs text-slate-600 lg:px-8">
-          <span>Miranda Innovación · Espacio de proyectos</span>
-          <span>Precios, renders y cotizaciones sujetos a aprobación</span>
+          <span>Miranda Innovación · Cotizador</span>
+          <span>Tus cambios se guardan solos</span>
         </footer>
       </div>
       {panel === "menu" && (
@@ -175,9 +175,10 @@ export function AppShell({
           <ol className="my-5 list-decimal space-y-4 pl-5 text-sm leading-6">
             <li>En Proyectos, registra el nombre del proyecto, el cliente y la ciudad.</li>
             <li>Añade cada ambiente y anota su ancho, largo y altura.</li>
-            <li>En Foto y materiales, elige la superficie y compara los acabados. Puedes adjuntar una foto del ambiente.</li>
-            <li>Antes de cotizar, indica la fecha prevista de ejecución. El cotizador usa las tarifas publicadas para esa fecha y ciudad.</li>
-            <li>Revisa la propuesta con el cliente. Al emitirla, los precios quedan fijos. Puedes abrirla de nuevo en Cotizaciones.</li>
+            <li>En Foto y materiales, elige los acabados de cada ambiente. Si es Obra gris, empieza tocando un área del plano.</li>
+            <li>Con una foto del espacio puedes crear un render y elegirlo para la presentación.</li>
+            <li>En Cotización, indica la fecha de ejecución y presenta la propuesta al cliente. Los precios dependen de esa fecha y de la ciudad.</li>
+            <li>Cuando el cliente esté de acuerdo, emite la cotización: los precios quedan fijos y se crea el PDF. Después la encuentras en Cotizaciones.</li>
           </ol>
           <button
             className="w-full rounded-lg bg-slate-900 p-3 text-white"

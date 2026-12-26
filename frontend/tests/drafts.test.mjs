@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { saveDrafts, dataErrorStatus, listDrafts, reconcile, DraftError, validPhotoName, localDate, projectPayload, visitPayload } from '../app/lib/drafts.ts';
+import { projectProgress } from '../app/lib/project-progress.ts';
+import { saveDrafts, dataErrorStatus, listDrafts, readProject, reconcile, DraftError, validPhotoName, localDate, projectPayload, visitPayload } from '../app/lib/drafts.ts';
 
 function fixture() {
   return [{ id: 'project-1', name: 'Proyecto', client: 'Cliente de prueba', city: 'Bogotá', date: '2026-11-18', updatedAt: '', dirty: true, visits: [{ id: 'visit-1', name: 'Ambiente 1', space: '', width: '3.20', length: '', wallHeight: '2.40', plumbing: '', floor: '', lighting: '', photoName: '' }] }];
@@ -121,4 +122,21 @@ test('project type only travels once the project knows it', async () => {
   assert.equal(migrated[0].builderUnitId, 'u-1');
   const legacy = await listDrafts({ async list(table) { return table === 'projects' ? [{ id: 'p', revision: 1, name: 'n', client: 'c', city: 'Cali', base_date: '2026-12-17' }] : []; } });
   assert.equal(legacy[0].projectType, undefined);
+});
+test('team projects are judged with their own type and never look empty while their progress is unknown', () => {
+  const visit = { id: 'v', name: 'Cocina', space: 'Cocina', width: '', length: '', wallHeight: '', plumbing: '', floor: '', lighting: '', photoName: '', revision: 1 };
+  const row = { id: 'p', revision: 1, name: 'n', client: 'c', city: 'Cali', base_date: '2026-12-17', project_type: 'obra_gris', builder_id: 'b', builder_project_id: 'bp', builder_unit_id: 'u' };
+  const nothing = { finishes: 0, missing: ['piso', 'muros', 'cielo raso'] };
+  const choicesOf = (v, own) => v.choices ?? (own ? nothing : undefined);
+  const project = { ...readProject(row, [visit]), readOnly: true };
+  assert.equal(projectProgress(project, choicesOf).label, '1 ambiente');
+  assert.equal(projectProgress({ ...project, readOnly: false }, choicesOf).label, '0 de 1 ambiente listo');
+  // Obra gris no pide medidas: con sus tres decisiones está listo.
+  const done = { ...visit, choices: { finishes: 3, missing: [] } };
+  assert.equal(projectProgress({ ...project, visits: [done] }, choicesOf).label, '1 de 1 ambiente listo');
+});
+test('only the lack of an answer is reported as being offline', () => {
+  assert.equal(dataErrorStatus('', 0), 'offline');
+  assert.equal(dataErrorStatus('', 503), 'network_or_schema_error');
+  assert.equal(dataErrorStatus('57014', 500), 'network_or_schema_error');
 });

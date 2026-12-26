@@ -74,6 +74,7 @@ async function openWorkspace(page: Page, view: "Proyectos" | "Cotizaciones") {
     if (pathname === "/api/v1/capabilities") return route.fulfill({ json: {} });
     expect(request.headers().authorization).toBe("Bearer " + token);
     expect(request.method()).toBe("GET");
+    if (pathname === "/api/v1/rooms/progress") return route.fulfill({ json: {} });
     if (pathname === "/api/v1/quotations") {
       expect(searchParams.get("project_id")).toBe(own.project.id);
       return route.fulfill({ json: [own.quote] });
@@ -108,7 +109,7 @@ async function openWorkspace(page: Page, view: "Proyectos" | "Cotizaciones") {
       }
       if (pathname === base + "/quotations/" + quote.id) {
         return route.fulfill({ json: {
-          ...quote, owner_id: project.owner_id, owner_email: email, project,
+          ...quote, owner_id: project.owner_id, owner_email: email, project, pdf_url: "http://127.0.0.1:3100/test-pdf/" + quote.id,
           currency: "COP", minor_unit_scale: 0, discount: null, iva: null,
           lines: [{
             ...material, unit_amount_minor: "25000", minor_unit_scale: 0,
@@ -181,7 +182,7 @@ test("administrators see each project once and lose read-only team access on a r
   await expectNoTeamBackup(page);
 });
 
-test("administrators find issued proposals by advisor email and print the selected snapshot", async ({ page }) => {
+test("administrators find issued proposals by advisor email and open the PDF of the selected one", async ({ page }) => {
   await openWorkspace(page, "Cotizaciones");
   await page.getByRole("button", { name: "Emitidas", exact: true }).click();
   for (const { quote } of team) {
@@ -196,10 +197,11 @@ test("administrators find issued proposals by advisor email and print the select
   await expect(document).toContainText(south.quote.folio);
   await expect(document).toContainText(south.project.name);
   await expect(document).toContainText(south.material.name);
-  await page.evaluate(() => {
-    window.print = () => { window.document.body.dataset.printRequested = "true"; };
-  });
-  await page.getByRole("button", { name: /Imprimir/ }).click();
-  await expect(page.locator("body")).toHaveAttribute("data-print-requested", "true");
+  // Un solo botón: el PDF oficial, igual al documento que se ve.
+  await expect(page.getByRole("button", { name: /Imprimir/ })).toHaveCount(0);
+  await page.context().route("**/test-pdf/**", route => route.fulfill({ contentType: "text/plain", body: "PDF de prueba" }));
+  const popup = page.waitForEvent("popup");
+  await page.getByRole("button", { name: "Abrir PDF oficial" }).click();
+  await (await popup).waitForURL(new RegExp("test-pdf/" + south.quote.id));
   await expectNoTeamBackup(page);
 });

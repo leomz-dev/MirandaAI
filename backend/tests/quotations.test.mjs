@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {computeQuotation,validQuotationRequest,quotationService} from '../src/quotations.ts';
 import {handleApi} from '../src/api.ts';
 import {renderQuotationPdf} from '../src/pdf.ts';
+import {dateLabel,groupLines,ivaNote,quantityLabel,validityOf} from '../src/quotation-format.ts';
 import {PDFPage} from 'pdf-lib';
 const owner='00000000-0000-4000-8000-000000000001',project='83000000-0000-4000-8000-000000000001';
 const line={product_id:'84000000-0000-4000-8000-000000000001',sku:'QTEST-1',name:'Fixture',target:'piso',quantity:'2.5',unit:'m2',unit_amount_minor:'100000',minor_unit_scale:0,currency:'COP'};
@@ -65,14 +66,68 @@ test('capabilities reflect the quotation engine',async()=>{
  const withEngine=await handleApi(new Request('http://localhost/api/v1/capabilities'),['capabilities'],config,{quotations:{preview:async()=>({}),issue:async()=>({}),get:async()=>({}),list:async()=>([])}});
  assert.equal((await withEngine.json()).quotations,true);
 });
-test('official PDF tells the client which chosen finishes are not in the total',async t=>{
+test('official PDF groups the lines by room and states what the total leaves out',async t=>{
  const text=[];
  t.mock.method(PDFPage.prototype,'drawText',value=>{text.push(value);});
  const base={project:meta,lines:[line],transport,discount:null,iva:null};
- const render=async extra=>{text.length=0;await renderQuotationPdf(computeQuotation({...base,...extra}),'COT-2030-00001','2030-01-01T00:00:00Z');return text.join(' ');};
- assert.match(await render({pending:[{room_id:project,room:'Baño',key:'ceiling',reason:'rate'},{room_id:project,room:'Baño',key:'wall',reason:'measures'},{room_id:owner,room:'Sala',key:'wall',reason:'measures'}],test_prices:true}),
-  /PRECIOS DE PRUEBA.*TOTAL.*No incluye el estucado de paredes \(Baño, Sala\) ni el cielo raso \(Baño\): su valor está por confirmar\./);
- assert.doesNotMatch(await render({}),/No incluye|PRUEBA/);
+ const render=async extra=>{text.length=0;await renderQuotationPdf(computeQuotation({...base,...extra}),'COT-2030-00001','2030-01-01T03:00:00Z');return text.join(' ').replace(/\u00a0/g,' ');};
+ const kitchen={...line,name:'Mueble alto',sku:'MUE-1',detail:'Melamina · Blanco',unit:'unit',quantity:'1',room_id:project,room:'Cocina'};
+ const full=await render({lines:[{...line,name:'Piso en cerámica',sku:'',kind:'area',target:'Todo el apartamento',unit:'unit',quantity:'1'},kitchen,{...kitchen,room_id:owner,room:'Baño',target:'Pared',quantity:'2'}],
+  iva:{enabled:true,rate:'5.5'},discount:{type:'percent',value:'10'},test_prices:true,
+  pending:[{room_id:project,room:'Baño',key:'ceiling',reason:'rate'},{room_id:project,room:'Baño',key:'wall',reason:'measures'},{room_id:owner,room:'Sala',key:'wall',reason:'measures'}]});
+ // La emisión se lee con la hora de Colombia: a las 3:00 UTC todavía es el día anterior.
+ assert.match(full,/COT-2030-00001 Emitida el 31 de dic de 2029/);
+ assert.match(full,/Precios de prueba, sin validez comercial\..*Incluido en el precio por metraje.*Precio cerrado.*Cocina Se cotiza aparte del metraje.*Melamina · Blanco.*1 unidad.*Baño.*2 unidades/);
+ assert.match(full,/Descuento del 10 %.*IVA del 5,5 %.*TOTAL.*Incluye IVA del 5,5 %\. No incluye el estucado de paredes \(Baño, Sala\) ni el cielo raso \(Baño\): su valor está por confirmar\..*al 31 de dic de 2027.*Página 1 de 1/);
+ const plain=await render({});
+ assert.match(plain,/No incluye IVA\./);
+ assert.doesNotMatch(plain,/No incluye el|prueba|metraje/);
+});
+test('a long quotation continues on more pages without leaving the paper',async t=>{
+ const marks=[];
+ t.mock.method(PDFPage.prototype,'drawText',(value,options)=>{marks.push([value,options.x,options.y]);});
+ const lines=Array.from({length:70},(_,i)=>({...line,name:`Producto con un nombre bastante largo para ocupar más de un renglón número ${i}`,detail:'sinespacios'.repeat(20),room_id:project,room:`Ambiente ${i%3}`}));
+ await renderQuotationPdf(computeQuotation({project:meta,lines,transport,discount:null,iva:null}),'COT-2030-00001','2030-01-01T00:00:00Z');
+ assert.ok(marks.every(([,x,y])=>x>=0&&x<595&&y>=20&&y<842));
+ assert.ok(marks.some(([value])=>/^Página 5 de /.test(value)));
+ assert.equal(marks.filter(([value])=>/número$|^número|número \d/.test(value)).length,70);
+});
+test('a room title always shares its page with the first line and long project names never cover the number',async t=>{
+ const pages=[];
+ t.mock.method(PDFPage.prototype,'drawText',function(value,options){
+  if(!pages.some(p=>p.page===this))pages.push({page:this,marks:[]});
+  pages.find(p=>p.page===this).marks.push([value,options]);
+ });
+ const name='Remodelación integral apartamento 1204 Torre Norte Conjunto Residencial Altos del Bosque, segunda etapa';
+ // La primera zona crece de a 11 puntos: el título de la segunda pasa por todas las alturas del final de la hoja.
+ const short={...line,sku:'',target:'',name:'Mueble',room_id:'1',room:'Zona 1'};
+ const tall={...short,name:'Mueble con un nombre que ocupa dos renglones completos',detail:'Melamina de primera calidad con canto rígido y herrajes de cierre lento',room_id:'2',room:'Zona 2'};
+ for(let step=0;step<16;step++){
+  pages.length=0;
+  const lines=[...Array(18+(step>>1)).fill(short),...(step%2?[{...short,detail:'Blanco'}]:[]),tall,tall,tall];
+  await renderQuotationPdf(computeQuotation({project:{...meta,name},lines,transport,discount:null,iva:null}),'COT-2030-00001','2030-01-01T00:00:00Z');
+  assert.ok(pages.length>1);
+  for(const {marks} of pages){
+   const last=marks.findLastIndex(([v])=>/^Zona \d+$/.test(v));
+   if(last>=0)assert.ok(marks.slice(last).some(([v])=>/^Mueble/.test(v)),marks[last][0]);
+  }
+  const header=pages[1].marks.find(([v])=>v.startsWith('Remodelación'));
+  assert.match(header[0],/\.\.\.$/);
+  assert.ok(header[1].x>42+116);
+ }
+});
+test('quotation texts use Colombian dates, decimals and the last day included',()=>{
+ assert.equal(dateLabel('2027-01-01'),'01 de ene de 2027');
+ assert.equal(dateLabel('2027-01-01T02:00:00Z'),'31 de dic de 2026');
+ assert.equal(dateLabel(''),'Sin fecha');
+ assert.equal(quantityLabel({quantity:'2.5',unit:'m2'}),'2,5 m²');
+ assert.equal(quantityLabel({quantity:'1',unit:'unit'}),'1 unidad');
+ // Las cotizaciones sin vigencia guardada usan la del transporte, cuyo límite es el día siguiente.
+ assert.deepEqual(validityOf({transport}),{from:'2026-01-01',until:'2027-12-31'});
+ assert.equal(ivaNote({iva:{enabled:false,rate:'19'}}),'No incluye IVA.');
+ const lines=[{...line,room_id:'a',room:'Cocina',line_total_minor:'10'},{...line,room_id:'b',room:'Baño',line_total_minor:'5'},{...line,room_id:'a',room:'Cocina',line_total_minor:'7'}];
+ assert.deepEqual(groupLines(lines).map(g=>[g.title,g.note,g.lines.length,g.total_minor]),[['Cocina','',2,'17'],['Baño','',1,'5']]);
+ assert.equal(groupLines([{...line,line_total_minor:'1'}])[0].title,'Materiales elegidos');
 });
 test('official PDF renders issued snapshot and failed upload is recoverable on GET',async()=>{
  const snapshot=computeQuotation({project:meta,lines:[line],transport,discount:null,iva:null});
@@ -105,7 +160,7 @@ test('official PDF renders issued snapshot and failed upload is recoverable on G
 // Base ficticia: cada tabla responde con las filas que cumplen los filtros de igualdad de la petición.
 const batch='20000000-0000-4000-8000-000000000001', room1='82000000-0000-4000-8000-000000000001', room2='82000000-0000-4000-8000-000000000002', apartment='18000000-0000-4000-8000-000000000001';
 const year={valid_from:'2027-01-01',valid_until:'2028-01-01'};
-const staged=(row,sku,name,category,material='')=>({batch_id:batch,source_row:row,product_data:{ID_Producto:sku,Nombre_Comercial:name,Categoria:category,Material:material}});
+const staged=(row,sku,name,category,material='',finish='')=>({batch_id:batch,source_row:row,product_data:{ID_Producto:sku,Nombre_Comercial:name,Categoria:category,Material:material,Acabado_Color:finish}});
 const reference=(row,unit,amount_minor,extra={})=>({batch_id:batch,source_row:row,city:'TestCity',unit,amount_minor,...year,status:'published',is_test:true,...extra});
 const pick=(row,unit,quantity,target,sku)=>({product_id:`${batch}:${row}`,unit,quantity,target,...(sku?{sku}:{})});
 const database=(overrides={})=>({
@@ -115,7 +170,7 @@ const database=(overrides={})=>({
  catalog_products:[{id:line.product_id,sku:line.sku,name:line.name,category:'test',material:''}],
  price_versions:[{id:'87000000-0000-4000-8000-000000000001',product_id:line.product_id,city:'TestCity',status:'published',valid_from:'2026-01-01',valid_until:'2028-01-01',unit:'m2',unit_amount_minor:100000,minor_unit_scale:0,currency:'COP'}],
  catalog_import_staging:[staged(7,'PIS-004','Gres claro ','Piso','Porcelanato'),staged(16,'PAR-001','Brick verde','Pared / Enchape','Ceramica'),staged(38,'PIPA-002','Fenicia','Piso y Pared','Ceramica'),
-  staged(46,'LAV-001','Lavamanos','Sanitario / Lavamanos'),staged(58,'LAV-001','Lavaplatos','Grifería')],
+  staged(46,'LAV-001','Lavamanos','Sanitario / Lavamanos'),staged(58,'LAV-001','Lavaplatos','Grifería','Acero ','Satinado')],
  catalog_reference_prices:[reference(7,'m2',89000),reference(16,'m2',98000),reference(38,'m2',68000),reference(58,'unit',690000)],
  finish_prices:[{item:'muros',finish:'estucado_liso',amount_minor:32000,...year,is_test:true},{item:'cielo_raso',finish:'drywall_liso',amount_minor:92000,...year,is_test:true}],
  builder_project_units:[{id:apartment,area_m2:'58.00'}],
@@ -143,11 +198,37 @@ test('quotation rejects a selected unit that differs from the price',async t=>{
  await fails(t,{room_configuration_drafts:[config1([pick(58,'ml','1','Lavaplatos')])]},'PRICE_UNIT_MISMATCH');
 });
 
+test('only the calculation that was confirmed can be issued',async t=>{
+ const tables=database({room_configuration_drafts:[config1([{...line,quantity:'2'}])]}), sent=[];
+ t.mock.method(globalThis,'fetch',async(input,options)=>{
+  const name=new URL(String(input)).pathname.split('/').at(-1);
+  if(name==='issue_quotation'){const {p_snapshot}=JSON.parse(options.body);sent.push(p_snapshot);return Response.json({status:'issued',record:{id:line.product_id,folio:'COT-1',created_at:'2027-01-01T00:00:00Z',snapshot:p_snapshot}});}
+  return tables[name]?Response.json(tables[name]):Response.json({},{status:404});
+ });
+ const service=quotationService('http://127.0.0.1:54321','sb_secret_test'), request={project_id:project,discount:null,iva:null}, key=crypto.randomUUID();
+ const {check}=await service.preview(owner,request);
+ assert.match(check,/^[0-9a-f]{64}$/);
+ // Sin IVA, la tarifa que quedó escrita no cambia el documento.
+ assert.equal((await service.preview(owner,{...request,iva:{enabled:false,rate:'5'}})).check,check);
+ tables.room_configuration_drafts=[config1([{...line,quantity:'3'}])];
+ await assert.rejects(service.issue(owner,{...request,check},key),e=>e.status===409&&e.code==='QUOTATION_CHANGED');
+ assert.equal(sent.length,0);
+ // Mismo total con otro contenido: tampoco es lo que se confirmó.
+ tables.room_configuration_drafts=[config1([{...line,quantity:'2',target:'Terraza'}])];
+ await assert.rejects(service.issue(owner,{...request,check},key),/QUOTATION_CHANGED/);
+ await service.issue(owner,{...request,check:(await service.preview(owner,request)).check},key).catch(e=>{if(!sent.length)throw e;});
+ assert.equal(sent.length,1);
+ assert.equal('check' in sent[0],false);
+ await assert.rejects(service.preview(owner,{...request,check:1}),/INVALID_QUOTATION/);
+});
+
 test('a review reference is priced by its imported row, never by a repeated code',async t=>{
  const {result,calls}=await quote(t,{room_configuration_drafts:[config1([pick(58,'unit','2','Grifería','LAV-001'),{...line,quantity:'2.5'}])]});
  assert.deepEqual(result.lines.map(l=>[l.product_id,l.sku,l.name,l.room,l.line_total_minor]),[
   [`${batch}:58`,'LAV-001','Lavaplatos','Cocina','1380000'],[line.product_id,line.sku,line.name,'Cocina','250000']]);
  assert.equal(result.totals.total_minor,'1780000');
+ assert.equal(result.lines[0].detail,'Acero · Satinado');
+ assert.equal('detail' in result.lines[1],false);
  // La vigencia es la común a todas las tarifas y muestra el último día incluido.
  assert.deepEqual(result.validity,{from:'2027-01-01',until:'2027-12-31'});
  assert.equal(result.test_prices,true);
@@ -159,6 +240,25 @@ test('a review reference is priced by its imported row, never by a repeated code
  await fails(t,{room_configuration_drafts:[config1([pick(58,'unit','1','Grifería','LAV-999')])]},'PRODUCT_ID_MISMATCH');
  await fails(t,{room_configuration_drafts:[config1([pick(99,'unit','1','Grifería')])]},'PRODUCT_NOT_PUBLISHED');
  await fails(t,{room_configuration_drafts:[config1([{...line,product_id:'batch),(x:1'}])]},'PRODUCT_NOT_PUBLISHED');
+});
+
+test('every missing price is reported at once with its room and product',async t=>{
+ const visits=[{id:room1,name:'Ambiente 1',space:'Cocina',width:'2',length:'3',wall_height:'2.4'},{id:room2,name:'Baño',space:'Baño',width:'',length:'',wall_height:''}];
+ const selected=(row,sku,name,target='Pared')=>({...pick(row,'unit','1',target,sku),name});
+ await assert.rejects(quote(t,{project_visits:visits,room_configuration_drafts:[
+   config1([selected(58,'LAV-001','Lavaplatos'),selected(46,'LAV-001','Lavamanos')]),
+   config1([selected(99,'X-1','Espejo'),{...selected(58,'LAV-001','Lavaplatos'),unit:'ml'}],{ceiling:'drywall_liso'},room2)]}),
+  e=>{
+   assert.equal(e.code,'PRICE_NOT_FOUND');
+   assert.deepEqual(e.issues,[
+    {code:'PRICE_NOT_FOUND',name:'Lavamanos',room_id:room1,room:'Cocina'},{code:'PRODUCT_NOT_PUBLISHED',name:'Espejo',room_id:room2,room:'Baño'},
+    {code:'PRICE_UNIT_MISMATCH',name:'Lavaplatos',room_id:room2,room:'Baño'},{code:'MEASURES_REQUIRED',name:'Cielo raso',room_id:room2,room:'Baño'}]);
+   return true;
+  });
+ const engine={preview:async()=>{throw Object.assign(new Error('x'),{status:422,code:'PRICE_NOT_FOUND',issues:[{code:'PRICE_NOT_FOUND',name:'Lavamanos',room:'Baño'}]});}};
+ const r=await handleApi(post('quotations/preview',{project_id:project}),['quotations','preview'],config,{fetcher:mock,quotations:engine});
+ assert.equal(r.status,422);
+ assert.deepEqual((await r.json()).error.issues,[{code:'PRICE_NOT_FOUND',name:'Lavamanos',room:'Baño'}]);
 });
 
 test('approved prices alone carry no test notice',async t=>{

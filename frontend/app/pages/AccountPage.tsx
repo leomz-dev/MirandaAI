@@ -25,7 +25,7 @@ export function AccountPage({user, access, onSignOut}: {
           <dd>{role === "administrador" ? "Administrador" : role === "asesor" ? "Asesor" :
             access.checking ? "Comprobando…" : <button className="underline" onClick={access.refresh}>Reintentar verificación</button>}</dd>
           <dt>Datos del proyecto</dt>
-          <dd>Guardado automático en Supabase</dd>
+          <dd>Se guardan solos mientras trabajas</dd>
           <dt>Fichas y tarifas del catálogo</dt>
           <dd>{access.canEditCatalog ? "Edición y publicación" : "Solo lectura"}</dd>
         </dl>

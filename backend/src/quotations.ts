@@ -1,17 +1,29 @@
+import { createHash } from 'node:crypto';
 import { uuid, validDate, resolvePrice, type PriceVersion } from './domain.ts';
 import { isAllowedSupabaseOrigin } from './config.ts';
 import { renderQuotationPdf } from './pdf.ts';
 import { normalizeFinishes, roomTitles } from './project-scope.ts';
+import { dayBefore } from './quotation-format.ts';
 import { areaFinish, ceilingFinish, generalLabel, grossAreas, lineAmount, roundDiv, scaled, stuccoArea, surfaceOf, wallFinish, type GeneralFinish } from './general-prices.ts';
 
 export class QuotationError extends Error {
   status: number; code: string;
-  constructor(status: number, code: string) { super(code); this.status = status; this.code = code; }
+  /** Qué falta y dónde: permite decir «Cocina: Mueble alto no tiene tarifa» en vez de un aviso general. */
+  issues: PricingIssue[];
+  constructor(status: number, code: string, issues: PricingIssue[] = []) {
+    super(code); this.status = status; this.code = code; this.issues = issues;
+  }
 }
+/** Un producto o acabado que impide calcular la cotización. Sin ambiente: es de todo el apartamento. */
+export type PricingIssue = { code: string; name: string; room_id?: string; room?: string };
 
 export type QuotationDiscount = { type: 'percent' | 'amount'; value: string };
 export type QuotationIva = { enabled: boolean; rate: string };
-export type QuotationRequest = { project_id: string; discount: QuotationDiscount | null; iva: QuotationIva | null };
+export type QuotationRequest = {
+  project_id: string; discount: QuotationDiscount | null; iva: QuotationIva | null;
+  /** Huella del cálculo que el asesor confirmó: si algo cambió después, no se emite. */
+  check?: string;
+};
 
 const AMOUNT = /^\d{1,15}$/;
 const PERCENT = /^\d{1,3}(\.\d{1,2})?$/;
@@ -19,7 +31,7 @@ const PERCENT = /^\d{1,3}(\.\d{1,2})?$/;
 export function validQuotationRequest(value: unknown): value is QuotationRequest {
   if (!value || typeof value !== 'object') return false;
   const r = value as QuotationRequest;
-  if (!uuid(r.project_id)) return false;
+  if (!uuid(r.project_id) || (r.check !== undefined && typeof r.check !== 'string')) return false;
   if (r.discount != null) {
     if (typeof r.discount !== 'object' || !['percent', 'amount'].includes(r.discount.type) || typeof r.discount.value !== 'string') return false;
     if (r.discount.type === 'percent' ? !PERCENT.test(r.discount.value) || Number(r.discount.value) > 100 : !AMOUNT.test(r.discount.value)) return false;
@@ -111,10 +123,11 @@ type PriceRow = PriceVersion & { minor_unit_scale?: number };
 type Selection = { product_id: string; sku?: string; name?: string; quantity: string; unit: 'unit' | 'm2' | 'ml'; target: string };
 type RateRow = { amount_minor: number | string; valid_from: string; valid_until: string | null; is_test?: boolean };
 type GeneralRow = RateRow & { item: string; finish: string };
-type CatalogRow = { id: string; sku: string; name: string; category: string; material: string };
+type CatalogRow = { id: string; sku: string; name: string; category: string; material: string; finish?: string; dimensions?: string };
 const STAGED = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}:\d{1,6}$/i;
 const clean = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '');
-const dayBefore = (date: string) => new Date(Date.parse(date) - 86400000).toISOString().slice(0, 10);
+/** Hay modelos con el mismo nombre y distinto acabado: el documento siempre dice cuál se eligió. */
+const productDetail = (p: CatalogRow) => [p.material, p.finish, p.dimensions].map(clean).filter(Boolean).join(' · ').slice(0, 300);
 
 export function quotationService(origin: string, secret: string, allowedOrigin?: string) {
   if (!isAllowedSupabaseOrigin(origin, allowedOrigin) || !secret.startsWith('sb_secret_')) throw new QuotationError(503, 'QUOTATION_NOT_CONFIGURED');
@@ -188,23 +201,30 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
         selection: snapshot.selection ?? [], finishes: normalizeFinishes(snapshot.finishes) }] : [];
     });
     const selections = rooms.flatMap(r => r.selection);
-    if (selections.length > 1000 || selections.some(s =>
-      !['unit','m2','ml'].includes(s.unit) || !/^\d{1,6}(\.\d{1,3})?$/.test(s.quantity) ||
-      Number(s.quantity) <= 0 || (s.unit === 'unit' && !Number.isInteger(Number(s.quantity))) ||
-      typeof s.target !== 'string' || !s.target.trim()
-    )) throw new QuotationError(422, 'INVALID_SELECTION');
+    const issues: PricingIssue[] = [];
+    const issue = (code: string, name: string | undefined, room?: { room_id: string; room: string }) =>
+      issues.push({ code, name: name || 'Producto sin nombre', ...room });
+    /** Reúne todo lo que falta antes de detenerse: así se corrige de una vez. */
+    const stopOnIssues = () => { if (issues.length) throw new QuotationError(422, issues[0].code, issues.slice(0, 200)); };
+    for (const { room, selection } of rooms) for (const s of selection) {
+      if (!['unit','m2','ml'].includes(s.unit) || !/^\d{1,6}(\.\d{1,3})?$/.test(s.quantity) ||
+        Number(s.quantity) <= 0 || (s.unit === 'unit' && !Number.isInteger(Number(s.quantity))) ||
+        typeof s.target !== 'string' || !s.target.trim()) issue('INVALID_SELECTION', s.name, room);
+      else if (!uuid(s.product_id) && !STAGED.test(s.product_id)) issue('PRODUCT_NOT_PUBLISHED', s.name, room);
+    }
+    if (selections.length > 1000) throw new QuotationError(422, 'INVALID_SELECTION');
+    stopOnIssues();
 
     // Una referencia en revisión se identifica por su fila importada, nunca por el código:
     // hay códigos repetidos que son productos distintos.
     const ids = [...new Set(selections.map(s => s.product_id))];
     const canonical = ids.filter(uuid);
     const staged: string[] = ids.filter(id => !uuid(id));
-    if (staged.some(id => !STAGED.test(id))) throw new QuotationError(422, 'PRODUCT_NOT_PUBLISHED');
     const batches = [...new Set(staged.map(id => id.split(':')[0]))].join(',');
     const sourceRows = [...new Set(staged.map(id => id.split(':')[1]))].join(',');
     const byRow = `batch_id=in.(${batches})&source_row=in.(${sourceRows})`;
     const [published, imported, prices, references] = await Promise.all([
-      canonical.length ? list<CatalogRow>(`/rest/v1/catalog_products?status=eq.published&id=in.(${canonical.join(',')})&select=id,sku,name,category,material`) : [],
+      canonical.length ? list<CatalogRow>(`/rest/v1/catalog_products?status=eq.published&id=in.(${canonical.join(',')})&select=id,sku,name,category,material,finish,dimensions`) : [],
       staged.length ? list<{ batch_id: string; source_row: number; product_data: Record<string, unknown> }>(`/rest/v1/catalog_import_staging?${byRow}&select=batch_id,source_row,product_data`) : [],
       canonical.length ? list<PriceRow>(`/rest/v1/price_versions?${inForce}&product_id=in.(${canonical.join(',')})&valid_until=gt.${date}&select=*`) : [],
       staged.length ? list<RateRow & { batch_id: string; source_row: number; unit: Selection['unit'] }>(
@@ -214,7 +234,7 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
       ...published.map((p): [string, CatalogRow] => [p.id, p]),
       ...imported.map((p): [string, CatalogRow] => {
         const id = `${p.batch_id}:${p.source_row}`, d = p.product_data ?? {};
-        return [id, { id, sku: clean(d.ID_Producto), name: clean(d.Nombre_Comercial), category: clean(d.Categoria), material: clean(d.Material) }];
+        return [id, { id, sku: clean(d.ID_Producto), name: clean(d.Nombre_Comercial), category: clean(d.Categoria), material: clean(d.Material), finish: clean(d.Acabado_Color), dimensions: clean(d.Medidas_cm) }];
       }),
     ]);
 
@@ -225,18 +245,19 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
         unit_amount_minor: String(rate.amount_minor), minor_unit_scale: 0, currency: 'COP', ...line };
     };
     const find = (rates: GeneralRow[], { item, finish }: GeneralFinish) => rates.find(r => r.item === item && r.finish === finish);
-    const productLine = (selection: Selection, product: CatalogRow, room: { room_id: string; room: string }): ResolvedLine => {
-      const line = { product_id: product.id, sku: product.sku, name: product.name, target: selection.target, quantity: selection.quantity, unit: selection.unit, ...room };
+    const productLine = (selection: Selection, product: CatalogRow, room: { room_id: string; room: string }): ResolvedLine | string => {
+      const detail = productDetail(product);
+      const line = { product_id: product.id, sku: product.sku, name: product.name, target: selection.target, quantity: selection.quantity, unit: selection.unit, ...room, ...(detail ? { detail } : {}) };
       if (uuid(product.id)) {
         const result = resolvePrice(prices, product.id, city, date);
-        if (result.status !== 'available') throw new QuotationError(422, 'PRICE_NOT_FOUND');
-        if (selection.unit !== result.price.unit) throw new QuotationError(422, 'PRICE_UNIT_MISMATCH');
+        if (result.status !== 'available') return 'PRICE_NOT_FOUND';
+        if (selection.unit !== result.price.unit) return 'PRICE_UNIT_MISMATCH';
         used.push(result.price);
         return { ...line, unit_amount_minor: String(result.price.unit_amount_minor), minor_unit_scale: (result.price as PriceRow).minor_unit_scale ?? 0, currency: result.price.currency };
       }
       const rates = references.filter(r => `${r.batch_id}:${r.source_row}` === product.id);
-      if (rates.length !== 1) throw new QuotationError(422, 'PRICE_NOT_FOUND');
-      if (selection.unit !== rates[0].unit) throw new QuotationError(422, 'PRICE_UNIT_MISMATCH');
+      if (rates.length !== 1) return 'PRICE_NOT_FOUND';
+      if (selection.unit !== rates[0].unit) return 'PRICE_UNIT_MISMATCH';
       used.push(rates[0]);
       return { ...line, unit_amount_minor: String(rates[0].amount_minor), minor_unit_scale: 0, currency: 'COP' };
     };
@@ -259,12 +280,16 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
       const tiles: Selection[] = [];
       for (const s of selection) {
         const product = catalog.get(s.product_id);
-        if (!product) throw new QuotationError(422, 'PRODUCT_NOT_PUBLISHED');
-        if (s.sku && product.sku !== clean(s.sku)) throw new QuotationError(422, 'PRODUCT_ID_MISMATCH');
+        if (!product) { issue('PRODUCT_NOT_PUBLISHED', s.name || s.sku, room); continue; }
+        if (s.sku && product.sku !== clean(s.sku)) { issue('PRODUCT_ID_MISMATCH', s.name || product.name, room); continue; }
         const surface = surfaceOf(product.category, { name: product.name, target: s.target });
         if (surface === 'enchape') tiles.push(s);
         if (byArea && surface) addClosed(areaFinish(surface, product.material), product.name);
-        else lines.push(productLine(s, product, room));
+        else {
+          const line = productLine(s, product, room);
+          if (typeof line === 'string') issue(line, product.name, room);
+          else lines.push(line);
+        }
       }
       const wall = wallFinish(finishes), ceiling = ceilingFinish(finishes);
       if (byArea) {
@@ -291,14 +316,17 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
     if (closed.size) {
       const unit = project.builder_unit_id
         ? (await api(`/rest/v1/builder_project_units?id=eq.${project.builder_unit_id}&select=area_m2&limit=1`))[0] : null;
-      if (!unit) throw new QuotationError(422, 'AREA_PRICE_PENDING');
+      if (!unit) {
+        issue('AREA_PRICE_PENDING', 'Metraje del apartamento');
+        stopOnIssues();
+      }
       const area = Number(unit.area_m2);
       const rates = await list<GeneralRow>(`/rest/v1/obra_gris_area_prices?${inForce}&area_m2=eq.${area}&or=(valid_until.is.null,valid_until.gt.${date})&select=item,finish,amount_minor,valid_from,valid_until,is_test`);
       const works = ['piso', 'muros', 'enchape', 'pintura', 'cielo_raso'].flatMap(work => {
-        const options = (closed.get(work) ?? []).map(o => {
+        const options = (closed.get(work) ?? []).flatMap(o => {
           const rate = find(rates, o.finish);
-          if (!rate) throw new QuotationError(422, 'AREA_PRICE_PENDING');
-          return { ...o, rate };
+          if (!rate) issue('AREA_PRICE_PENDING', generalLabel(o.finish));
+          return rate ? [{ ...o, rate }] : [];
         });
         if (!options.length) return [];
         // Si los ambientes mezclan acabados, el apartamento se cobra con el de mayor precio.
@@ -309,7 +337,13 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
       });
       lines.unshift(...works);
     }
-    if (!lines.length) throw new QuotationError(422, !pending.length ? 'NO_SELECTION' : pending.some(p => p.reason === 'measures') ? 'MEASURES_REQUIRED' : 'PRICE_NOT_FOUND');
+    // Un acabado pendiente no detiene la cotización salvo que no haya nada más. Las medidas van primero: las puede poner el asesor.
+    if (issues.length || !lines.length) for (const reason of ['measures', 'rate'] as const) for (const p of pending) {
+      if (p.reason === reason) issue(reason === 'measures' ? 'MEASURES_REQUIRED' : 'PRICE_NOT_FOUND',
+        p.key === 'wall' ? 'Estucado de paredes' : 'Cielo raso', { room_id: p.room_id, room: p.room! });
+    }
+    stopOnIssues();
+    if (!lines.length) throw new QuotationError(422, 'NO_SELECTION');
 
     const transports = await api(`/rest/v1/transport_rates?${inForce}&valid_until=gt.${date}&select=city,amount_minor,currency,valid_from,valid_until,is_test&limit=2`);
     if (!transports.length) throw new QuotationError(422, 'TRANSPORT_NOT_FOUND');
@@ -329,11 +363,18 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
       iva: request.iva ?? null,
     });
   }
+  const fingerprint = (s: QuotationSnapshot) => createHash('sha256').update(JSON.stringify(
+    [s.project, s.lines, s.discount, s.iva?.enabled ? s.iva : null, s.transport, s.validity, s.test_prices, s.pending, s.totals])).digest('hex');
   return {
-    async preview(owner: string, request: QuotationRequest) { return buildSnapshot(owner, request); },
+    async preview(owner: string, request: QuotationRequest) {
+      const snapshot = await buildSnapshot(owner, request);
+      return { ...snapshot, check: fingerprint(snapshot) };
+    },
     async issue(owner: string, request: QuotationRequest, idempotencyKey: string) {
       if (!uuid(idempotencyKey)) throw new QuotationError(400, 'IDEMPOTENCY_KEY_REQUIRED');
       const snapshot = await buildSnapshot(owner, request);
+      // Lo emitido no se puede corregir: solo sale lo que se vio al confirmar.
+      if (request.check !== undefined && request.check !== fingerprint(snapshot)) throw new QuotationError(409, 'QUOTATION_CHANGED');
       const result = await api('/rest/v1/rpc/issue_quotation', { p_owner_id: owner, p_project_id: request.project_id, p_idempotency_key: idempotencyKey, p_snapshot: snapshot });
       if (result.status === 'not_found') throw new QuotationError(404, 'NOT_FOUND');
       if (result.status === 'idempotency_conflict') throw new QuotationError(409, 'IDEMPOTENCY_CONFLICT');

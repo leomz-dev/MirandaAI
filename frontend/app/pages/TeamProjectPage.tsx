@@ -146,7 +146,7 @@ export function TeamProjectPage({ client, project, ownerLabel, onBack, onQuote }
             {detail.quotations.map(quote => (
               <button key={quote.id} type="button" className="project-line" onClick={() => onQuote(quote.id)}>
                 <span className="project-identity"><Icon name="file" size={22} /><strong>{quote.folio}</strong></span>
-                <time dateTime={quote.issued_at}>{dateLabel(quote.issued_at.slice(0, 10))}</time>
+                <time dateTime={quote.issued_at}>{dateLabel(quote.issued_at)}</time>
                 <span className="font-semibold tabular-nums">{quote.totals ? formatMinor(quote.totals.total_minor, 0, "COP") : "Total no disponible"}{quote.test_prices && " · Precios de prueba"}</span>
                 <span className="project-resume">Ver propuesta <Icon name="arrow" size={16} /></span>
               </button>

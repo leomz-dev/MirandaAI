@@ -24,7 +24,10 @@ import {
 
 import { AuthGate } from "./components/AuthGate";
 import { useWorkspaceAccess, type WorkspaceAccess } from "./lib/useWorkspaceAccess";
-import { useDrafts } from "./lib/useDrafts";
+import { SAVED, useDrafts } from "./lib/useDrafts";
+import { projectProgress } from "./lib/project-progress";
+import { useRoomProgress } from "./lib/useRoomProgress";
+import { ConflictPanel } from "./components/ConflictPanel";
 import { Button } from "./components/Button";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 
@@ -72,6 +75,7 @@ function WorkspaceContent({ client, user, access }: {
   const team = useTeamDirectory(client, user.id, user.email, projects, access.canReadTeam, activeView);
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [activeVisit, setActiveVisit] = useState<string | null>(null);
+  const progress = useRoomProgress(client, `${activeView}:${activeProject ?? ""}`);
   const [entryTarget, setEntryTarget] = useState<"overview" | "quote" | null>(
     null,
   );
@@ -286,6 +290,11 @@ function WorkspaceContent({ client, user, access }: {
       ),
     );
   };
+  const updateProject = (patch: Partial<Project>) => {
+    if (!project) return;
+    setProjects(old => old.map(p => p.id === project.id
+      ? { ...p, ...patch, updatedAt: new Date().toISOString(), dirty: true } : p));
+  };
   const openZone = (zone: { label: string; space: string }) => {
     if (!project) return;
     const existing = project.visits.find(v => v.name.trim().toLowerCase() === zone.label.toLowerCase());
@@ -349,51 +358,36 @@ function WorkspaceContent({ client, user, access }: {
     window.history.pushState({}, "", url);
     window.scrollTo({ top: 0 });
   };
-  const invalidProject = (p: Project) =>
-    ["name", "client", "city", "date"].some(
-      (key) => !String(p[key as keyof Project] ?? "").trim(),
-    ) ||
-    p.visits.some((v) =>
-      [v.width, v.length, v.wallHeight].some(
-        (value) =>
-          value !== "" &&
-          (!Number.isFinite(Number(value)) || Number(value) <= 0),
-      ),
-    );
-  const invalidEdits = projects.some(
-    (p) => (p.dirty || p.visits.some((v) => v.dirty)) && invalidProject(p),
-  );
+  // Lo que falta impide guardar. Una medida mal escrita se guarda igual y se marca en su campo.
+  const unsavable = projects.some((p) => (p.dirty || p.visits.some((v) => v.dirty)) &&
+    (![p.name, p.client, p.city, p.date].every((value) => value.trim()) || p.visits.some((v) => !v.name.trim())));
+
+  const quiet = saved && !drafts.busy && !drafts.conflict && drafts.message === SAVED;
+  const compared = (list: Project[]) => list.find(p => p.id === drafts.conflict?.id) ??
+    list.flatMap(p => p.visits).find(v => v.id === drafts.conflict?.id);
 
   const persistence = (
     <section
       className="studio-sync relative border-b border-slate-200 bg-white px-4 py-2 text-sm sm:px-5 lg:px-8"
-      data-quiet={saved && !drafts.busy && !drafts.conflict && drafts.message.startsWith("Listado actualizado") || undefined}
-      aria-label="Persistencia del borrador"
+      data-quiet={quiet || undefined}
+      aria-label="Estado del guardado"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p role="status" className="max-w-2xl text-sm text-slate-700">
-          {saved && !drafts.conflict && drafts.message.startsWith("Listado actualizado") ? (
-            <><CloudCheckIcon aria-hidden="true" size={18} className="mr-1 inline sm:hidden" />Cambios guardados</>
-          ) : drafts.message}
+          {quiet && <CloudCheckIcon aria-hidden="true" size={18} className="mr-1 inline" />}{drafts.message}
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          {!saved && (
+          {!saved && drafts.failed && !drafts.conflict && (
             <Button
-              disabled={drafts.busy || !drafts.ready || invalidEdits}
+              disabled={drafts.busy || !drafts.ready || unsavable}
               onClick={drafts.save}
             >
-              {drafts.busy ? "Guardando…" : "Guardar cambios en servidor"}
-            </Button>
-          )}
-          {drafts.hasMore && (
-            <Button disabled={drafts.busy} onClick={drafts.loadMore}>
-              Cargar siguientes 25 proyectos
+              {drafts.busy ? "Guardando…" : "Reintentar"}
             </Button>
           )}
           <details className="group sm:relative">
-            <summary aria-label="Sincronización y respaldos" className="flex min-h-11 cursor-pointer items-center gap-1 rounded-lg text-xs font-semibold sm:px-3 sm:text-sm">
-              <span className="hidden sm:inline">Sincronización y respaldos</span>
-              <span className="sm:hidden">Respaldos</span>
+            <summary aria-label="Copias y sesión" className="flex min-h-11 cursor-pointer items-center gap-1 rounded-lg text-xs font-semibold sm:px-3 sm:text-sm">
+              Copias y sesión
               <CaretDownIcon aria-hidden="true" size={15} className="group-open:rotate-180" />
             </summary>
             <div className="absolute inset-x-0 z-10 mx-auto mt-1 grid w-full max-w-[calc(100vw-2rem)] gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-lg sm:left-auto sm:w-min sm:min-w-64">
@@ -405,7 +399,7 @@ function WorkspaceContent({ client, user, access }: {
               </Button>
               {drafts.recoveries.length > 0 && (
                 <label className="form-field">
-                  Recuperar respaldo de otra pestaña
+                  Recuperar cambios de otra pestaña
                   <select
                     defaultValue=""
                     disabled={drafts.busy}
@@ -414,10 +408,10 @@ function WorkspaceContent({ client, user, access }: {
                       e.target.value = "";
                     }}
                   >
-                    <option value="">Seleccionar respaldo</option>
+                    <option value="">Elegir una copia</option>
                     {drafts.recoveries.map((key, i) => (
                       <option key={key} value={key}>
-                        Respaldo {i + 1} · {key.slice(-8)}
+                        Copia {i + 1}
                       </option>
                     ))}
                   </select>
@@ -432,12 +426,12 @@ function WorkspaceContent({ client, user, access }: {
                   );
                   const a = document.createElement("a");
                   a.href = url;
-                  a.download = "miranda-borradores.json";
+                  a.download = "miranda-proyectos.json";
                   a.click();
                   setTimeout(() => URL.revokeObjectURL(url), 1000);
                 }}
               >
-                Exportar copia local
+                Descargar una copia
               </Button>
               <Button
                 disabled={drafts.busy}
@@ -455,65 +449,15 @@ function WorkspaceContent({ client, user, access }: {
           </details>
         </div>
       </div>
-      {invalidEdits && (
+      {unsavable && (
         <p role="alert" className="mt-2 text-sm text-red-800">
-          Revisa los datos del proyecto y las medidas indicadas antes de
-          guardar.
+          Completa el nombre, el cliente, la ciudad, la fecha de visita y el nombre de cada ambiente: hasta entonces no se guardan los cambios.
         </p>
       )}
       {drafts.conflict && (
-        <section
-          role="alert"
-          className="mt-3 rounded border border-amber-500 p-3"
-        >
-          <h2 className="font-bold">Comparar conflicto antes de guardar</h2>
-          <div className="grid gap-3 md:grid-cols-2">
-            <div>
-              Tu borrador
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap">
-                {JSON.stringify(
-                  projects.find((p) => p.id === drafts.conflict?.id) ??
-                    projects
-                      .flatMap((p) => p.visits)
-                      .find((v) => v.id === drafts.conflict?.id),
-                  null,
-                  2,
-                )}
-              </pre>
-            </div>
-            <div>
-              Versión del servidor
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap">
-                {JSON.stringify(
-                  drafts.conflict.remote.find(
-                    (p) => p.id === drafts.conflict?.id,
-                  ) ??
-                    drafts.conflict.remote
-                      .flatMap((p) => p.visits)
-                      .find((v) => v.id === drafts.conflict?.id),
-                  null,
-                  2,
-                )}
-              </pre>
-            </div>
-          </div>
-          <button
-            onClick={() => drafts.resolve(true)}
-            className="m-2 rounded border p-2"
-          >
-            Conservar mi edición sobre esta revisión
-          </button>
-          <button
-            onClick={() => drafts.resolve(false)}
-            className="m-2 rounded border p-2"
-          >
-            Usar campos del servidor
-          </button>
-          <p>
-            La primera opción prepara un nuevo intento; pulsa Guardar para
-            enviarlo. Si vuelve a cambiar, habrá otro conflicto.
-          </p>
-        </section>
+        <ConflictPanel project={projects.find(p => p.id === drafts.conflict?.id || p.visits.some(v => v.id === drafts.conflict?.id))}
+          mine={compared(projects)} saved={compared(drafts.conflict.remote)}
+          busy={drafts.busy} onResolve={drafts.resolve} />
       )}
     </section>
   );
@@ -574,16 +518,13 @@ function WorkspaceContent({ client, user, access }: {
               location("Proyectos", project.id, id, null, fromQuotes);
             }}
             onUpdateVisit={updateVisit}
+            onUpdateProject={updateProject}
+            choicesOf={progress.choicesOf}
+            onProgress={progress.report}
             persistence={persistence}
             projectEditor={
               <section className="form-panel mt-3" aria-label="Editar proyecto">
-                <ProjectFields values={project} onChange={(field, value) => {
-                  setProjects(old => old.map(p =>
-                    p.id === project.id
-                      ? { ...p, [field]: value, updatedAt: new Date().toISOString(), dirty: true }
-                      : p,
-                  ));
-                }} />
+                <ProjectFields values={project} onChange={(field, value) => updateProject({ [field]: value })} />
               </section>
             }
           />
@@ -592,6 +533,7 @@ function WorkspaceContent({ client, user, access }: {
             userId={user.id}
             projects={team.directory}
             onCreate={() => setShowCreate(true)}
+            progressOf={(p) => projectProgress(p, progress.choicesOf)}
             onOpen={openProject}
             onProjects={() => navigate("Proyectos")}
             onCatalog={() => navigate("Catálogo")}
@@ -603,6 +545,8 @@ function WorkspaceContent({ client, user, access }: {
             team={access.canReadTeam}
             query={query}
             setQuery={setQuery}
+            progressOf={(p) => projectProgress(p, progress.choicesOf)}
+            more={drafts.hasMore && !(access.canReadTeam && !team.loading && !team.failed) ? { busy: drafts.busy, load: drafts.loadMore } : undefined}
             onCreate={() => setShowCreate(true)}
             onOpen={openProject}
           />
@@ -614,6 +558,7 @@ function WorkspaceContent({ client, user, access }: {
             client={client}
             projects={team.directory}
             team={access.canReadTeam}
+            progressOf={(p) => projectProgress(p, progress.choicesOf)}
             onOpen={(id) => openProject(id, "quote")}
             onCreate={() => setShowCreate(true)}
           />

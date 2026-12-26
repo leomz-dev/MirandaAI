@@ -87,6 +87,24 @@ test('all four reads verify current admin access, including after revocation on 
   assert.ok(calls.every(call => call.pathname === '/rest/v1/rpc/admin_list_users'));
 });
 
+test('the project list carries what is chosen in each room and survives without it', async t => {
+  const { service, tables, own, other } = workspace(t);
+  const [mine, theirs] = tables.project_visits;
+  tables.room_configuration_drafts.push({ room_id: theirs.id, owner_id: other.owner_id, snapshot: { selection: [{ target: 'Piso' }], finishes: { ceiling: 'estuco' } } });
+  const read = async () => new Map((await service.projects(admin, 0)).items.map(p => [p.id, p.visits[0]]));
+  // Sin la constructora y el metraje, un proyecto de obra gris se mediría como una remodelación.
+  Object.assign(other, { project_type: 'obra_gris', builder_id: id(), builder_project_id: id(), builder_unit_id: id() });
+  const { items } = await service.projects(admin, 0);
+  for (const field of ['project_type', 'builder_id', 'builder_project_id', 'builder_unit_id']) assert.equal(items.find(p => p.id === other.id)[field], other[field]);
+  const visits = await read();
+  assert.deepEqual(visits.get(other.id).choices, { finishes: 2, missing: ['muros'] });
+  // Un ambiente sin nada guardado también se conoce: está sin empezar.
+  assert.deepEqual(visits.get(own.id).choices, { finishes: 0, missing: ['piso', 'muros', 'cielo raso'] });
+  assert.equal(visits.get(own.id).id, mine.id);
+  delete tables.room_configuration_drafts;
+  assert.equal('choices' in (await read()).get(other.id), false);
+});
+
 test('invalid IDs and offsets cannot reach storage, missing resources return 404', async t => {
   const { service, calls } = workspace(t);
   for (const method of ['projects', 'quotations']) {

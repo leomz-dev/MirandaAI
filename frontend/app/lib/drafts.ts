@@ -98,5 +98,7 @@ export function dataErrorStatus(code?: string, httpStatus?: number): string {
   if (['PGRST205','PGRST202','PGRST204','42703'].includes(code ?? '')) return 'schema_not_ready';
   if (code === '42501') return 'not_found';
   if (code?.startsWith('22') || code?.startsWith('23')) return 'validation_error';
+  // Sin respuesta del servidor. Un fallo del servicio también se reintenta, pero no es falta de conexión.
+  if (!code && !httpStatus) return 'offline';
   return 'network_or_schema_error';
 }
