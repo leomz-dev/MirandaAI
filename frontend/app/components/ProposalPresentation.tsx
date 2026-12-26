@@ -4,7 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import type { Project } from "../lib/types";
 import { dateLabel } from "../lib/types";
 import { finishCount, roomSubtotals, type ProposalItem, type ProposalRoom } from "../lib/useProposal";
-import { decimalLabel, exclusionNote, ivaNote, validityNote } from "../../../backend/src/quotation-format";
+import { decimalLabel, exclusionNote, ivaNote, showSubtotal, validityNote } from "../../../backend/src/quotation-format";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { Button } from "./Button";
@@ -161,10 +161,9 @@ export function ProposalPresentation({ project, rooms, snapshot, area, onClose }
             })}
             {split && split.other > BigInt(0) && <li><span>Otros acabados</span><span>{money(split.other)}</span></li>}
           </ul>
-          {snapshot && <ul className="proposal-lines proposal-lines--terms">
+          {snapshot && showSubtotal(snapshot) && <ul className="proposal-lines proposal-lines--terms">
             {snapshot.totals.discount_minor !== "0" && <li><span>Descuento especial{snapshot.discount?.type === "percent" ? ` del ${decimalLabel(snapshot.discount.value)} %` : ""}</span><span>−{money(snapshot.totals.discount_minor)}</span></li>}
             {snapshot.iva?.enabled && <li><span>IVA del {decimalLabel(snapshot.iva.rate)} %</span><span>{money(snapshot.totals.iva_minor)}</span></li>}
-            <li><span>Transporte a {snapshot.transport.city}</span><span>{money(snapshot.totals.transport_minor)}</span></li>
           </ul>}
         </div>
         <div className="proposal-total">

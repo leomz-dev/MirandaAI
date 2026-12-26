@@ -146,7 +146,7 @@ export default function SettingsPage({ client, userId, teamOpen, onTeam, onRoleC
               </button>
               <button onClick={() => onNavigate("Cotizaciones")}>
                 <span className={styles.tile}><Icon name="file" size={24} weight="duotone" /></span>
-                <span><strong>Condiciones de cotización</strong><small>Consulta impuestos, descuentos y transporte en cada propuesta.</small></span>
+                <span><strong>Condiciones de cotización</strong><small>Consulta impuestos y descuentos en cada propuesta.</small></span>
                 <CaretRightIcon size={18} aria-hidden="true" />
               </button>
               <button onClick={() => onNavigate("Usuarios")}>

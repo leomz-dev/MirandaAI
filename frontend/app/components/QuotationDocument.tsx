@@ -3,7 +3,7 @@
 import type { QuotationLine, QuotationSnapshot } from "../../../backend/src/quotations";
 import {
   COMPANY, TEST_PRICES_NOTICE, dateLabel, decimalLabel, discountLabel, exclusionNote,
-  formatMinor, groupLines, ivaNote, quantityLabel, validityNote,
+  formatMinor, groupLines, ivaNote, quantityLabel, showSubtotal, validityNote,
 } from "../../../backend/src/quotation-format";
 
 export type { QuotationLine, QuotationSnapshot };
@@ -16,7 +16,7 @@ export function QuotationDocument({ snapshot, folio, issuedAt }: {
   folio?: string;
   issuedAt?: string;
 }) {
-  const { totals, project, transport } = snapshot;
+  const { totals, project } = snapshot;
   const money = (value: string) => formatMinor(value, snapshot.minor_unit_scale, snapshot.currency);
   const discount = totals.discount_minor !== "0";
   const excluded = exclusionNote(snapshot);
@@ -69,10 +69,9 @@ export function QuotationDocument({ snapshot, folio, issuedAt }: {
 
         <section className="quote-totals" aria-label="Totales">
           <dl>
-            <div><dt>Subtotal</dt><dd>{money(totals.subtotal_minor)}</dd></div>
+            {showSubtotal(snapshot) && <div><dt>Subtotal</dt><dd>{money(totals.subtotal_minor)}</dd></div>}
             {discount && <div><dt>{discountLabel(snapshot)}</dt><dd>−{money(totals.discount_minor)}</dd></div>}
             {snapshot.iva?.enabled && <div><dt>IVA del {decimalLabel(snapshot.iva.rate)} %</dt><dd>{money(totals.iva_minor)}</dd></div>}
-            <div><dt>Transporte a {transport.city}</dt><dd>{money(totals.transport_minor)}</dd></div>
             <div className="quote-total"><dt>Total</dt><dd>{money(totals.total_minor)}</dd></div>
           </dl>
           <p>{ivaNote(snapshot)}</p>

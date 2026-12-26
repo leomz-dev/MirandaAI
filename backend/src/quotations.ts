@@ -59,26 +59,24 @@ export type ResolvedLine = {
 /** Acabado elegido que no se pudo sumar: falta una medida del ambiente o su tarifa. */
 export type PendingFinish = { room_id: string; room?: string; key: 'wall' | 'ceiling'; reason: 'measures' | 'rate' };
 export type QuotationLine = ResolvedLine & { line_total_minor: string };
-export type QuotationTransport = { city: string; amount_minor: string; valid_from: string; valid_until: string };
 export type QuotationSnapshot = {
   project: { id: string; name: string; client: string; city: string; execution_date: string };
   currency: string; minor_unit_scale: number;
   lines: QuotationLine[];
   discount: QuotationDiscount | null;
   iva: QuotationIva | null;
-  transport: QuotationTransport;
-  /** Vigencia común a todas las tarifas usadas, con la última fecha incluida. */
-  validity?: { from: string; until: string };
+  /** Vigencia común a todas las tarifas usadas, con la última fecha incluida. Sin `until`, ninguna tiene fecha de cierre. */
+  validity: { from: string; until?: string };
   /** Alguna tarifa es inventada para pruebas: la cotización no tiene validez comercial. */
   test_prices?: boolean;
   pending?: PendingFinish[];
-  totals: { subtotal_minor: string; discount_minor: string; taxable_minor: string; iva_minor: string; transport_minor: string; total_minor: string };
+  totals: { subtotal_minor: string; discount_minor: string; taxable_minor: string; iva_minor: string; total_minor: string };
 };
 
+/** Cada precio es a todo costo: al total no se le suma transporte ni ningún otro cargo. */
 export function computeQuotation(input: {
   project: QuotationSnapshot['project'];
   lines: ResolvedLine[];
-  transport: QuotationTransport;
   discount: QuotationDiscount | null;
   iva: QuotationIva | null;
 } & Pick<QuotationSnapshot, 'validity' | 'test_prices' | 'pending'>): QuotationSnapshot {
@@ -96,7 +94,6 @@ export function computeQuotation(input: {
   }
   const taxable = subtotal - discount;
   const iva = input.iva && input.iva.enabled ? percentOf(taxable, input.iva.rate) : BigInt(0);
-  const transport = BigInt(input.transport.amount_minor);
   return {
     project: input.project,
     currency: lines[0].currency,
@@ -104,8 +101,7 @@ export function computeQuotation(input: {
     lines,
     discount: input.discount,
     iva: input.iva ? { enabled: input.iva.enabled, rate: input.iva.rate } : null,
-    transport: input.transport,
-    ...(input.validity ? { validity: input.validity } : {}),
+    validity: input.validity,
     ...(input.test_prices ? { test_prices: true } : {}),
     ...(input.pending?.length ? { pending: input.pending } : {}),
     totals: {
@@ -113,8 +109,7 @@ export function computeQuotation(input: {
       discount_minor: discount.toString(),
       taxable_minor: taxable.toString(),
       iva_minor: iva.toString(),
-      transport_minor: transport.toString(),
-      total_minor: (taxable + iva + transport).toString(),
+      total_minor: (taxable + iva).toString(),
     },
   };
 }
@@ -345,26 +340,22 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
     stopOnIssues();
     if (!lines.length) throw new QuotationError(422, 'NO_SELECTION');
 
-    const transports = await api(`/rest/v1/transport_rates?${inForce}&valid_until=gt.${date}&select=city,amount_minor,currency,valid_from,valid_until,is_test&limit=2`);
-    if (!transports.length) throw new QuotationError(422, 'TRANSPORT_NOT_FOUND');
-    if (transports.length > 1) throw new QuotationError(409, 'AMBIGUOUS_TRANSPORT');
-    const windows = [...used, transports[0]];
+    const end = used.flatMap(rate => rate.valid_until ?? []).sort()[0];
     return computeQuotation({
       project: { id: project.id, name: project.name, client: project.client, city, execution_date: date },
       lines,
-      transport: { city: transports[0].city, amount_minor: String(transports[0].amount_minor), valid_from: transports[0].valid_from, valid_until: transports[0].valid_until },
       validity: {
-        from: windows.map(w => w.valid_from).sort().at(-1)!,
-        until: dayBefore(windows.flatMap(w => w.valid_until ?? []).sort()[0]),
+        from: used.map(rate => rate.valid_from).sort().at(-1)!,
+        ...(end ? { until: dayBefore(end) } : {}),
       },
-      test_prices: windows.some(w => w.is_test),
+      test_prices: used.some(rate => rate.is_test),
       pending,
       discount: request.discount ?? null,
       iva: request.iva ?? null,
     });
   }
   const fingerprint = (s: QuotationSnapshot) => createHash('sha256').update(JSON.stringify(
-    [s.project, s.lines, s.discount, s.iva?.enabled ? s.iva : null, s.transport, s.validity, s.test_prices, s.pending, s.totals])).digest('hex');
+    [s.project, s.lines, s.discount, s.iva?.enabled ? s.iva : null, s.validity, s.test_prices, s.pending, s.totals])).digest('hex');
   return {
     async preview(owner: string, request: QuotationRequest) {
       const snapshot = await buildSnapshot(owner, request);

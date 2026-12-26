@@ -16,7 +16,7 @@ function workspaceEntry(index: number, name: string, email: string) {
     id: uuid(4), folio: `MI-EQUIPO-00${index}`, issued_at: "2026-12-01T13:00:00Z",
     totals: {
       subtotal_minor: "150000", discount_minor: "0", taxable_minor: "150000",
-      iva_minor: "0", transport_minor: "0", total_minor: "150000",
+      iva_minor: "0", total_minor: "150000",
     },
   };
   const material = {
@@ -115,7 +115,7 @@ async function openWorkspace(page: Page, view: "Proyectos" | "Cotizaciones") {
             ...material, unit_amount_minor: "25000", minor_unit_scale: 0,
             currency: "COP", line_total_minor: "150000",
           }],
-          transport: { city: project.city, amount_minor: "0", valid_from: "2027-01-01", valid_until: "2028-01-01" },
+          validity: { from: "2027-01-01", until: "2027-12-31" },
         } });
       }
     }

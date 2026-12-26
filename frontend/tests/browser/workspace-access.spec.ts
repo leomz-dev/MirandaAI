@@ -20,7 +20,7 @@ function advisor(number: number, name: string) {
     id: id(4), folio: `MI-2026-00${number}`, issued_at: "2026-12-01T13:00:00Z",
     totals: {
       subtotal_minor: "150000", discount_minor: "0", taxable_minor: "150000",
-      iva_minor: "0", transport_minor: "0", total_minor: "150000",
+      iva_minor: "0", total_minor: "150000",
     },
   };
   return { user, project, visit, quote, token: `local-session-${number}` };
@@ -166,7 +166,7 @@ test.beforeEach(async ({ page }) => {
     }
     if (pathname === `/api/v1/quotations/${quote.id}`) return route.fulfill({ json: { ...quote,
       project, currency: "COP", minor_unit_scale: 0, discount: null, iva: null, lines: [],
-      transport: { city: project.city, amount_minor: "0", valid_from: "2027-01-01", valid_until: "2028-01-01" } } });
+      validity: { from: "2027-01-01", until: "2027-12-31" } } });
     if (pathname === "/api/v1/quotations/preview" || pathname === "/api/v1/quotations/issue") {
       expect(request.postDataJSON().project_id).toBe(project.id);
       const issued = pathname.endsWith("/issue");
@@ -175,7 +175,7 @@ test.beforeEach(async ({ page }) => {
         ...(issued ? {...quote, pdf_status: "archived"} : {}),
         project, currency: "COP", minor_unit_scale: 0, totals: quote.totals,
         discount: null, iva: null, lines: [],
-        transport: { city: project.city, amount_minor: "0", valid_from: "2027-01-01", valid_until: "2028-01-01" },
+        validity: { from: "2027-01-01", until: "2027-12-31" },
       } });
     }
     throw new Error("Unexpected advisor request: " + pathname);
@@ -258,7 +258,7 @@ test("issuing asks for confirmation, is offered once per content and never mixes
   const quoteLine = { product_id: "90000000-0000-4000-8000-000000000001", sku: "PIS-TEST", name: "Piso publicado", target: "Piso", unit: "m2",
     quantity: "6", unit_amount_minor: "25000", minor_unit_scale: 0, currency: "COP", line_total_minor: "150000", room: "Cocina", room_id: second.visit.id };
   const snapshot = { project: second.project, currency: "COP", minor_unit_scale: 0, totals: second.quote.totals, discount: null, iva: { enabled: false, rate: "19" },
-    lines: [quoteLine], transport: { city: "Barranquilla", amount_minor: "0", valid_from: "2027-01-01", valid_until: "2028-01-01" } };
+    lines: [quoteLine], validity: { from: "2027-01-01", until: "2027-12-31" } };
   const older = { ...snapshot, id: second.quote.id, folio: second.quote.folio, issued_at: second.quote.issued_at,
     lines: [{ ...quoteLine, name: "Piso anterior", line_total_minor: "90000" }], totals: { ...second.quote.totals, subtotal_minor: "90000", total_minor: "90000" } };
   const issued = { ...snapshot, id: "40000000-0000-4000-8000-000000000099", folio: "MI-2026-099", issued_at: "2026-12-26T13:00:00Z" };
@@ -372,10 +372,9 @@ test("the client presentation walks through each room with photos and closes on 
   await page.route("**/api/v1/quotations/preview", route => route.fulfill({ json: {
     project: second.project, currency: "COP", minor_unit_scale: 0, discount: { type: "percent", value: "10" }, iva: { enabled: true, rate: "19" },
     lines: selection.map((l, i) => ({ ...l, unit_amount_minor: "50000", minor_unit_scale: 0, currency: "COP", line_total_minor: i ? "450000" : "300000" })),
-    transport: { city: "Barranquilla", amount_minor: "80000", valid_from: "2027-01-01", valid_until: "2028-01-01" },
     validity: { from: "2027-01-01", until: "2027-12-31" }, test_prices: true,
     pending: [{ room_id: second.visit.id, key: "wall", reason: "measures" }, { room_id: second.visit.id, key: "ceiling", reason: "measures" }],
-    totals: { subtotal_minor: "750000", discount_minor: "75000", taxable_minor: "675000", iva_minor: "128250", transport_minor: "80000", total_minor: "883250" },
+    totals: { subtotal_minor: "750000", discount_minor: "75000", taxable_minor: "675000", iva_minor: "128250", total_minor: "803250" },
   } }));
   await page.setViewportSize({ width: 1180, height: 820 });
   await page.goto("/?view=Proyectos");
@@ -383,7 +382,7 @@ test("the client presentation walks through each room with photos and closes on 
   await page.goto(`/?view=Proyectos&project=${second.project.id}&step=quote`);
   const studio = page.getByRole("region", { name: "Cotización del proyecto" });
   await expect(studio.getByRole("button", { name: /Cocina.*4 acabados/ })).toBeVisible();
-  await expect(studio.getByText(/883\.250/)).toBeVisible();
+  await expect(studio.getByText(/803\.250/)).toBeVisible();
   // PROPOSAL_SHOTS=<carpeta> guarda capturas de cada diapositiva para revisar el diseño.
   const shots = process.env.PROPOSAL_SHOTS;
   const shot = async (name: string) => {
@@ -412,7 +411,7 @@ test("the client presentation walks through each room with photos and closes on 
   await expect(dialog.getByText(/750\.000/).first()).toBeVisible();
   await shot("2-ambiente.png");
   await page.keyboard.press("ArrowRight");
-  await expect(dialog.getByText(/883\.250/)).toBeVisible();
+  await expect(dialog.getByText(/803\.250/)).toBeVisible();
   await expect(dialog.getByText("Descuento especial del 10 %")).toBeVisible();
   await expect(dialog.getByText(/No incluye el estucado de paredes ni el cielo raso: su valor está por confirmar/)).toBeVisible();
   await expect(dialog.getByText(/vigentes del 01 de ene\.? de 2027 al 31 de dic\.? de 2027/)).toBeVisible();
@@ -448,9 +447,8 @@ test("the client reads the whole total and finds the close button on any screen"
   await page.route("**/api/v1/quotations/preview", route => route.fulfill({ json: {
     project: second.project, currency: "COP", minor_unit_scale: 0, discount: null, iva: null,
     lines: [{ ...line, unit_amount_minor: total, minor_unit_scale: 0, currency: "COP", line_total_minor: total }],
-    transport: { city: "Barranquilla", amount_minor: "0", valid_from: "2027-01-01", valid_until: "2028-01-01" },
     validity: { from: "2027-01-01", until: "2027-12-31" }, test_prices: true, pending: [],
-    totals: { subtotal_minor: total, discount_minor: "0", taxable_minor: total, iva_minor: "0", transport_minor: "0", total_minor: total },
+    totals: { subtotal_minor: total, discount_minor: "0", taxable_minor: total, iva_minor: "0", total_minor: total },
   } }));
   await page.goto("/?view=Proyectos");
   await login(page, second);
@@ -812,8 +810,7 @@ test("obra gris closes the proposal with one price per work and the products of 
     validity: { from: "2027-01-01", until: "2027-12-31" },
     lines: [work("muros:estucado_liso", "Muros con estucado liso", "3990000"), work("pintura:general", "Pintura de muros", "2000000"),
       { ...base, ...tap, room_id: third.visit.id, room: "Cocina", unit_amount_minor: "690000", line_total_minor: "690000" }],
-    transport: { city: "Barranquilla", amount_minor: "200000", valid_from: "2026-01-01", valid_until: "2028-01-01" },
-    totals: { subtotal_minor: "6680000", discount_minor: "0", taxable_minor: "6680000", iva_minor: "0", transport_minor: "200000", total_minor: "6880000" },
+    totals: { subtotal_minor: "6680000", discount_minor: "0", taxable_minor: "6680000", iva_minor: "0", total_minor: "6680000" },
   } }));
   await page.goto("/?view=Proyectos");
   await login(page, third);
@@ -826,6 +823,8 @@ test("obra gris closes the proposal with one price per work and the products of 
   await expect(paper.getByRole("region", { name: "Incluido en el precio por metraje" }).getByRole("row", { name: /Muros con estucado liso/ })).toContainText(/52 m².*Precio cerrado.*3\.990\.000/);
   await expect(paper.getByRole("region", { name: "Cocina" }).getByRole("row", { name: /LAV-001/ })).toContainText(/Grifería.*1 unidad.*690\.000/i);
   await expect(paper).toContainText(/vigentes del 01 de ene\.? de 2027 al 31 de dic\.? de 2027/);
+  // A todo costo: sin descuento ni IVA, el documento solo tiene el total.
+  await expect(paper.getByRole("region", { name: "Totales" })).toHaveText(/^Total\$\s6\.680\.000No incluye IVA\.$/);
   await studio.screenshot({ path: info.outputPath("obra-gris-documento.png") });
   await studio.getByRole("button", { name: "Presentar al cliente" }).click();
   const dialog = page.getByRole("dialog");
@@ -835,7 +834,8 @@ test("obra gris closes the proposal with one price per work and the products of 
   await dialog.getByRole("button", { name: "Resumen" }).click();
   await expect(dialog.getByRole("listitem").filter({ hasText: "Pintura de muros" })).toContainText(/2\.000\.000/);
   await expect(dialog.getByRole("listitem").filter({ hasText: /^Cocina/ }).filter({ hasText: "$" })).toContainText(/690\.000/);
-  await expect(dialog.getByText(/6\.880\.000/)).toBeVisible();
+  await expect(dialog.getByText(/6\.680\.000/)).toBeVisible();
+  await expect(dialog.getByText(/transporte/i)).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("obra-gris-resumen.png") });
 });
 
@@ -1399,7 +1399,7 @@ test("a quotation is only issued with the values that were confirmed", async ({ 
   await page.route("**/api/v1/quotations/*", route => {
     const body = route.request().postDataJSON();
     const snapshot = { project: second.project, currency: "COP", minor_unit_scale: 0, discount: null, iva: null, lines: [], totals: { ...second.quote.totals, total_minor: total },
-      transport: { city: "Barranquilla", amount_minor: "0", valid_from: "2027-01-01", valid_until: "2028-01-01" } };
+      validity: { from: "2027-01-01", until: "2027-12-31" } };
     if (route.request().url().endsWith("/preview")) return route.fulfill({ json: { ...snapshot, check: `huella-${total}` } });
     issued.push(body);
     if (body.check !== `huella-${total}`) return route.fulfill({ status: 409, json: { error: { code: "QUOTATION_CHANGED" } } });

@@ -1,6 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import {
-  COMPANY, TEST_PRICES_NOTICE, dateLabel, decimalLabel, discountLabel, exclusionNote, formatMinor, groupLines, ivaNote, quantityLabel, validityNote,
+  COMPANY, TEST_PRICES_NOTICE, dateLabel, decimalLabel, discountLabel, exclusionNote, formatMinor, groupLines, ivaNote, quantityLabel, showSubtotal, validityNote,
 } from './quotation-format.ts';
 import type { QuotationSnapshot } from './quotations.ts';
 
@@ -165,10 +165,9 @@ export async function renderQuotationPdf(snapshot: QuotationSnapshot, folio: str
   }
 
   const { totals } = snapshot;
-  const sums: [string, string][] = [['Subtotal', money(totals.subtotal_minor)]];
+  const sums: [string, string][] = showSubtotal(snapshot) ? [['Subtotal', money(totals.subtotal_minor)]] : [];
   if (totals.discount_minor !== '0') sums.push([discountLabel(snapshot), `-${money(totals.discount_minor)}`]);
   if (snapshot.iva?.enabled) sums.push([`IVA del ${decimalLabel(snapshot.iva.rate)} %`, money(totals.iva_minor)]);
-  sums.push([`Transporte a ${snapshot.transport.city}`, money(totals.transport_minor)]);
   // El total y lo que no incluye van juntos: separarlos en dos hojas se presta a confusión.
   room(sums.length * 16 + 96);
   const left = 300;

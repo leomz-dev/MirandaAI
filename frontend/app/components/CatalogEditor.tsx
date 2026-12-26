@@ -253,7 +253,7 @@ export function CatalogEditor({
           <fieldset className={styles.prices} disabled={cloud.loading} aria-labelledby="catalog-prices">
             <div className={styles.priceHeading}>
               <div>
-                <h3 id="catalog-prices"><TagIcon aria-hidden size={21} /> Precios base</h3>
+                <h3 id="catalog-prices"><TagIcon aria-hidden size={21} /> Precios a todo costo</h3>
                 <p>{full ? "Llegaste al límite de 30 tarifas." : "Define el precio por ciudad y fecha de ejecución."}</p>
               </div>
               <button id="catalog-add-price" type="button" onClick={addPrice} disabled={full}>
@@ -268,7 +268,7 @@ export function CatalogEditor({
             {draft.prices.map((price, index) => {
               const city = field(`${index}-city`, "Ciudad", true, !!price.city && !cities.includes(price.city));
               const unit = field(`${index}-unit`, "Cobro por");
-              const amount = field(`${index}-amount`, "Precio base (COP)");
+              const amount = field(`${index}-amount`, "Precio a todo costo (COP)");
               const from = field(`${index}-from`, "Desde");
               const until = field(`${index}-until`, "Hasta (incluido)");
               const number = index + 1;

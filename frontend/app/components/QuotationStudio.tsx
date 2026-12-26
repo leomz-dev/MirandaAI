@@ -41,7 +41,7 @@ const validDay = (value: string) => /^20\d{2}-\d{2}-\d{2}$/.test(value);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const money = (minor: string) => formatMinor(minor, 0, "COP");
 
-const quoteParts = ["project", "lines", "discount", "iva", "transport", "validity", "test_prices", "pending", "totals"] as const;
+const quoteParts = ["project", "lines", "discount", "iva", "validity", "test_prices", "pending", "totals"] as const;
 // Sin IVA da igual qué tarifa quedó escrita: el documento es el mismo.
 const partOf = (s: QuotationSnapshot, part: typeof quoteParts[number]) => stable(part === "iva" && !s.iva?.enabled ? null : s[part]);
 const sameQuote = (a: QuotationSnapshot, b: QuotationSnapshot) => quoteParts.every(part => partOf(a, part) === partOf(b, part));

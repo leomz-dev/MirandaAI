@@ -44,7 +44,7 @@ export type View = "Inicio" | "Proyectos" | "Catálogo" | "Cotizaciones" | "Usua
 
 export const STORAGE_KEY = "miranda-ai-projects-v1";
 export { roomHeadings as spaces, roomSelection } from "../../../backend/src/catalog-taxonomy";
-// Ciudades con tarifas y precios publicados en el motor comercial (transport_rates/price_versions).
+// Ciudades con tarifas y precios publicados en el motor comercial.
 export const cities = ["Barranquilla", "Bogotá", "Cali", "Medellín"];
 export const emptyVisit = (index: number): Visit => ({ id: crypto.randomUUID(), name: `Ambiente ${index}`, space: "", width: "", length: "", wallHeight: "", plumbing: "", floor: "", lighting: "", photoName: "" });
 export { roomTitle, roomTitles } from "../../../backend/src/project-scope";

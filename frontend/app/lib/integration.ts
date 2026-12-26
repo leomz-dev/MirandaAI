@@ -93,8 +93,6 @@ export const integrationMessages: Record<string,string> = {
  PRODUCT_ID_MISMATCH:'Una referencia cambió en el catálogo. Vuelve a elegirla en su ambiente antes de cotizar.',
  INVALID_SELECTION:'Revisa las cantidades y las zonas de los materiales elegidos antes de cotizar.',
  MEASURES_REQUIRED:'Faltan las medidas del ambiente para calcular el estucado o el cielo raso.',
- TRANSPORT_NOT_FOUND:'No hay tarifa de transporte publicada para la ciudad y la fecha de ejecución.',
- AMBIGUOUS_TRANSPORT:'Hay más de una tarifa de transporte vigente para esa ciudad y fecha.',
  QUOTATION_CHANGED:'Algo cambió mientras confirmabas y los valores se calcularon otra vez. Revísalos antes de emitir.',
  IDEMPOTENCY_KEY_REQUIRED:'No se pudo emitir la cotización. Intenta de nuevo.',
  IDEMPOTENCY_CONFLICT:'Esta cotización ya se emitió con otros datos. Búscala en las cotizaciones emitidas.',

@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {computeQuotation,validQuotationRequest,quotationService} from '../src/quotations.ts';
 import {handleApi} from '../src/api.ts';
 import {renderQuotationPdf} from '../src/pdf.ts';
-import {dateLabel,groupLines,ivaNote,quantityLabel,validityOf} from '../src/quotation-format.ts';
+import {dateLabel,groupLines,ivaNote,quantityLabel,validityNote} from '../src/quotation-format.ts';
 import {PDFPage} from 'pdf-lib';
 const owner='00000000-0000-4000-8000-000000000001',project='83000000-0000-4000-8000-000000000001';
 const line={product_id:'84000000-0000-4000-8000-000000000001',sku:'QTEST-1',name:'Fixture',target:'piso',quantity:'2.5',unit:'m2',unit_amount_minor:'100000',minor_unit_scale:0,currency:'COP'};
-const transport={city:'TestCity',amount_minor:'150000',valid_from:'2026-01-01',valid_until:'2028-01-01'};
+const validity={from:'2026-01-01',until:'2027-12-31'};
 const meta={id:project,name:'Quotation test',client:'Fixture',city:'TestCity',execution_date:'2027-06-01'};
 test('quotation request validation bounds discount, IVA and project',()=>{
  assert.equal(validQuotationRequest({project_id:project,discount:null,iva:null}),true);
@@ -21,32 +21,33 @@ test('quotation request validation bounds discount, IVA and project',()=>{
   {project_id:project,discount:null,iva:{enabled:true,rate:'120'}},
  ]) assert.equal(validQuotationRequest(bad),false);
 });
-test('quotation totals: discounts, optional IVA and transport',()=>{
- const base=computeQuotation({project:meta,lines:[line],transport,discount:null,iva:null});
+test('quotation totals: prices are all-inclusive, only the discount and the optional IVA change them',()=>{
+ const base=computeQuotation({project:meta,lines:[line],validity,discount:null,iva:null});
  assert.equal(base.totals.subtotal_minor,'250000');
  assert.equal(base.totals.discount_minor,'0');
  assert.equal(base.totals.iva_minor,'0');
- assert.equal(base.totals.total_minor,'400000');
- const percent=computeQuotation({project:meta,lines:[line],transport,discount:{type:'percent',value:'10'},iva:{enabled:true,rate:'19'}});
+ assert.equal(base.totals.total_minor,'250000');
+ assert.deepEqual(Object.keys(base.totals),['subtotal_minor','discount_minor','taxable_minor','iva_minor','total_minor']);
+ const percent=computeQuotation({project:meta,lines:[line],validity,discount:{type:'percent',value:'10'},iva:{enabled:true,rate:'19'}});
  assert.equal(percent.totals.discount_minor,'25000');
  assert.equal(percent.totals.taxable_minor,'225000');
  assert.equal(percent.totals.iva_minor,'42750');
- assert.equal(percent.totals.total_minor,'417750');
- const amount=computeQuotation({project:meta,lines:[line],transport,discount:{type:'amount',value:'50000'},iva:{enabled:true,rate:'19'}});
- assert.equal(amount.totals.total_minor,'388000');
- const clamped=computeQuotation({project:meta,lines:[line],transport,discount:{type:'amount',value:'999999999'},iva:{enabled:true,rate:'19'}});
+ assert.equal(percent.totals.total_minor,'267750');
+ const amount=computeQuotation({project:meta,lines:[line],validity,discount:{type:'amount',value:'50000'},iva:{enabled:true,rate:'19'}});
+ assert.equal(amount.totals.total_minor,'238000');
+ const clamped=computeQuotation({project:meta,lines:[line],validity,discount:{type:'amount',value:'999999999'},iva:{enabled:true,rate:'19'}});
  assert.equal(clamped.totals.discount_minor,'250000');
  assert.equal(clamped.totals.taxable_minor,'0');
- assert.equal(clamped.totals.total_minor,'150000');
+ assert.equal(clamped.totals.total_minor,'0');
 });
 test('quotation totals: decimal quantities round half up and lines aggregate',()=>{
  const odd={...line,unit_amount_minor:'99999',quantity:'0.333'};
- const one=computeQuotation({project:meta,lines:[odd],transport,discount:null,iva:null});
+ const one=computeQuotation({project:meta,lines:[odd],validity,discount:null,iva:null});
  assert.equal(one.lines[0].line_total_minor,'33300');
- const two=computeQuotation({project:meta,lines:[line,{...line,quantity:'3',unit:'unit',unit_amount_minor:'80000'}],transport,discount:null,iva:null});
+ const two=computeQuotation({project:meta,lines:[line,{...line,quantity:'3',unit:'unit',unit_amount_minor:'80000'}],validity,discount:null,iva:null});
  assert.equal(two.totals.subtotal_minor,'490000');
  assert.equal(two.lines.length,2);
- assert.throws(()=>computeQuotation({project:meta,lines:[],transport,discount:null,iva:null}),/NO_SELECTION/);
+ assert.throws(()=>computeQuotation({project:meta,lines:[],validity,discount:null,iva:null}),/NO_SELECTION/);
 });
 test('quotation service stays closed off the approved target',()=>{
  assert.throws(()=>quotationService('https://other.supabase.co','sb_secret_test'),/QUOTATION_NOT_CONFIGURED/);
@@ -69,7 +70,7 @@ test('capabilities reflect the quotation engine',async()=>{
 test('official PDF groups the lines by room and states what the total leaves out',async t=>{
  const text=[];
  t.mock.method(PDFPage.prototype,'drawText',value=>{text.push(value);});
- const base={project:meta,lines:[line],transport,discount:null,iva:null};
+ const base={project:meta,lines:[line],validity,discount:null,iva:null};
  const render=async extra=>{text.length=0;await renderQuotationPdf(computeQuotation({...base,...extra}),'COT-2030-00001','2030-01-01T03:00:00Z');return text.join(' ').replace(/\u00a0/g,' ');};
  const kitchen={...line,name:'Mueble alto',sku:'MUE-1',detail:'Melamina · Blanco',unit:'unit',quantity:'1',room_id:project,room:'Cocina'};
  const full=await render({lines:[{...line,name:'Piso en cerámica',sku:'',kind:'area',target:'Todo el apartamento',unit:'unit',quantity:'1'},kitchen,{...kitchen,room_id:owner,room:'Baño',target:'Pared',quantity:'2'}],
@@ -78,16 +79,17 @@ test('official PDF groups the lines by room and states what the total leaves out
  // La emisión se lee con la hora de Colombia: a las 3:00 UTC todavía es el día anterior.
  assert.match(full,/COT-2030-00001 Emitida el 31 de dic de 2029/);
  assert.match(full,/Precios de prueba, sin validez comercial\..*Incluido en el precio por metraje.*Precio cerrado.*Cocina Se cotiza aparte del metraje.*Melamina · Blanco.*1 unidad.*Baño.*2 unidades/);
- assert.match(full,/Descuento del 10 %.*IVA del 5,5 %.*TOTAL.*Incluye IVA del 5,5 %\. No incluye el estucado de paredes \(Baño, Sala\) ni el cielo raso \(Baño\): su valor está por confirmar\..*al 31 de dic de 2027.*Página 1 de 1/);
+ assert.doesNotMatch(full,/Transporte/);
+ assert.match(full,/Subtotal.*Descuento del 10 %.*IVA del 5,5 %.*TOTAL.*Incluye IVA del 5,5 %\. No incluye el estucado de paredes \(Baño, Sala\) ni el cielo raso \(Baño\): su valor está por confirmar\..*al 31 de dic de 2027.*Página 1 de 1/);
  const plain=await render({});
  assert.match(plain,/No incluye IVA\./);
- assert.doesNotMatch(plain,/No incluye el|prueba|metraje/);
+ assert.doesNotMatch(plain,/No incluye el|prueba|metraje|Transporte|Subtotal/);
 });
 test('a long quotation continues on more pages without leaving the paper',async t=>{
  const marks=[];
  t.mock.method(PDFPage.prototype,'drawText',(value,options)=>{marks.push([value,options.x,options.y]);});
  const lines=Array.from({length:70},(_,i)=>({...line,name:`Producto con un nombre bastante largo para ocupar más de un renglón número ${i}`,detail:'sinespacios'.repeat(20),room_id:project,room:`Ambiente ${i%3}`}));
- await renderQuotationPdf(computeQuotation({project:meta,lines,transport,discount:null,iva:null}),'COT-2030-00001','2030-01-01T00:00:00Z');
+ await renderQuotationPdf(computeQuotation({project:meta,lines,validity,discount:null,iva:null}),'COT-2030-00001','2030-01-01T00:00:00Z');
  assert.ok(marks.every(([,x,y])=>x>=0&&x<595&&y>=20&&y<842));
  assert.ok(marks.some(([value])=>/^Página 5 de /.test(value)));
  assert.equal(marks.filter(([value])=>/número$|^número|número \d/.test(value)).length,70);
@@ -105,7 +107,7 @@ test('a room title always shares its page with the first line and long project n
  for(let step=0;step<16;step++){
   pages.length=0;
   const lines=[...Array(18+(step>>1)).fill(short),...(step%2?[{...short,detail:'Blanco'}]:[]),tall,tall,tall];
-  await renderQuotationPdf(computeQuotation({project:{...meta,name},lines,transport,discount:null,iva:null}),'COT-2030-00001','2030-01-01T00:00:00Z');
+  await renderQuotationPdf(computeQuotation({project:{...meta,name},lines,validity,discount:null,iva:null}),'COT-2030-00001','2030-01-01T00:00:00Z');
   assert.ok(pages.length>1);
   for(const {marks} of pages){
    const last=marks.findLastIndex(([v])=>/^Zona \d+$/.test(v));
@@ -122,15 +124,15 @@ test('quotation texts use Colombian dates, decimals and the last day included',(
  assert.equal(dateLabel(''),'Sin fecha');
  assert.equal(quantityLabel({quantity:'2.5',unit:'m2'}),'2,5 m²');
  assert.equal(quantityLabel({quantity:'1',unit:'unit'}),'1 unidad');
- // Las cotizaciones sin vigencia guardada usan la del transporte, cuyo límite es el día siguiente.
- assert.deepEqual(validityOf({transport}),{from:'2026-01-01',until:'2027-12-31'});
+ assert.equal(validityNote({validity}),'Precios a todo costo, con tarifas vigentes del 01 de ene de 2026 al 31 de dic de 2027.');
+ assert.equal(validityNote({validity:{from:'2026-01-01'}}),'Precios a todo costo, con tarifas vigentes desde el 01 de ene de 2026.');
  assert.equal(ivaNote({iva:{enabled:false,rate:'19'}}),'No incluye IVA.');
  const lines=[{...line,room_id:'a',room:'Cocina',line_total_minor:'10'},{...line,room_id:'b',room:'Baño',line_total_minor:'5'},{...line,room_id:'a',room:'Cocina',line_total_minor:'7'}];
  assert.deepEqual(groupLines(lines).map(g=>[g.title,g.note,g.lines.length,g.total_minor]),[['Cocina','',2,'17'],['Baño','',1,'5']]);
  assert.equal(groupLines([{...line,line_total_minor:'1'}])[0].title,'Materiales elegidos');
 });
 test('official PDF renders issued snapshot and failed upload is recoverable on GET',async()=>{
- const snapshot=computeQuotation({project:meta,lines:[line],transport,discount:null,iva:null});
+ const snapshot=computeQuotation({project:meta,lines:[line],validity,discount:null,iva:null});
  const bytes=await renderQuotationPdf(snapshot,'COT-2030-00001','2030-01-01T00:00:00Z');
  assert.equal(new TextDecoder().decode(bytes.slice(0,8)).startsWith('%PDF-'),true);
  const original=globalThis.fetch;
@@ -176,7 +178,6 @@ const database=(overrides={})=>({
  builder_project_units:[{id:apartment,area_m2:'58.00'}],
  obra_gris_area_prices:[['piso','porcelanato',4700000],['piso','ceramica',3240000],['muros','estucado_liso',4450000],['muros','enchape_ceramica',1910000],['pintura','general',2230000],['cielo_raso','estuco',1880000],['cielo_raso','drywall_perimetral',5640000]]
   .map(([item,finish,amount_minor])=>({item,finish,amount_minor,...year,is_test:true})),
- transport_rates:[{...transport,amount_minor:150000,is_test:false}],
  ...overrides,
 });
 const config1=(selection,finishes={},room_id=room1)=>({room_id,snapshot:{selection,finishes}});
@@ -226,7 +227,7 @@ test('a review reference is priced by its imported row, never by a repeated code
  const {result,calls}=await quote(t,{room_configuration_drafts:[config1([pick(58,'unit','2','Grifería','LAV-001'),{...line,quantity:'2.5'}])]});
  assert.deepEqual(result.lines.map(l=>[l.product_id,l.sku,l.name,l.room,l.line_total_minor]),[
   [`${batch}:58`,'LAV-001','Lavaplatos','Cocina','1380000'],[line.product_id,line.sku,line.name,'Cocina','250000']]);
- assert.equal(result.totals.total_minor,'1780000');
+ assert.equal(result.totals.total_minor,'1630000');
  assert.equal(result.lines[0].detail,'Acero · Satinado');
  assert.equal('detail' in result.lines[1],false);
  // La vigencia es la común a todas las tarifas y muestra el último día incluido.
@@ -266,9 +267,13 @@ test('approved prices alone carry no test notice',async t=>{
  assert.equal('test_prices' in result,false);
  assert.equal('pending' in result,false);
  assert.deepEqual(result.validity,{from:'2026-01-01',until:'2027-12-31'});
- // Un transporte inventado también deja la cotización sin validez comercial.
- const invented=await quote(t,{room_configuration_drafts:[config1([line])],transport_rates:[{...transport,amount_minor:150000,is_test:true}]});
- assert.equal(invented.result.test_prices,true);
+});
+
+test('a closed price without an end date is quoted as valid from its first day',async t=>{
+ const {result}=await quote(t,{projects:[{...meta,project_type:'obra_gris',builder_unit_id:apartment}],room_configuration_drafts:[config1([pick(7,'m2','1','Piso')])],
+  obra_gris_area_prices:[{item:'piso',finish:'porcelanato',amount_minor:4700000,valid_from:'2027-01-01',valid_until:null,is_test:false}]});
+ assert.equal(result.totals.total_minor,'4700000');
+ assert.deepEqual(result.validity,{from:'2027-01-01'});
 });
 
 test('the zone written by the advisor decides between floor and wall',async t=>{

@@ -16,6 +16,7 @@ export function dateLabel(value?: string | null): string {
   });
 }
 
+/** Las tarifas guardan como límite el día siguiente al último en que valen. */
 export const dayBefore = (date: string) => new Date(Date.parse(date) - 86400000).toISOString().slice(0, 10);
 
 export function formatMinor(minor: string, scale: number, currency: string): string {
@@ -34,10 +35,6 @@ export function quantityLabel({ quantity, unit }: Pick<QuotationLine, 'quantity'
   return `${decimalLabel(quantity)} ${name}`;
 }
 
-/** Vigencia con el último día incluido. Las tarifas guardan el día siguiente como límite. */
-export const validityOf = ({ validity, transport }: Pick<QuotationSnapshot, 'validity' | 'transport'>) =>
-  validity ?? { from: transport.valid_from, until: dayBefore(transport.valid_until) };
-
 export const ivaNote = ({ iva }: Pick<QuotationSnapshot, 'iva'>) =>
   iva?.enabled ? `Incluye IVA del ${decimalLabel(iva.rate)} %.` : 'No incluye IVA.';
 
@@ -45,10 +42,12 @@ export const ivaNote = ({ iva }: Pick<QuotationSnapshot, 'iva'>) =>
 export const exclusionNote = ({ pending }: Pick<QuotationSnapshot, 'pending'>) =>
   pending?.length ? `No incluye ${pendingLabel(pending)}: su valor está por confirmar.` : '';
 
-export const validityNote = (snapshot: Pick<QuotationSnapshot, 'validity' | 'transport'>) => {
-  const { from, until } = validityOf(snapshot);
-  return `Precios a todo costo, con tarifas vigentes del ${dateLabel(from)} al ${dateLabel(until)}.`;
-};
+export const validityNote = ({ validity: { from, until } }: Pick<QuotationSnapshot, 'validity'>) =>
+  `Precios a todo costo, con tarifas vigentes ${until ? `del ${dateLabel(from)} al ${dateLabel(until)}` : `desde el ${dateLabel(from)}`}.`;
+
+/** Sin descuento ni IVA, el subtotal repetiría el total. */
+export const showSubtotal = ({ totals, iva }: Pick<QuotationSnapshot, 'totals' | 'iva'>) =>
+  totals.discount_minor !== '0' || !!iva?.enabled;
 
 export const discountLabel = ({ discount }: Pick<QuotationSnapshot, 'discount'>) =>
   discount?.type === 'percent' ? `Descuento del ${decimalLabel(discount.value)} %` : 'Descuento';

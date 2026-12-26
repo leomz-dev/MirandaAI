@@ -444,7 +444,7 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
   await expect(city).toBeFocused();
   await city.selectOption("Bogotá");
   await expect(city).toHaveAttribute("aria-invalid", "false");
-  const amount = dialog.getByRole("textbox", { name: "Precio base (COP)" });
+  const amount = dialog.getByRole("textbox", { name: "Precio a todo costo (COP)" });
   await amount.pressSequentially("85000");
   await dialog.getByLabel("Desde").fill("2028-01-01");
   await dialog.getByLabel("Hasta (incluido)").fill("2028-12-31");
@@ -609,12 +609,12 @@ test("direct project link loads an owned project outside the first list page", a
   await expect(page).toHaveURL(/view=Cotizaciones/);
   const quoteId = "70000000-0000-4000-8000-000000000003";
   const summary = {id: quoteId, folio: "MI-2028-001", issued_at: "2028-01-12", totals: {
-    subtotal_minor:"100", total_minor:"100", discount_minor:"0", transport_minor:"0", iva_minor:"0", taxable_minor:"100",
+    subtotal_minor:"100", total_minor:"100", discount_minor:"0", iva_minor:"0", taxable_minor:"100",
   }};
   await page.route("**/api/v1/quotations?*", route => route.fulfill({json:[summary]}));
   await page.route(`**/api/v1/quotations/${quoteId}`, route => route.fulfill({json:{
     ...summary, project, currency:"COP", minor_unit_scale:0, lines:[],
-    transport:{city:"Bogotá",valid_from:"2028-01-01",valid_until:"2028-12-31"},
+    validity: { from: "2027-01-01", until: "2027-12-31" },
   }}));
   await page.getByRole("button",{name:"Emitidas",exact:true}).click();
   await page.getByLabel("Buscar cotizaciones").fill("2028-001");
