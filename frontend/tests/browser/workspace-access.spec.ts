@@ -440,6 +440,53 @@ test("the client presentation walks through each room with photos and closes on 
   await expect(dialog).toHaveCount(0);
 });
 
+test("the client reads the whole total and finds the close button on any screen", async ({ page }) => {
+  const line = { product_id: "91000000-0000-4000-8000-000000000001:7", sku: "PIS-01", name: "Porcelanato Roble", target: "Piso", unit: "m2", quantity: "6" };
+  await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: {
+    record: { revision: 1, source_revision: 1, snapshot: { selection: [line], photo_key: "room.jpg", finishes: {} } }, photo_url: "/studio/hero.webp" } }));
+  let total = "22492880";
+  await page.route("**/api/v1/quotations/preview", route => route.fulfill({ json: {
+    project: second.project, currency: "COP", minor_unit_scale: 0, discount: null, iva: null,
+    lines: [{ ...line, unit_amount_minor: total, minor_unit_scale: 0, currency: "COP", line_total_minor: total }],
+    transport: { city: "Barranquilla", amount_minor: "0", valid_from: "2027-01-01", valid_until: "2028-01-01" },
+    validity: { from: "2027-01-01", until: "2027-12-31" }, test_prices: true, pending: [],
+    totals: { subtotal_minor: total, discount_minor: "0", taxable_minor: total, iva_minor: "0", transport_minor: "0", total_minor: total },
+  } }));
+  await page.goto("/?view=Proyectos");
+  await login(page, second);
+  for (const [value, text] of [["22492880", /22\.492\.880/], ["1122492880", /1\.122\.492\.880/]] as const) {
+    total = value;
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await page.goto(`/?view=Proyectos&project=${second.project.id}&step=quote`);
+    await page.getByRole("region", { name: "Cotización del proyecto" }).getByRole("button", { name: "Presentar al cliente" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Siguiente" }).click();
+    // Sobre una foto clara, el botón de cerrar necesita su propio fondo oscuro.
+    const alpha = await dialog.getByRole("button", { name: "Cerrar presentación" }).evaluate(el => {
+      const [r, g, b, a = 1] = getComputedStyle(el).backgroundColor.match(/[\d.]+/g)!.map(Number);
+      return Math.max(r, g, b) < 60 ? a : 0;
+    });
+    expect(alpha).toBeGreaterThanOrEqual(0.7);
+    await dialog.getByRole("button", { name: "Siguiente" }).click();
+    const amount = dialog.locator(".proposal-total strong");
+    await expect(amount).toHaveText(text);
+    for (const width of [320, 375, 600, 768, 821, 834, 1024, 1180, 1366, 1920]) {
+      await page.setViewportSize({ width, height: 820 });
+      const { lines, fits } = await amount.evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return { lines: new Set([...range.getClientRects()].map(r => Math.round(r.top))).size,
+          fits: range.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1 };
+      });
+      expect.soft({ width, value, lines, fits }).toEqual({ width, value, lines: 1, fits: true });
+    }
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  const place = page.getByRole("dialog").locator(".proposal-place");
+  await expect(place).toHaveText("3 de 4 · Resumen");
+  expect(await place.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 test("advisors can use a published floor and the saved dimensions of their own visit", async ({page})=>{
   await page.goto("/?view=Proyectos");
   await login(page, first);

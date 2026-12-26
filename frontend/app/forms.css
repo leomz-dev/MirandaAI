@@ -653,7 +653,7 @@ p.quote-date { align-items: center; justify-content: space-between; }
 .proposal-frame { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; touch-action: pan-y; }
 .proposal-close {
   position: absolute; z-index: 2; top: 1rem; right: 1rem; display: grid; place-items: center;
-  width: 3rem; height: 3rem; border-radius: 50%; background: rgb(255 255 255 / 10%); color: white;
+  width: 3rem; height: 3rem; border: 1px solid rgb(255 255 255 / 35%); border-radius: 50%; background: rgb(8 24 39 / 78%); color: white;
 }
 .proposal-slide { min-height: 0; overflow: auto; padding: clamp(1.5rem, 4vw, 3.5rem) clamp(1.5rem, 5vw, 4.5rem) 1.5rem; animation: proposal-in .35s ease-out; }
 @keyframes proposal-in { from { opacity: 0; transform: translateX(1.5rem); } }
@@ -714,9 +714,10 @@ p.quote-date { align-items: center; justify-content: space-between; }
 .proposal-lines small { display: block; color: #c9d6df; font-size: .875rem; }
 .proposal-lines--terms { margin-top: .5rem; color: #c9d6df; }
 .proposal-lines--terms li { font-size: 1rem; }
-.proposal-total { padding: clamp(1.75rem, 3vw, 2.75rem); border-radius: 20px; background: var(--brand-gold); color: #081827; }
+/* La cifra se mide con su recuadro, no con la pantalla: en la tablet y el celular se partía en dos líneas. */
+.proposal-total { container-type: inline-size; padding: clamp(1.75rem, 3vw, 2.75rem); border-radius: 20px; background: var(--brand-gold); color: #081827; }
 .proposal-total > span { font-size: 1.125rem; font-weight: 650; }
-.proposal-total strong { display: block; margin: .5rem 0 1rem; font-size: clamp(2.5rem, 5vw, 4.25rem); font-weight: 800; letter-spacing: -.02em; line-height: 1.05; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.proposal-total strong { display: block; margin: .5rem 0 1rem; font-size: min(11cqi, 4.25rem); font-weight: 800; letter-spacing: -.02em; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .proposal-total .proposal-total-area { font-size: clamp(2rem, 4vw, 3.25rem); }
 .proposal-total p { font-size: .9375rem; line-height: 1.55; }
 
@@ -752,6 +753,10 @@ p.quote-date { align-items: center; justify-content: space-between; }
   /* La lista de paradas no cabe: se dice en cuál vamos. */
   .proposal-nav ol { display: none; }
   .proposal-place { display: block; }
+}
+@media (width < 39rem) {
+  .proposal-nav { gap: .5rem; padding-inline: .75rem; }
+  .proposal-step--next { padding-inline: 1.125rem; }
 }
 
 /* Render con IA */
