@@ -108,7 +108,7 @@ export function QuotesPage({client, projects, team, progressOf, onOpen, onCreate
     {feedback}{loading && <p role="status">Abriendo propuesta…</p>}
     {record && <QuotationDocument snapshot={record} folio={record.folio} issuedAt={record.issued_at}/>}
   </section>;
-  return <section className="project-directory">
+  return <section className="project-directory quote-directory">
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
       <div><h1 className="mt-2 text-3xl font-bold">Cotizaciones</h1><p className="mt-2 text-sm text-slate-500">{team ? "Prepara tus propuestas y consulta las cotizaciones de todo el equipo." : "Prepara una propuesta o consulta las cotizaciones emitidas a tus clientes."}</p></div>
       <Button variant="primary" onClick={onCreate}><Icon name="plus" size={18}/> Nuevo proyecto</Button>
@@ -120,14 +120,15 @@ export function QuotesPage({client, projects, team, progressOf, onOpen, onCreate
       {team && <OwnerFilter owners={owners} value={selected} onChange={setResponsible} />}
       <span role="status">{issued ? `${docs.length} ${docs.length === 1 ? "cotización" : "cotizaciones"}` : `${list.length} ${list.length === 1 ? "proyecto" : "proyectos"}`}</span>
     </div>
-    <div className="quote-switch mt-4" aria-label="Vista de cotizaciones">{["Por preparar","Emitidas"].map((label,i)=><button key={label} aria-pressed={issued===Boolean(i)} onClick={()=>{setIssued(Boolean(i));update("quotesTab",i?"issued":"");}}>{label}</button>)}</div>
+    <div className="quote-switch mt-4" role="group" aria-label="Vista de cotizaciones">{["Por preparar","Emitidas"].map((label,i)=><button key={label} aria-pressed={issued===Boolean(i)} onClick={()=>{setIssued(Boolean(i));update("quotesTab",i?"issued":"");}}>{label}</button>)}</div>
     <section className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <div className="project-columns" aria-hidden="true"><span>{issued ? "Número y proyecto" : "Proyecto y cliente"}</span><span>{issued ? "Fecha de emisión" : "Ejecución prevista"}</span><span>{issued ? "Total" : "Avance"}</span><span/></div>
       {issued && feedback}
       {issued && loading ? <p role="status" className="quote-empty">Consultando propuestas…</p> :
         issued ? docs.map(e=><button key={e.id} className="project-line" onClick={()=>{update("folio",e.id,true);setId(e.id);}}>
           <span className="project-identity"><Icon name="file" size={22}/><span><strong>{e.folio}</strong><small>{[e.project.client,e.project.name].filter(Boolean).join(" · ")}</small>{e.project.ownerLabel && <small>{e.project.ownerLabel}</small>}</span></span>
-          <time dateTime={e.issued_at}>{dateLabel(e.issued_at)}</time><span className="project-progress">{e.totals && formatMinor(e.totals.total_minor,0,"COP")}{e.test_prices && " · Precios de prueba"}</span>
+          <time dateTime={e.issued_at}>{dateLabel(e.issued_at)}</time>
+          <span className="quote-amount">{e.totals && formatMinor(e.totals.total_minor,0,"COP")}{e.test_prices && <small>Precios de prueba</small>}</span>
           <span className="project-resume">Ver propuesta <Icon name="arrow" size={16}/></span></button>) :
         list.map(p=><button key={p.id} className="project-line" onClick={()=>onOpen(p.id)}>
           <span className="project-identity"><Icon name="grid" size={22}/><span><strong>{p.name}</strong><small>{[p.client,p.city].filter(Boolean).join(" · ")}</small>{p.ownerLabel && <small>{p.ownerLabel}</small>}</span></span>

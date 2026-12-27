@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { CalendarBlankIcon } from "@phosphor-icons/react/dist/csr/CalendarBlank";
+import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
 import { dateLabel, roomTitles, type Project, type Visit } from "../lib/types";
 import { errorCode, errorText, integrationRequest, IntegrationError, issueReason, type PricingIssue } from "../lib/integration";
 import { finishCount, useProposalRooms, type ProposalRoom } from "../lib/useProposal";
@@ -236,6 +238,8 @@ export function QuotationStudio({ client, userId, project, visible, saves, area,
   const askToPresent = (mode: "priced" | "plain") => warnings.length ? setAsking(mode) : void present(mode);
 
   async function confirmIssue() {
+    // Durante el recálculo conservamos el foco en el botón que abre el diálogo.
+    if (waiting) return;
     setMessage("");
     setChanged(false);
     setWaiting(true);
@@ -293,201 +297,203 @@ export function QuotationStudio({ client, userId, project, visible, saves, area,
   const editingDate = !project.executionDate || dateOpen;
 
   return (
-    <section className="form-panel scroll-mt-6" id="quote-section" tabIndex={-1} aria-label="Cotización del proyecto">
+    <section className="form-panel quote-studio scroll-mt-6" id="quote-section" tabIndex={-1} aria-label="Cotización del proyecto">
       <FormHeading id="quote-heading" context="Cotizaciones" detail="Propuesta" title="Cotización del proyecto">
         <span className="form-status"><Icon name="file" size={18} />
           {history.length ? plural(history.length, "emitida", "emitidas") : "Sin emitir"}
         </span>
       </FormHeading>
       <div className="form-block">
-        <ol className="quote-flow no-print">
-          <li className="quote-flow-step" data-done={(!!snapshot && !snapshot.pending?.length && !warnings.length) || undefined}>
-            <div className="quote-flow-head">
-              <span className="quote-flow-mark" aria-hidden>1</span>
-              <div>
+        <div className="quote-flow no-print">
+          <ol className="quote-setup" aria-label="Preparar la propuesta">
+            <li data-done={(!!snapshot && !snapshot.pending?.length && !warnings.length) || undefined}>
+              <div className="quote-flow-head">
+                <span className="quote-flow-mark" aria-hidden>1</span>
                 <h3>Ambientes de la propuesta</h3>
-                <p>{!project.visits.length || empty ? (areaMode ? "Elige un área del plano y sus acabados para empezar." : "Elige los acabados de un ambiente para empezar.")
-                  : rooms === null ? "Cargando los acabados guardados…"
-                  : `${configured} de ${project.visits.length} ${project.visits.length === 1 ? "ambiente tiene" : "ambientes tienen"} acabados elegidos. Toca uno para ajustarlo.`}</p>
               </div>
-            </div>
-            {project.visits.length > 0 && <ul className="quote-rooms">
-              {project.visits.map(v => {
-                const room = rooms?.find(r => r.id === v.id);
-                const thumb = room?.render ?? room?.photo ?? room?.items.find(i => i.image)?.image ?? null;
-                const status = roomStatus(v);
-                return <li key={v.id}><button className="quote-room" data-tone={status.tone} onClick={() => onRoom(v.id)}>
-                  <span className="quote-room-thumb">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    {thumb ? <img src={thumb} alt="" /> : <Icon name="room" size={26} />}
-                  </span>
-                  <span className="quote-room-text">
-                    <strong>{titles.get(v.id)}</strong>
-                    <small>{status.text}</small>
-                  </span>
-                  <Icon name={status.tone === "done" ? "check" : status.tone === "alert" ? "warning" : "arrow"} size={18} />
-                </button></li>;
-              })}
-            </ul>}
-            {reasons.size > 0 && <div role="alert" className="quote-issues">
-              <strong>Falta el precio de {plural(issues.length, "acabado", "acabados")}</strong>
-              <ul>{[...reasons.values()].map(r => <li key={`${r.id}|${r.code}`}>
-                {r.id && project.visits.some(v => v.id === r.id)
-                  ? <button onClick={() => onRoom(r.id!)}>{titles.get(r.id)}</button> : <b>{r.room ?? "Todo el apartamento"}</b>}
-                {" · "}{r.names.join(", ")}: {issueReason(r.code)}.
-              </li>)}</ul>
-            </div>}
-            {failed.length > 0 && <p role="alert" className="quote-flow-alert">
-              No {failed.length === 1 ? "cargó" : "cargaron"} {failed.map(id => titles.get(id)).join(", ")}. <button onClick={reloadRooms}>Reintentar</button></p>}
-          </li>
+              <p>{!project.visits.length || empty ? (areaMode ? "Elige un área del plano y sus acabados para empezar." : "Elige los acabados de un ambiente para empezar.")
+                : rooms === null ? "Cargando los acabados guardados…"
+                : project.visits.length === 1 ? "Selecciona el ambiente para ajustar los acabados."
+                : `${configured} de ${project.visits.length} ambientes con acabados. Selecciona uno para ajustarlo.`}</p>
+              {project.visits.length > 0 && <ul className="quote-rooms">
+                {project.visits.map(v => {
+                  const room = rooms?.find(r => r.id === v.id);
+                  const thumb = room?.render ?? room?.photo ?? room?.items.find(i => i.image)?.image ?? null;
+                  const status = roomStatus(v);
+                  return <li key={v.id}><button className="quote-room" data-tone={status.tone} onClick={() => onRoom(v.id)}>
+                    <span className="quote-room-thumb">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      {thumb ? <img src={thumb} alt="" /> : <Icon name="room" weight="duotone" size={26} />}
+                    </span>
+                    <span className="quote-room-text">
+                      <strong>{titles.get(v.id)}</strong>
+                      <small>{status.text}</small>
+                    </span>
+                    {status.tone && <Icon name={status.tone === "done" ? "check" : "warning"} size={18} />}
+                    <Icon name="arrow" size={18} />
+                  </button></li>;
+                })}
+              </ul>}
+              {reasons.size > 0 && <div role="alert" className="quote-issues">
+                <strong>Falta el precio de {plural(issues.length, "acabado", "acabados")}</strong>
+                <ul>{[...reasons.values()].map(r => <li key={`${r.id}|${r.code}`}>
+                  {r.id && project.visits.some(v => v.id === r.id)
+                    ? <button onClick={() => onRoom(r.id!)}>{titles.get(r.id)}</button> : <b>{r.room ?? "Todo el apartamento"}</b>}
+                  {" · "}{r.names.join(", ")}: {issueReason(r.code)}.
+                </li>)}</ul>
+              </div>}
+              {failed.length > 0 && <p role="alert" className="quote-flow-alert">
+                No {failed.length === 1 ? "cargó" : "cargaron"} {failed.map(id => titles.get(id)).join(", ")}. <button onClick={reloadRooms}>Reintentar</button></p>}
+            </li>
 
-          <li className="quote-flow-step" data-done={(!!project.executionDate && !!project.city && termsReady && goodTerms) || undefined}>
-            <div className="quote-flow-head">
-              <span className="quote-flow-mark" aria-hidden>2</span>
-              <div>
+            <li data-done={(!!project.executionDate && !!project.city && termsReady && goodTerms) || undefined}>
+              <div className="quote-flow-head">
+                <span className="quote-flow-mark" aria-hidden>2</span>
                 <h3>Fecha y condiciones</h3>
-                <p>Los precios dependen de la ciudad y de la fecha de ejecución.{planned && " Piso, muros, pintura y cielo raso tienen precio cerrado por metraje."}</p>
               </div>
-            </div>
-            {editingDate ? <form className="quote-date" onSubmit={e => {
-              e.preventDefault();
-              if (!validDay(date)) return;
-              onExecutionDate(date);
-              setDateOpen(false);
-            }}>
-              <label className="form-field">Fecha prevista de ejecución
-                <input type="date" required min="2020-01-01" max="2099-12-31" value={date} onChange={e => setDate(e.target.value)} />
-              </label>
-              <Button type="submit" disabled={!validDay(date)}>{validDay(date) ? "Usar esta fecha" : "Elige una fecha"}</Button>
-              {dateOpen && <Button onClick={() => setDateOpen(false)}>Cancelar</Button>}
-            </form> : <p className="quote-date">
-              <span>Precios para <strong>{project.city || "ciudad pendiente"}</strong>, con ejecución el <strong>{dateLabel(project.executionDate)}</strong>.</span>
-              <button className="quote-link" onClick={() => { setDate(project.executionDate ?? ""); setDateOpen(true); }}>Cambiar la fecha</button>
-            </p>}
-            <details className="quote-conditions">
-              <summary>
-                <span>Descuento e IVA</span>
-                <small>{conditions}</small>
-                <CaretDownIcon size={18} aria-hidden />
-              </summary>
-              <fieldset disabled={!termsReady} className="form-grid">
-                <legend className="sr-only">Descuento e IVA</legend>
-                <div className="form-stack">
-                  <div className="form-field">
-                    <label htmlFor="discount-type">Descuento</label>
-                    <select id="discount-type" value={discount?.type ?? "none"} onChange={e => {
-                      const type = e.target.value;
-                      setDiscountTouched(false);
-                      cloud.setValue(t => ({ ...t, discount: type === "percent" || type === "amount" ? { type, value: "" } : null }));
-                    }}>
-                      <option value="none">Sin descuento</option>
-                      <option value="percent">Porcentaje (%)</option>
-                      <option value="amount">Monto fijo</option>
-                    </select>
-                  </div>
-                  {discount && (
+              <p>Las tarifas dependen de la ciudad y la fecha de ejecución.
+                {planned && " Piso, muros, pintura y cielo raso tienen precio cerrado por metraje."}</p>
+              {editingDate ? <form className="quote-date" onSubmit={e => {
+                e.preventDefault();
+                if (!validDay(date)) return;
+                onExecutionDate(date);
+                setDateOpen(false);
+              }}>
+                <label className="form-field">Fecha prevista de ejecución
+                  <input type="date" required min="2020-01-01" max="2099-12-31" value={date} onChange={e => setDate(e.target.value)} />
+                </label>
+                <Button type="submit" variant="primary" disabled={!validDay(date)}>{validDay(date) ? "Usar esta fecha" : "Elige una fecha"}</Button>
+                {dateOpen && <Button type="button" onClick={() => setDateOpen(false)}>Cancelar</Button>}
+              </form> : <div className="quote-schedule">
+                <CalendarBlankIcon size={22} weight="duotone" aria-hidden />
+                <p>Precios para <strong>{project.city || "ciudad pendiente"}</strong>, <span>con ejecución el <strong>{dateLabel(project.executionDate)}</strong>.</span></p>
+                <Button onClick={() => { setDate(project.executionDate ?? ""); setDateOpen(true); }}>Cambiar la fecha</Button>
+              </div>}
+              <details className="quote-conditions">
+                <summary>
+                  <span>Descuento e IVA</span>
+                  <small>{conditions}</small>
+                  <CaretDownIcon size={18} aria-hidden />
+                </summary>
+                <fieldset disabled={!termsReady} className="form-grid">
+                  <legend className="sr-only">Descuento e IVA</legend>
+                  <div className="form-stack">
                     <div className="form-field">
-                      <label htmlFor="quote-discount">{discount.type === "percent" ? "Valor del descuento (%)" : "Monto del descuento"}</label>
-                      <div className="form-affix">
-                        {discount.type === "percent"
-                          ? <DecimalInput id="quote-discount" key="percent" required maxLength={6} placeholder="Ej. 10" value={discount.value}
-                            aria-invalid={discountError} aria-describedby={discountError ? "discount-error" : undefined} onBlur={() => setDiscountTouched(true)}
-                            onChange={value => cloud.setValue(t => ({ ...t, discount: { type: "percent", value } }))} />
-                          : <input id="quote-discount" key="amount" required maxLength={19} inputMode="numeric" placeholder="Ej. 50.000"
-                            aria-invalid={discountError} aria-describedby={discountError ? "discount-error" : undefined} onBlur={() => setDiscountTouched(true)}
-                            value={/^\d{1,15}$/.test(discount.value) ? Number(discount.value).toLocaleString("es-CO") : discount.value}
-                            onChange={e => { const value = e.target.value.replace(/\D/g, "").slice(0, 15); cloud.setValue(t => ({ ...t, discount: { type: "amount", value } })); }} />}
-                        <span aria-hidden>{discount.type === "percent" ? "%" : "COP"}</span>
-                      </div>
-                      {discountError && <span id="discount-error" className="form-error">
-                        {discount.type === "percent" ? "Usa un porcentaje entre 0 y 100 con hasta dos decimales." : "Escribe el monto en pesos."}
-                      </span>}
+                      <label htmlFor="discount-type">Descuento</label>
+                      <select id="discount-type" value={discount?.type ?? "none"} onChange={e => {
+                        const type = e.target.value;
+                        setDiscountTouched(false);
+                        cloud.setValue(t => ({ ...t, discount: type === "percent" || type === "amount" ? { type, value: "" } : null }));
+                      }}>
+                        <option value="none">Sin descuento</option>
+                        <option value="percent">Porcentaje (%)</option>
+                        <option value="amount">Monto fijo</option>
+                      </select>
                     </div>
-                  )}
-                </div>
-                <div className="form-stack">
-                  <div>
-                    <span className="form-caption">Impuesto</span>
-                    <label className="form-check">
-                      <input type="checkbox" checked={iva.enabled}
-                        onChange={e => { const enabled = e.target.checked; cloud.setValue(t => ({ ...t, iva: { enabled, rate: percent(t.iva.rate) ? t.iva.rate : "19" } })); }} />
-                      Incluir IVA
-                    </label>
+                    {discount && (
+                      <div className="form-field">
+                        <label htmlFor="quote-discount">{discount.type === "percent" ? "Valor del descuento (%)" : "Monto del descuento"}</label>
+                        <div className="form-affix">
+                          {discount.type === "percent"
+                            ? <DecimalInput id="quote-discount" key="percent" required maxLength={6} placeholder="Ej. 10" value={discount.value}
+                              aria-invalid={discountError} aria-describedby={discountError ? "discount-error" : undefined} onBlur={() => setDiscountTouched(true)}
+                              onChange={value => cloud.setValue(t => ({ ...t, discount: { type: "percent", value } }))} />
+                            : <input id="quote-discount" key="amount" required maxLength={19} inputMode="numeric" placeholder="Ej. 50.000"
+                              aria-invalid={discountError} aria-describedby={discountError ? "discount-error" : undefined} onBlur={() => setDiscountTouched(true)}
+                              value={/^\d{1,15}$/.test(discount.value) ? Number(discount.value).toLocaleString("es-CO") : discount.value}
+                              onChange={e => { const value = e.target.value.replace(/\D/g, "").slice(0, 15); cloud.setValue(t => ({ ...t, discount: { type: "amount", value } })); }} />}
+                          <span aria-hidden>{discount.type === "percent" ? "%" : "COP"}</span>
+                        </div>
+                        {discountError && <span id="discount-error" className="form-error">
+                          {discount.type === "percent" ? "Usa un porcentaje entre 0 y 100 con hasta dos decimales." : "Escribe el monto en pesos."}
+                        </span>}
+                      </div>
+                    )}
                   </div>
-                  {iva.enabled && (
-                    <div className="form-field">
-                      <label htmlFor="quote-iva">Tarifa (%)</label>
-                      <div className="form-affix">
-                        <DecimalInput id="quote-iva" maxLength={6} value={iva.rate}
-                          aria-invalid={!percent(iva.rate)} aria-describedby={percent(iva.rate) ? undefined : "iva-error"}
-                          onChange={rate => cloud.setValue(t => ({ ...t, iva: { enabled: true, rate } }))} />
-                        <span aria-hidden>%</span>
-                      </div>
-                      {!percent(iva.rate) && <span id="iva-error" className="form-error">Usa una tarifa entre 0 y 100 con hasta dos decimales.</span>}
+                  <div className="form-stack">
+                    <div>
+                      <span className="form-caption">Impuesto</span>
+                      <label className="form-check">
+                        <input type="checkbox" checked={iva.enabled}
+                          onChange={e => { const enabled = e.target.checked; cloud.setValue(t => ({ ...t, iva: { enabled, rate: percent(t.iva.rate) ? t.iva.rate : "19" } })); }} />
+                        Incluir IVA
+                      </label>
                     </div>
-                  )}
+                    {iva.enabled && (
+                      <div className="form-field">
+                        <label htmlFor="quote-iva">Tarifa (%)</label>
+                        <div className="form-affix">
+                          <DecimalInput id="quote-iva" maxLength={6} value={iva.rate}
+                            aria-invalid={!percent(iva.rate)} aria-describedby={percent(iva.rate) ? undefined : "iva-error"}
+                            onChange={rate => cloud.setValue(t => ({ ...t, iva: { enabled: true, rate } }))} />
+                          <span aria-hidden>%</span>
+                        </div>
+                        {!percent(iva.rate) && <span id="iva-error" className="form-error">Usa una tarifa entre 0 y 100 con hasta dos decimales.</span>}
+                      </div>
+                    )}
+                  </div>
+                </fieldset>
+              </details>
+              {cloud.conflicted ? <div role="alert" className="quote-issues">
+                <strong>El descuento o el IVA se cambiaron desde otro dispositivo</strong>
+                <div className="quote-flow-actions">
+                  <Button onClick={() => void cloud.resolve(true)}>Dejar los de esta pantalla</Button>
+                  <Button onClick={() => void cloud.resolve(false)}>Usar los guardados</Button>
                 </div>
-              </fieldset>
-            </details>
-            {cloud.conflicted ? <div role="alert" className="quote-issues">
-              <strong>El descuento o el IVA se cambiaron desde otro dispositivo</strong>
-              <div className="quote-flow-actions">
-                <Button onClick={() => void cloud.resolve(true)}>Dejar los de esta pantalla</Button>
-                <Button onClick={() => void cloud.resolve(false)}>Usar los guardados</Button>
-              </div>
-            </div> : !cloud.loading && !cloud.saving && project.revision && (!termsReady || (cloud.failed && goodTerms)) &&
-              <p role="status" className="quote-flow-alert">{cloud.message} <button onClick={() => cloud.ready ? void cloud.save() : cloud.reload()}>Reintentar</button></p>}
-          </li>
+              </div> : !cloud.loading && !cloud.saving && project.revision && (!termsReady || (cloud.failed && goodTerms)) &&
+                <p role="status" className="quote-flow-alert">{cloud.message} <button onClick={() => cloud.ready ? void cloud.save() : cloud.reload()}>Reintentar</button></p>}
+            </li>
 
-          <li className="quote-flow-step quote-flow-present">
-            <div className="quote-flow-head">
-              <span className="quote-flow-mark" aria-hidden>3</span>
-              <div>
+          </ol>
+          <ol className="quote-delivery" start={3} aria-label="Presentar y emitir">
+            <li className="quote-flow-present">
+              <div className="quote-flow-head">
+                <span className="quote-flow-mark" aria-hidden>3</span>
                 <h3>Presentar al cliente</h3>
-                <p>Pantalla completa para la tablet: portada, cada ambiente con sus acabados, el resumen y los próximos pasos.</p>
               </div>
-            </div>
-            <p role="status" className="quote-flow-value">
-              {calculating === key ? "Calculando los valores…" : snapshot
-                ? <>Total: <strong>{money(snapshot.totals.total_minor)}</strong>{snapshot.test_prices && <small>{TEST_PRICES_NOTICE}</small>}{exclusionNote(snapshot) && <small>{exclusionNote(snapshot)}</small>}</>
-                : blocked}
-              {current?.error && !issues.length && calculating !== key && <button onClick={() => void calculate()}>Volver a calcular</button>}
-            </p>
-            <div className="quote-flow-actions">
-              {empty ? <Button variant="primary" className="quote-present-button" onClick={onRooms}>{areaMode ? "Ir al plano" : "Ir a los ambientes"} <Icon name="arrow" size={18} /></Button> : <>
-                <Button variant="primary" className="quote-present-button" disabled={!!blocked || waiting} onClick={() => askToPresent("priced")}>
-                  {waiting ? "Calculando…" : "Presentar al cliente"} <Icon name="arrow" size={18} />
-                </Button>
-                <Button disabled={!configured || !fresh} onClick={() => askToPresent("plain")}>Presentar sin precios</Button>
-                {snapshot && <Button aria-expanded={documentOpen} onClick={() => { setViewing(null); setDocumentOpen(!documentOpen); }}>
-                  {documentOpen ? "Ocultar el documento" : "Ver el documento"}
-                </Button>}
-              </>}
-            </div>
-          </li>
+              <p>Muestra los ambientes, los acabados y el resumen en pantalla completa.</p>
+              <p role="status" className="quote-flow-value">
+                {calculating === key ? "Calculando los valores…" : snapshot
+                  ? <>Total: <strong>{money(snapshot.totals.total_minor)}</strong>{snapshot.test_prices && <small>{TEST_PRICES_NOTICE}</small>}{exclusionNote(snapshot) && <small>{exclusionNote(snapshot)}</small>}</>
+                  : blocked}
+                {current?.error && !issues.length && calculating !== key && <button onClick={() => void calculate()}>Volver a calcular</button>}
+              </p>
+              <div className="quote-flow-actions">
+                {empty ? <Button variant="primary" onClick={onRooms}>{areaMode ? "Ir al plano" : "Ir a los ambientes"} <Icon name="arrow" size={18} /></Button> : <>
+                  <Button variant="primary" disabled={!!blocked || waiting} onClick={() => askToPresent("priced")}>
+                    {waiting ? "Calculando…" : "Presentar al cliente"}
+                  </Button>
+                  <Button className="quote-plain" disabled={!configured || !fresh} onClick={() => askToPresent("plain")}>Presentar sin precios</Button>
+                </>}
+              </div>
+            </li>
 
-          <li className="quote-flow-step" data-done={!!repeated || undefined}>
-            <div className="quote-flow-head">
-              <span className="quote-flow-mark" aria-hidden>4</span>
-              <div>
+            <li data-done={!!repeated || undefined}>
+              <div className="quote-flow-head">
+                <span className="quote-flow-mark" aria-hidden>4</span>
                 <h3>Emitir la cotización oficial</h3>
-                <p>{repeated ? `Cotización ${repeated.folio} emitida el ${dateLabel(repeated.issued_at)} con estos mismos datos. Si cambias algo, podrás emitir una nueva.`
-                  : "Cuando el cliente esté de acuerdo: le asigna un número, fija los precios y crea el PDF."}</p>
               </div>
-            </div>
-            <div className="quote-flow-actions">
-              {repeated ? <OfficialPdf client={client} path={`quotations/${repeated.id}`} variant="primary" />
-                : <Button disabled={!snapshot || waiting || !!stage} onClick={() => void confirmIssue()}>
-                  {snapshot ? "Emitir cotización" : "Emitir cotización · faltan los valores"}
+              <p>{repeated ? `Cotización ${repeated.folio} emitida el ${dateLabel(repeated.issued_at)} con estos mismos datos. Si cambias algo, podrás emitir una nueva.`
+                : "Al emitir, se fijan los precios y se genera el PDF con el número de cotización."}</p>
+              <div className="quote-flow-actions">
+                {snapshot && <Button aria-expanded={documentOpen} onClick={() => { setViewing(null); setDocumentOpen(!documentOpen); }}>
+                  <EyeIcon size={18} aria-hidden />{documentOpen ? "Ocultar vista previa" : "Ver el documento"}
                 </Button>}
-            </div>
-            {changed && <p role="status" className="quote-flow-alert">Algo cambió mientras confirmabas. Revisa los valores y vuelve a emitir.</p>}
-            {message && <p role="status" className="status-note mt-4">{message}</p>}
-          </li>
-        </ol>
+                {repeated ? <OfficialPdf client={client} path={`quotations/${repeated.id}`} variant="primary" />
+                  : <Button className="quote-issue" aria-haspopup="dialog" disabled={!snapshot || !!stage}
+                      aria-disabled={waiting || undefined} onClick={() => void confirmIssue()}>
+                    <Icon name="file" size={18} />
+                    {snapshot ? "Emitir cotización" : "Emitir cotización · faltan los valores"}
+                  </Button>}
+              </div>
+              {changed && <p role="status" className="quote-flow-alert">Algo cambió mientras confirmabas. Revisa los valores y vuelve a emitir.</p>}
+              {message && <p role="status" className="status-note mt-4">{message}</p>}
+            </li>
+          </ol>
+        </div>
 
         {documentOpen && snapshot && <div className="mt-6">
-          <div className="quote-tools no-print"><strong>Vista previa del documento</strong><Button onClick={() => window.print()}>Imprimir la vista previa</Button></div>
+          <div className="quote-tools no-print"><h3 className="form-subtitle"><Icon name="file" /> Vista previa del documento</h3><Button onClick={() => window.print()}>Imprimir la vista previa</Button></div>
           <QuotationDocument snapshot={snapshot} />
         </div>}
 
@@ -498,18 +504,18 @@ export function QuotationStudio({ client, userId, project, visible, saves, area,
           </div>
         )}
         {history.length > 0 && (
-          <div className="no-print mt-6">
-            <h3 className="text-sm font-semibold">Cotizaciones emitidas</h3>
-            <ul className="mt-3 grid gap-2">
+          <div className="quote-history no-print">
+            <h3 className="form-subtitle"><Icon name="clock" /> Cotizaciones emitidas</h3>
+            <ul>
               {history.map(item => (
-                <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm">
+                <li key={item.id}>
                   <span>
                     <strong>{item.folio}</strong>
-                    <span className="ml-2 text-slate-600">{dateLabel(item.issued_at)}{item.test_prices && " · Precios de prueba"}</span>
+                    <time dateTime={item.issued_at}>{dateLabel(item.issued_at)}{item.test_prices && " · Precios de prueba"}</time>
                   </span>
                   <span className="flex items-center gap-3">
                     {item.totals && <strong>{money(item.totals.total_minor)}</strong>}
-                    <Button className="px-3" aria-label={`Ver la cotización ${item.folio}`} disabled={waiting} onClick={() => void reopen(item.id)}>Ver</Button>
+                    <Button aria-label={`Ver la cotización ${item.folio}`} disabled={waiting} onClick={() => void reopen(item.id)}>Ver <Icon name="arrow" size={16} /></Button>
                   </span>
                 </li>
               ))}
@@ -528,40 +534,49 @@ export function QuotationStudio({ client, userId, project, visible, saves, area,
         {stage && <ProposalPresentation project={project} rooms={stage.rooms} snapshot={stage.snapshot}
           area={areaMode ? area ?? "Metraje del apartamento" : undefined} onClose={() => setStage(null)} />}
 
-        {asking && <Dialog titleId="present-warning" onClose={() => setAsking(null)} className="quote-dialog">
-          <h2 id="present-warning">Antes de presentar</h2>
-          <ul>{warnings.map(text => <li key={text}>{text}</li>)}</ul>
-          <footer>
-            <Button onClick={() => {
-              setAsking(null);
-              if (review) onRoom(review.id); else reloadRooms();
-            }}>{review ? `Revisar ${titles.get(review.id)}` : "Volver a cargar"}</Button>
-            <Button variant="primary" onClick={() => void present(asking)}>Presentar de todas formas</Button>
-          </footer>
+        {asking && <Dialog titleId="present-warning" onClose={() => setAsking(null)} className="form-dialog quote-dialog">
+          <div className="form-editor">
+            <FormHeading context="Cotización" detail="Propuesta" id="present-warning" title="Antes de presentar" onClose={() => setAsking(null)} />
+            <div className="form-body form-block">
+              {warnings.map(text => <p key={text} className="quote-dialog-note"><Icon name="warning" size={18} />{text}</p>)}
+            </div>
+            <footer className="form-footer">
+              <Button onClick={() => {
+                setAsking(null);
+                if (review) onRoom(review.id); else reloadRooms();
+              }}>{review ? `Revisar ${titles.get(review.id)}` : "Volver a cargar"}</Button>
+              <Button variant="primary" onClick={() => void present(asking)}>Presentar de todas formas</Button>
+            </footer>
+          </div>
         </Dialog>}
 
-        {issuing && <Dialog titleId="issue-title" onClose={() => { if (!issuing.busy) setIssuing(null); }} className="quote-dialog">
-          <h2 id="issue-title">¿Emitir esta cotización?</h2>
-          <p>Recibirá un número oficial y no se podrá modificar ni borrar.</p>
-          <dl>
-            <div><dt>Cliente</dt><dd>{issuing.snapshot.project.client}</dd></div>
-            <div><dt>Proyecto</dt><dd>{issuing.snapshot.project.name}</dd></div>
-            <div><dt>Ejecución prevista</dt><dd>{dateLabel(issuing.snapshot.project.execution_date)}</dd></div>
-            <div><dt>Descuento</dt><dd>{discountText}</dd></div>
-            <div><dt>IVA</dt><dd>{iva.enabled ? `${decimalLabel(iva.rate)} %, incluido` : "No incluido"}</dd></div>
-            <div className="quote-total"><dt>Total</dt><dd>{money(issuing.snapshot.totals.total_minor)}</dd></div>
-          </dl>
-          {[
-            issuing.snapshot.test_prices ? `${TEST_PRICES_NOTICE} El PDF lo dirá.` : "",
-            exclusionNote(issuing.snapshot),
-            ...unsaved.map(v => `${titles.get(v.id)} tiene cambios sin guardar que no entran en esta cotización.`),
-            history[0]?.totals?.total_minor === issuing.snapshot.totals.total_minor ? `Ya emitiste ${history[0].folio} por este mismo valor.` : "",
-          ].filter(Boolean).map(text => <p key={text} className="quote-dialog-note"><Icon name="warning" size={18} />{text}</p>)}
-          {issuing.error && <p role="alert" className="form-error">{issuing.error}</p>}
-          <footer>
-            <Button disabled={issuing.busy} onClick={() => setIssuing(null)}>Volver</Button>
-            <Button variant="primary" disabled={issuing.busy} onClick={() => void issue()}>{issuing.busy ? "Emitiendo…" : "Emitir cotización"}</Button>
-          </footer>
+        {issuing && <Dialog titleId="issue-title" onClose={() => { if (!issuing.busy) setIssuing(null); }} className="form-dialog quote-dialog">
+          <div className="form-editor">
+            <FormHeading context="Cotización" detail="Emisión" id="issue-title" title="¿Emitir esta cotización?"
+              busy={issuing.busy} onClose={() => setIssuing(null)} />
+            <div className="form-body form-block">
+              <p>Recibirá un número oficial y no se podrá modificar ni borrar.</p>
+              <dl>
+                <div><dt>Cliente</dt><dd>{issuing.snapshot.project.client}</dd></div>
+                <div><dt>Proyecto</dt><dd>{issuing.snapshot.project.name}</dd></div>
+                <div><dt>Ejecución prevista</dt><dd>{dateLabel(issuing.snapshot.project.execution_date)}</dd></div>
+                <div><dt>Descuento</dt><dd>{discountText}</dd></div>
+                <div><dt>IVA</dt><dd>{iva.enabled ? `${decimalLabel(iva.rate)} %, incluido` : "No incluido"}</dd></div>
+                <div className="quote-total"><dt>Total</dt><dd>{money(issuing.snapshot.totals.total_minor)}</dd></div>
+              </dl>
+              {[
+                issuing.snapshot.test_prices ? `${TEST_PRICES_NOTICE} El PDF lo dirá.` : "",
+                exclusionNote(issuing.snapshot),
+                ...unsaved.map(v => `${titles.get(v.id)} tiene cambios sin guardar que no entran en esta cotización.`),
+                history[0]?.totals?.total_minor === issuing.snapshot.totals.total_minor ? `Ya emitiste ${history[0].folio} por este mismo valor.` : "",
+              ].filter(Boolean).map(text => <p key={text} className="quote-dialog-note"><Icon name="warning" size={18} />{text}</p>)}
+              {issuing.error && <p role="alert" className="form-error">{issuing.error}</p>}
+            </div>
+            <footer className="form-footer">
+              <Button disabled={issuing.busy} onClick={() => setIssuing(null)}>Volver</Button>
+              <Button variant="primary" disabled={issuing.busy} onClick={() => void issue()}>{issuing.busy ? "Emitiendo…" : "Emitir cotización"}</Button>
+            </footer>
+          </div>
         </Dialog>}
       </div>
     </section>

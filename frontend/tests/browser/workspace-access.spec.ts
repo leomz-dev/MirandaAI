@@ -439,6 +439,56 @@ test("the client presentation walks through each room with photos and closes on 
   await expect(dialog).toHaveCount(0);
 });
 
+test("the quotation fits its panel and keeps totals together through preview and confirmation", async ({ page }) => {
+  const room = oneFloor(second);
+  const total = "1122492880";
+  await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: room }));
+  await page.route("**/api/v1/quotations/preview", route => route.fulfill({ json: {
+    project: second.project, currency: "COP", minor_unit_scale: 0, discount: null, iva: null,
+    lines: [{ ...room.record.snapshot.selection[0], room: "Cocina", room_id: second.visit.id, quantity: "1",
+      unit_amount_minor: total, minor_unit_scale: 0, currency: "COP", line_total_minor: total }],
+    validity: { from: "2027-01-01", until: "2027-12-31" },
+    totals: { ...second.quote.totals, subtotal_minor: total, taxable_minor: total, total_minor: total },
+  } }));
+  await page.goto("/?view=Proyectos");
+  await login(page, second);
+  await page.goto(`/?view=Proyectos&project=${second.project.id}&step=quote`);
+  const studio = page.getByRole("region", { name: "Cotización del proyecto" });
+  await studio.getByRole("button", { name: "Ver el documento" }).click();
+  await page.evaluate(() => document.fonts.ready);
+  const amounts = studio.locator(".quote-flow-value strong, .quote-total dd");
+  await expect(amounts).toHaveCount(2);
+  for (const width of [320, 375, 768, 1024, 1180, 1440]) {
+    await page.setViewportSize({ width, height: 820 });
+    const layout = await studio.evaluate(el => {
+      const flow = el.querySelector(".quote-flow")!;
+      const [setup, delivery] = [...flow.children].map(child => child.getBoundingClientRect());
+      return {
+        fits: delivery.right <= flow.getBoundingClientRect().right + 1 && el.scrollWidth <= el.clientWidth,
+        stacked: delivery.top >= setup.bottom,
+      };
+    });
+    expect.soft(layout, String(width)).toEqual({ fits: true, stacked: width <= 1024 });
+    const issueButton = studio.getByRole("button", { name: "Emitir cotización", exact: true });
+    await issueButton.click();
+    const dialog = page.getByRole("dialog", { name: "¿Emitir esta cotización?" });
+    await expect(dialog).toBeVisible();
+    await expect(amounts).toHaveText([/1\.122\.492\.880/, /1\.122\.492\.880/, /1\.122\.492\.880/]);
+    const fits = await amounts.evaluateAll(nodes => nodes.every(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth;
+    }));
+    expect.soft(fits, String(width)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(issueButton).toBeFocused();
+  }
+  await page.emulateMedia({ media: "print" });
+  await expect(studio.getByLabel("Documento de cotización")).toBeVisible();
+  await expect(studio.getByRole("button", { name: "Presentar al cliente" })).toBeHidden();
+});
+
 test("the client reads the whole total and finds the close button on any screen", async ({ page }) => {
   const line = { product_id: "91000000-0000-4000-8000-000000000001:7", sku: "PIS-01", name: "Porcelanato Roble", target: "Piso", unit: "m2", quantity: "6" };
   await page.route("**/api/v1/rooms/*/configuration", route => route.fulfill({ json: {
@@ -1237,6 +1287,10 @@ test("the execution date is set from the quotation and prices follow it", async 
   await studio.getByRole("button", { name: "Usar esta fecha" }).click();
   await expect(studio.getByText(/con ejecución el 01 de mar\.? de 2027/)).toBeVisible();
   await expect(studio.getByText(/Total:.*150\.000/)).toBeVisible({ timeout: 10000 });
+  await studio.getByRole("button", { name: "Cambiar la fecha" }).click();
+  await studio.getByLabel("Fecha prevista de ejecución").fill("2027-04-15");
+  await studio.getByRole("button", { name: "Cancelar", exact: true }).click();
+  await expect(studio.getByText(/con ejecución el 01 de mar\.? de 2027/)).toBeVisible();
   expect(project.execution_date).toBe("2027-03-01");
 });
 
