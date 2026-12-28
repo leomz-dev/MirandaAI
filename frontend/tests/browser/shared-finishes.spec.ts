@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { roomChoices } from "../../../backend/src/room-progress";
 import { normalizeFinishes, type RoomFinishes } from "../../../backend/src/project-scope";
-import { choiceKey, follows, isEmptyPart, partKey, refitted, roomRole, sameMeasures, sharedChoice, sharedParts, withOwnTiles, withShared, type Measures, type RoomContent, type SharedPart, type Spread } from "../../../backend/src/shared-finishes";
+import { choiceKey, follows, isEmptyPart, partKey, refitted, roomRoles, sameMeasures, sharedChoice, sharedParts, withOrigin, withOwnTiles, withShared, type Measures, type RoomContent, type SharedPart, type Spread } from "../../../backend/src/shared-finishes";
 
 type Line = { product_id: string; sku?: string; name?: string; target: string; quantity: string; unit: "unit" | "m2" | "ml"; category?: string };
 type Config = { revision: number; source_revision: number; snapshot: { selection: Line[]; photo_key: string | null; finishes: Partial<RoomFinishes>; review_quantities?: boolean; measures?: Measures } };
@@ -26,14 +26,14 @@ async function openProject(page: Page, type: "remodelacion" | "obra_gris", rooms
   function spread(parts: readonly SharedPart[], skip: string[], fillOnly: boolean, source?: Post): Spread {
     const result: Spread = { rooms: {}, waiting: [] };
     for (const visit of visits.filter(v => !skip.includes(v.id))) {
-      const role = roomRole(visit.space), config = db.saved[visit.id];
-      if (!role) continue;
+      const roles = roomRoles(visit.space), config = db.saved[visit.id];
+      if (!roles) continue;
       const before = contentOf(visit), measures = { width: visit.width, length: visit.length, height: visit.wall_height }, known = config?.snapshot.measures;
       const selection = known && type !== "obra_gris" && !sameMeasures(known, measures) ? refitted(before.selection, known, measures) : before.selection;
       let next = selection === before.selection ? before : { ...before, selection };
       for (const part of parts) {
         const choice = source ? sharedChoice(source, part) : choices(visit.id)[part];
-        if (!choice || !follows(role, before, part) || (fillOnly && role === "common" && !isEmptyPart(before, part)) || partKey(next, part) === choiceKey(choice, part)) continue;
+        if (!choice || !follows(roles[part], before, part) || (fillOnly && roles[part] === "common" && !isEmptyPart(before, part)) || partKey(next, part) === choiceKey(choice, part)) continue;
         const filled = withShared(next, choice, part, { measures, byArea: type === "obra_gris" });
         if (filled) next = filled; else result.waiting.push(visit.id);
       }
@@ -43,10 +43,11 @@ async function openProject(page: Page, type: "remodelacion" | "obra_gris", rooms
     return result;
   }
   const contentOf = (v: { id: string; space: string }): RoomContent<Line> => withOwnTiles<Line>({ selection: db.saved[v.id]?.snapshot.selection ?? [],
-    finishes: normalizeFinishes(db.saved[v.id]?.snapshot.finishes) }, roomRole(v.space));
+    finishes: normalizeFinishes(db.saved[v.id]?.snapshot.finishes) }, roomRoles(v.space));
   function choices(except: string) {
-    const contents = visits.filter(v => v.id !== except && roomRole(v.space) === "common" && db.saved[v.id]).map(contentOf);
-    const first = (part: SharedPart) => { const found = contents.find(c => !isEmptyPart(c, part)); return found ? sharedChoice(found, part) : null; };
+    const first = (part: SharedPart) => {
+      const found = visits.filter(v => v.id !== except && roomRoles(v.space)?.[part] === "common" && db.saved[v.id]).map(contentOf).find(c => !isEmptyPart(c, part)); return found ? sharedChoice(found, part) : null;
+    };
     return { piso: first("piso"), paredes: first("paredes") };
   }
   await page.route("https://*.supabase.co/**", route => route.abort());
@@ -88,10 +89,12 @@ async function openProject(page: Page, type: "remodelacion" | "obra_gris", rooms
       if (body.expected_revision !== (db.saved[room]?.revision ?? 0)) return route.fulfill({ status: 409, json: { error: { code: "ROOM_REVISION_CONFLICT" } } });
       db.posts.push({ ...body, room });
       await db.before?.();
-      const { finishes, photo_key, review_quantities, measures } = body;
+      const { photo_key, review_quantities, measures } = body, roles = roomRoles(visits.find(v => v.id === room)!.space);
+      const share = (body.share ?? []).filter(part => roles?.[part] === "common");
+      const finishes = (body.share ?? []).filter(part => roles?.[part] === "flexible").reduce((all, part) => withOrigin(all, part, "room"), normalizeFinishes(body.finishes));
       const selection = body.selection.map(l => ({ ...l, category: catalog.find(p => p.id === l.product_id)!.category }));
       db.saved[room] = { revision: body.expected_revision + 1, source_revision: body.source_revision, snapshot: { selection, finishes, photo_key, measures, ...(review_quantities ? { review_quantities } : {}) } };
-      const reply = { record: db.saved[room], photo_url: null, ...(body.share?.length ? { spread: spread(body.share, [room], false, { ...body, selection }) } : {}) };
+      const reply = { record: db.saved[room], photo_url: null, ...(share.length ? { spread: spread(share, [room], false, { ...body, selection }) } : {}) };
       // Guardado, pero la respuesta se pierde por el camino.
       if (db.mute) { db.refused++; return route.abort("connectionreset"); }
       return route.fulfill({ json: reply });
@@ -124,8 +127,8 @@ async function pickFloor(room: Awaited<ReturnType<typeof openRoom>>, name: strin
 
 for (const type of ["remodelacion", "obra_gris"] as const) {
   test(`${type}: the floor and walls are chosen once, bathrooms may change them and each room keeps its ceiling`, async ({ page }, info) => {
-    const db = await openProject(page, type, [["Cocina", "2", "3", "2.4"], ["Sala", "4", "5", "2.4"], ["Baño", "2", "2", "2.4"]]);
-    const kitchen = await openRoom(page, "Cocina");
+    const db = await openProject(page, type, [["Habitación", "2", "3", "2.4"], ["Sala", "4", "5", "2.4"], ["Baño", "2", "2", "2.4"]]);
+    const kitchen = await openRoom(page, "Habitación");
     await expect(kitchen.floor).toContainText("El mismo en todo el proyecto.");
     await pickFloor(kitchen, "Piso oscuro");
     await kitchen.walls.getByRole("button", { name: "Estucado liso" }).click();
@@ -157,7 +160,7 @@ for (const type of ["remodelacion", "obra_gris"] as const) {
     }
     await page.setViewportSize({ width: 1280, height: 720 });
 
-    // Otro piso para el proyecto: la cocina lo recibe y el baño conserva el suyo.
+    // Otro piso para el proyecto: la habitación lo recibe y el baño conserva el suyo.
     const again = await openRoom(page, "Sala");
     await pickFloor(again, "Piso claro");
     await expect(again.room.getByText("Piso claro, Mate: cambiado en piso de todo el proyecto.")).toBeVisible();
@@ -214,7 +217,7 @@ test("a different floor from before the rule is only changed when the advisor de
   await expect(dining.floor).toContainText("El mismo en todo el proyecto.");
   // Un baño que ya tenía su piso se trata como propio.
   const bath = await openRoom(page, "Baño");
-  await expect(bath.floor).toContainText("Solo en este ambiente.");
+  await expect(bath.floor).toContainText("Igual que en el resto del proyecto, pero elegido aparte.");
   // Un enchape en parte de los muros se queda en su ambiente.
   const kitchen = await openRoom(page, "Cocina");
   await kitchen.walls.getByRole("button", { name: "Elegir enchape" }).click();
@@ -317,35 +320,35 @@ test("a floor chosen elsewhere joins what a room had pending, and only a real di
   expect(db.saved[roomId(1)].snapshot).toMatchObject({ selection: [{ name: "Piso oscuro", quantity: "6" }], finishes: { ceiling: "estuco" } });
 });
 
-test("a kitchen tile from before the rule stays there, and measures corrected in passing still count", async ({ page }) => {
+test("a bedroom tile from before the rule stays there, and measures corrected in passing still count", async ({ page }) => {
   const measures = { width: "3", length: "3", height: "2.4" };
-  const db = await openProject(page, "remodelacion", [["Cocina", "3", "3", "2.4"], ["Sala", "4", "5", "2.4"], ["Comedor", "3", "3", "2.4"]], {
+  const db = await openProject(page, "remodelacion", [["Habitación", "3", "3", "2.4"], ["Sala", "4", "5", "2.4"], ["Comedor", "3", "3", "2.4"]], {
     [roomId(1)]: { revision: 1, source_revision: 1, snapshot: { selection: [line(2, "Piso", "9"), line(4, "Paredes", "6")], photo_key: null, finishes: { wall: "estucado_liso" } } },
     [roomId(3)]: { revision: 1, source_revision: 1, snapshot: { selection: [line(2, "Piso", "9")], photo_key: null, finishes: { wall: "estucado_liso", floor_from: "project", wall_from: "project" }, measures } },
   });
   await expect.poll(() => db.saved[roomId(2)]?.snapshot.finishes.wall, { timeout: 10000 }).toBe("estucado_liso");
   expect(db.saved[roomId(2)].snapshot.selection.map(l => [l.name, l.quantity])).toEqual([["Piso claro", "20"]]);
-  // El largo del comedor se corrige y enseguida se abre la cocina.
+  // El largo del comedor se corrige y enseguida se abre la habitación.
   await roomsList(page).getByRole("button", { name: /^Comedor/ }).click();
   await page.getByRole("button", { name: "Medidas y condiciones" }).click();
   await page.getByLabel("Largo del espacio en metros").fill("4");
-  const kitchen = await openRoom(page, "Cocina");
+  const bedroom = await openRoom(page, "Habitación");
   await expect.poll(() => db.saved[roomId(3)].snapshot.selection[0].quantity, { timeout: 15000 }).toBe("12");
-  await expect(kitchen.walls).toContainText("Enchape: Enchape blanco, Mate");
-  // Lo común es el estucado: el enchape de la cocina no se anuncia como de todo el proyecto.
-  await expect(kitchen.walls).toContainText("De todo el proyecto: Estucado liso. Lo demás es solo de este ambiente.");
-  await expect(kitchen.walls.getByRole("button", { name: "Estucado liso" })).toHaveAttribute("aria-pressed", "true");
-  await kitchen.walls.getByRole("button", { name: "Estucado liso" }).click();
-  await expect(kitchen.room.getByText("Estucado liso: quitado de todo el proyecto.")).toBeVisible();
-  await expect(kitchen.saved).toBeVisible({ timeout: 10000 });
-  await expect(kitchen.walls).toContainText("Solo en este ambiente.");
+  await expect(bedroom.walls).toContainText("Enchape: Enchape blanco, Mate");
+  // Lo común es el estucado: el enchape de la habitación no se anuncia como de todo el proyecto.
+  await expect(bedroom.walls).toContainText("De todo el proyecto: Estucado liso. Lo demás es solo de este ambiente.");
+  await expect(bedroom.walls.getByRole("button", { name: "Estucado liso" })).toHaveAttribute("aria-pressed", "true");
+  await bedroom.walls.getByRole("button", { name: "Estucado liso" }).click();
+  await expect(bedroom.room.getByText("Estucado liso: quitado de todo el proyecto.")).toBeVisible();
+  await expect(bedroom.saved).toBeVisible({ timeout: 10000 });
+  await expect(bedroom.walls).toContainText("Solo en este ambiente.");
   expect([1, 2, 3].map(n => db.saved[roomId(n)].snapshot.finishes.wall)).toEqual([null, null, null]);
   expect(db.saved[roomId(1)].snapshot.selection.map(l => [l.target, l.quantity])).toEqual([["Piso", "9"], ["Pared con enchape", "6"]]);
 });
 
 test("typing an area or moving a material never covers more than the room nor clears the project", async ({ page }) => {
   const config = (quantity: string, more: Line[] = []): Config => ({ revision: 1, source_revision: 1, snapshot: { selection: [line(2, "Piso", quantity), ...more], photo_key: null, finishes: { wall: "estucado_liso", floor_from: "project", wall_from: "project" } } });
-  const db = await openProject(page, "remodelacion", [["Cocina", "2", "3", "2.4"], ["Comedor", "4", "5", "2.4"]], { [roomId(1)]: config("6", [line(4, "Pared con enchape", "4.8")]), [roomId(2)]: config("20") });
+  const db = await openProject(page, "remodelacion", [["Habitación", "2", "3", "2.4"], ["Comedor", "4", "5", "2.4"]], { [roomId(1)]: config("6", [line(4, "Pared con enchape", "4.8")]), [roomId(2)]: config("20") });
   const lines = (n: number) => db.saved[roomId(n)].snapshot.selection.map(l => [l.name, l.target, l.quantity]);
   const dining = await openRoom(page, "Comedor");
   const detail = page.getByRole("dialog");
@@ -369,13 +372,13 @@ test("typing an area or moving a material never covers more than the room nor cl
   await expect(dining.saved).toBeVisible({ timeout: 10000 });
   await expect.poll(() => lines(2), { timeout: 10000 }).toEqual([["Piso claro", "Piso balcón", "5"], ["Piso claro", "Paredes", "43.2"], ["Piso claro", "Piso", "15"]]);
   expect(lines(1)).toEqual([["Piso claro", "Piso", "6"], ["Enchape blanco", "Pared con enchape", "4.8"], ["Piso claro", "Paredes", "19.2"]]);
-  // El enchape de la cocina usa las medidas del ambiente y sigue siendo solo suyo.
-  const kitchen = await openRoom(page, "Cocina");
+  // El enchape de la habitación usa las medidas del ambiente y sigue siendo solo suyo.
+  const bedroom = await openRoom(page, "Habitación");
   const posts = db.posts.length;
-  await kitchen.cards.last().click();
+  await bedroom.cards.last().click();
   await detail.getByRole("button", { name: "Quitar" }).click();
-  await expect(kitchen.saved).toBeVisible({ timeout: 10000 });
-  await kitchen.cards.last().click();
+  await expect(bedroom.saved).toBeVisible({ timeout: 10000 });
+  await bedroom.cards.last().click();
   await detail.getByRole("button", { name: /^Paredes · 24 m² disponibles$/ }).click();
   await detail.getByRole("button", { name: "Listo" }).click();
   await expect.poll(() => lines(1), { timeout: 10000 }).toEqual([["Piso claro", "Piso", "6"], ["Enchape blanco", "Pared con enchape", "24"]]);
@@ -441,4 +444,73 @@ test("a reply lost on the way does not bring back a floor that was discarded, an
   expect(floors()).toEqual(["Piso claro", "Piso claro"]);
   await again.room.getByRole("button", { name: "Usar lo guardado" }).click();
   await expect(again.floor).toContainText("Piso claro, Mate");
+});
+
+for (const type of ["remodelacion", "obra_gris"] as const) {
+  test(`${type}: the kitchen shares the floor but may have its own walls`, async ({ page }, info) => {
+    const grey = type === "obra_gris";
+    const db = await openProject(page, type, [["Sala", "4", "5", "2.4"], ["Cocina", "2", "3", "2.4"], ["Habitación", "3", "3", "2.4"]]);
+    const walls = () => [1, 2, 3].map(n => [db.saved[roomId(n)].snapshot.finishes.wall ?? null, ...db.saved[roomId(n)].snapshot.selection.filter(l => l.target !== "Piso").map(l => `${l.name} ${l.quantity}`)]);
+    const floors = () => [1, 2, 3].map(n => db.saved[roomId(n)].snapshot.selection.filter(l => l.target === "Piso").map(l => l.name).join());
+    const lounge = await openRoom(page, "Sala");
+    await pickFloor(lounge, "Piso claro");
+    await lounge.walls.getByRole("button", { name: "Estucado liso" }).click();
+    const kitchen = await openRoom(page, "Cocina");
+    await expect(kitchen.floor).toContainText("El mismo en todo el proyecto.");
+    await expect(kitchen.walls).toContainText(grey ? "Los mismos del proyecto. Aquí puedes cambiarlos." : "Las mismas del proyecto. Aquí puedes cambiarlas.");
+    // El enchape de todas las paredes de la cocina es solo suyo.
+    await kitchen.walls.getByRole("button", { name: "Elegir enchape" }).click();
+    await kitchen.room.getByRole("article").filter({ hasText: "Enchape blanco" }).getByRole("button", { name: "Usar este enchape" }).click();
+    await expect(kitchen.walls).toContainText("Solo en este ambiente.");
+    await expect(kitchen.saved).toBeVisible({ timeout: 10000 });
+    expect(db.posts.at(-1)).toMatchObject({ room: roomId(2), finishes: { wall_from: "room" } });
+    expect(db.posts.at(-1)?.share).toBeUndefined();
+    const tile = `Enchape blanco ${grey ? "1" : "24"}`;
+    expect(walls()).toEqual([["estucado_liso"], ["estucado_liso", tile], ["estucado_liso"]]);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await kitchen.base.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await kitchen.base.screenshot({ path: info.outputPath(`cocina-${width}.png`) });
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+    // El piso elegido en la cocina sí es el de todos.
+    await pickFloor(kitchen, "Piso oscuro");
+    await expect(kitchen.saved).toBeVisible({ timeout: 10000 });
+    expect(db.posts.at(-1)?.share).toEqual(["piso"]);
+    expect(floors()).toEqual(["Piso oscuro", "Piso oscuro", "Piso oscuro"]);
+    // Las paredes del proyecto cambian y la cocina conserva las suyas, hasta que se pide usar las del proyecto.
+    const again = await openRoom(page, "Sala");
+    await again.walls.getByRole("button", { name: "Estucado liso" }).click();
+    await expect(again.room.getByText("Estucado liso: quitado de todo el proyecto.")).toBeVisible();
+    await again.walls.getByRole("button", { name: /^(Elegir|Añadir otro).*/ }).first().click();
+    await again.room.getByRole("article").filter({ hasText: "Pintura blanca" }).getByRole("button", { name: /^Usar est[ea] (enchape|pintura)$/ }).click();
+    await expect(again.saved).toBeVisible({ timeout: 10000 });
+    expect(walls()).toEqual([[null, `Pintura blanca ${grey ? "1" : "43.2"}`], ["estucado_liso", tile], [null, `Pintura blanca ${grey ? "1" : "28.8"}`]]);
+    const back = await openRoom(page, "Cocina");
+    await back.walls.getByRole("button", { name: grey ? "Usar los del proyecto" : "Usar las del proyecto" }).click();
+    await expect(back.walls).toContainText(grey ? "Los mismos del proyecto. Aquí puedes cambiarlos." : "Las mismas del proyecto. Aquí puedes cambiarlas.");
+    await expect(back.saved).toBeVisible({ timeout: 10000 });
+    expect(walls()[1]).toEqual([null, `Pintura blanca ${grey ? "1" : "24"}`]);
+    await expect(back.room.getByRole("alert")).toHaveCount(0);
+  });
+}
+
+test("a kitchen with an old strip of tile covers all its walls when it takes the project's", async ({ page }) => {
+  const config = (selection: Line[], finishes = {}): Config => ({ revision: 1, source_revision: 1, snapshot: { selection, photo_key: null, finishes } });
+  const db = await openProject(page, "remodelacion", [["Sala", "4", "5", "2.4"], ["Cocina", "2", "3", "2.4"], ["Baño", "2", "2", "2.4"]], {
+    [roomId(1)]: config([line(6, "Paredes", "43.2")], { wall: "estucado_liso", wall_from: "project" }),
+    [roomId(2)]: config([line(4, "Paredes", "6")]),
+    [roomId(3)]: config([line(6, "Paredes", "19.2"), line(4, "Pared con enchape", "3")], { wall: "estucado_liso" }),
+  });
+  // Lleva lo mismo que el proyecto y además un enchape propio: no es igual que en el resto.
+  const bath = await openRoom(page, "Baño");
+  await expect(bath.walls).toContainText("Solo en este ambiente.");
+  await expect(bath.walls).not.toContainText("Igual que en el resto del proyecto");
+  const kitchen = await openRoom(page, "Cocina");
+  await expect(kitchen.walls).toContainText("Solo en este ambiente.");
+  await kitchen.walls.getByRole("button", { name: "Usar las del proyecto" }).click();
+  await expect(kitchen.saved).toBeVisible({ timeout: 10000 });
+  expect(db.saved[roomId(2)].snapshot.selection.map(l => [l.name, l.target, l.quantity])).toEqual([["Pintura blanca", "Paredes", "24"]]);
+  expect(db.saved[roomId(2)].snapshot.finishes).toMatchObject({ wall: "estucado_liso", wall_from: "project" });
 });

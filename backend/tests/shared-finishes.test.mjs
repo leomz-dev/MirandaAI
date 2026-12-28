@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { roomService, validRoomConfiguration } from '../src/room-configuration.ts';
 import { emptyFinishes, normalizeFinishes, shownWork } from '../src/project-scope.ts';
-import { carried, choiceKey, follows, isEmptyPart, joined, needsReview, partIn, partKey, partOf, refitted, roomRole, settledMeasures, sharedChoice, withOwnTiles, withShared } from '../src/shared-finishes.ts';
+import { carried, choiceKey, follows, isEmptyPart, joined, needsReview, partIn, partKey, partOf, refitted, roomRoles, settledMeasures, sharedChoice, withOwnTiles, withShared } from '../src/shared-finishes.ts';
 import { handleApi } from '../src/api.ts';
 
 const owner = '00000000-0000-4000-8000-000000000001', project = '20000000-0000-4000-8000-000000000001';
@@ -11,10 +11,12 @@ const line = (row, target, quantity, unit = 'm2') => ({ product_id: `${batch}:${
 const content = (selection, finishes = {}) => ({ selection, finishes: normalizeFinishes(finishes) });
 const remodel = (width, length, height) => ({ measures: { width, length, height }, byArea: false });
 
-test('only bathrooms and the laundry may have their own floor and walls', () => {
-  for (const space of ['Baño', 'Baño Principal', 'Baño Social', 'Baños (los 2)', 'Zona de Labores', 'Baños y Labores', 'BAN\u0303O']) assert.equal(roomRole(space), 'flexible', space);
-  for (const space of ['Cocina', 'Sala', 'Comedor', 'Habitación', 'Sala / Comedor', 'Habitación Principal']) assert.equal(roomRole(space), 'common', space);
-  for (const space of ['', '  ', null, undefined]) assert.equal(roomRole(space), null);
+test('only bathrooms and the laundry may have their own floor, and the kitchen its own walls', () => {
+  for (const space of ['Baño', 'Baño Principal', 'Baño Social', 'Baños (los 2)', 'Zona de Labores', 'Baños y Labores', 'BAN\u0303O']) assert.deepEqual(roomRoles(space), { piso: 'flexible', paredes: 'flexible' }, space);
+  for (const space of ['Cocina', ' cocina integral']) assert.deepEqual(roomRoles(space), { piso: 'common', paredes: 'flexible' }, space);
+  for (const space of ['Sala', 'Comedor', 'Habitación', 'Sala / Comedor', 'Habitación Principal']) assert.deepEqual(roomRoles(space), { piso: 'common', paredes: 'common' }, space);
+  for (const space of ['', '  ', null, undefined]) assert.equal(roomRoles(space), null);
+  assert.equal(roomRoles('Sala'), roomRoles('Comedor'), 'la pantalla los compara por identidad');
   // Una zona con nombre propio es de su ambiente.
   assert.deepEqual(['Piso', ' pisos', 'Pared', 'Paredes ', 'MUROS'].map(partOf), ['piso', 'piso', 'paredes', 'paredes', 'paredes']);
   assert.deepEqual(['Piso balcón', 'Pared del fondo', 'Pared con enchape', 'Salpicadero', 'Mesón', ''].map(partOf), Array(6).fill(null));
@@ -103,15 +105,15 @@ test('a product placed on the wall or a zone with its own name is not the finish
 
 test('a tile chosen before the rule stays in its room and its render is still current', () => {
   const old = content([line(3, 'Paredes', '6'), line(3, 'Pared con enchape', '2'), { ...line(4, 'Muros', '9'), name: 'Pintura mate' }, line(2, 'Piso', '9')], { wall: 'estucado_liso' });
-  const own = withOwnTiles(old, 'common');
+  const own = withOwnTiles(old, roomRoles('Sala'));
   assert.deepEqual(own.selection.map((l) => l.target), ['Pared con enchape 2', 'Pared con enchape', 'Pared con pintura', 'Piso']);
   assert.equal(partKey(own, 'paredes'), '|estucado_liso');
   assert.equal(shownWork([line(3, 'Paredes', '6')]), shownWork([line(3, 'Pared con enchape', '6')]));
   assert.notEqual(shownWork([line(3, 'Paredes', '6')]), shownWork([line(3, 'Pared del fondo', '6')]));
   // Lo elegido con la regla, lo de un baño y lo que no es enchape quedan igual.
   const decided = content(old.selection, { wall_from: 'project' });
-  assert.equal(withOwnTiles(decided, 'common'), decided);
-  assert.equal(withOwnTiles(old, 'flexible'), old);
+  assert.equal(withOwnTiles(decided, roomRoles('Sala')), decided);
+  for (const space of ['Baño', 'Cocina', '']) assert.equal(withOwnTiles(old, roomRoles(space)), old, 'sus paredes ya son suyas');
 });
 
 test('a floor that arrives from another room joins what was still pending here', () => {
@@ -138,6 +140,7 @@ function fakeDatabase(t, { type = 'remodelacion', visits, configs = {} }) {
   const db = { configs, writes: [], conflicts: 0 };
   const rows = visits.map(([number, space, width = '', length = '', wall_height = '', revision = 1]) =>
     ({ id: roomId(number), project_id: project, space, width, length, wall_height, revision }));
+  db.visits = rows;
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const path = decodeURIComponent(String(url));
     if (path.includes('/catalog_import_staging?')) return Response.json(Array.from({ length: 9 }, (_, i) => {
@@ -177,7 +180,7 @@ const floorOf = (db, number) => db.configs[roomId(number)]?.snapshot.selection.f
 test('choosing the floor and walls in one room takes them to the rest of the project', async (t) => {
   const own = stored([line(8, 'Piso', '4')], { floor_from: 'room', ceiling: 'drywall_liso' });
   const db = fakeDatabase(t, {
-    visits: [[1, 'Cocina', '2', '3', '2.4'], [2, 'Sala', '4', '5', '2.4'], [3, 'Baño', '2', '2', '2.4'], [4, 'Baño Social', '1', '2', '2.4'], [5, 'Comedor'], [6, '']],
+    visits: [[1, 'Habitación', '2', '3', '2.4'], [2, 'Sala', '4', '5', '2.4'], [3, 'Baño', '2', '2', '2.4'], [4, 'Baño Social', '1', '2', '2.4'], [5, 'Comedor'], [6, '']],
     configs: { [roomId(2)]: stored([line(8, 'Piso', '20'), line(9, 'Iluminación', '3', 'unit')], { ceiling: 'estuco' }, { photo_key: `${owner}/foto.jpg`, render_id: roomId(9) }), [roomId(3)]: own },
   });
   const result = await service().save(owner, roomId(1), draft([line(2, 'Piso', '6')], { wall: 'estucado_liso', ceiling: 'drywall_perimetral' }, ['piso', 'paredes']));
@@ -206,6 +209,31 @@ test('choosing the floor and walls in one room takes them to the rest of the pro
   const revision = db.configs[roomId(2)].revision;
   await service().save(owner, roomId(2), draft([], { wall: 'estucado_liso', ceiling: 'estuco' }, ['piso'], revision));
   assert.deepEqual([1, 2, 3, 4].map((n) => floorOf(db, n)), [[], [], [['8', '4']], []]);
+});
+
+test('the kitchen shares its floor but keeps its own walls', async (t) => {
+  const db = fakeDatabase(t, {
+    visits: [[1, 'Cocina', '2', '3', '2.4'], [2, 'Sala', '4', '5', '2.4'], [3, 'Habitación', '3', '3', '2.4'], [4, 'Cocina', '3', '3', '2.4']],
+    configs: { [roomId(4)]: stored([line(4, 'Paredes', '6')], { wall: 'estucado_liso' }) },
+  });
+  const walls = (n) => [db.configs[roomId(n)]?.snapshot.finishes.wall, db.configs[roomId(n)]?.snapshot.selection.filter((l) => partOf(l.target) === 'paredes').map((l) => [l.product_id.split(':')[1], l.quantity])];
+  // Lo que ya tenía una cocina no es de los demás.
+  assert.deepEqual((await service().sync(owner, { project_id: project, skip: [] })).rooms, {});
+  // Una pestaña anterior a esta excepción envía también las paredes: solo el piso llega a los demás.
+  await service().save(owner, roomId(1), draft([line(2, 'Piso', '6'), line(3, 'Paredes', '24')], { floor_from: 'project', wall_from: 'project' }, ['piso', 'paredes']));
+  assert.equal(db.configs[roomId(1)].snapshot.finishes.wall_from, 'room');
+  assert.equal(db.configs[roomId(1)].snapshot.finishes.floor_from, 'project');
+  assert.deepEqual([1, 2, 3, 4].map((n) => floorOf(db, n)), [[['2', '6']], [['2', '20']], [['2', '9']], [['2', '9']]]);
+  assert.deepEqual([walls(2), walls(3)], [[undefined, []], [undefined, []]]);
+  // Las del proyecto llegan a los ambientes que no eligieron otras, y las dos cocinas conservan las suyas.
+  await service().save(owner, roomId(2), draft([line(2, 'Piso', '20'), line(6, 'Paredes', '43.2')], { floor_from: 'project', wall_from: 'project' }, ['paredes'], db.configs[roomId(2)].revision));
+  assert.deepEqual([1, 2, 3, 4].map(walls), [[undefined, [['3', '24']]], [undefined, [['6', '43.2']]], [undefined, [['6', '28.8']]], ['estucado_liso', [['4', '6']]]]);
+  // Una cocina sin nada elegido sí las recibe.
+  db.visits.push({ ...db.visits[0], id: roomId(5), width: '2', length: '2' });
+  await service().sync(owner, { project_id: project, skip: [] });
+  assert.deepEqual(walls(5), [undefined, [['6', '19.2']]]);
+  const { shared } = await service().get(owner, roomId(1));
+  assert.equal(shared.paredes.lines[0].product_id, line(6, '', '').product_id, 'así puede volver a las del proyecto');
 });
 
 test('what changes in a bathroom or without sharing stays in that room', async (t) => {
@@ -238,7 +266,7 @@ test('an interrupted share is finished by the same save and a room that changed 
 
 test('rooms measured later are completed without replacing what someone chose', async (t) => {
   const db = fakeDatabase(t, {
-    visits: [[1, 'Cocina', '2', '3', '2.4'], [2, 'Sala', '4', '5', '2.4', 2], [3, 'Baño', '2', '2', '2.4'], [4, 'Comedor', '3', '3', '2.4'], [5, 'Habitación', '3', '3', '2.4']],
+    visits: [[1, 'Habitación Principal', '2', '3', '2.4'], [2, 'Sala', '4', '5', '2.4', 2], [3, 'Baño', '2', '2', '2.4'], [4, 'Comedor', '3', '3', '2.4'], [5, 'Habitación', '3', '3', '2.4']],
     configs: {
       [roomId(1)]: stored([line(2, 'Piso', '6')], { wall: 'estucado_liso' }),
       // Cambió de medidas y tiene un área escrita a mano: guardar no puede quitar el aviso de revisarla.
@@ -265,9 +293,9 @@ test('rooms measured later are completed without replacing what someone chose', 
   for (const input of [null, {}, { project_id: 'x' }, { project_id: project, skip: 'x' }, { project_id: project, skip: ['x'] }]) await assert.rejects(service().sync(owner, input), /INVALID_ROOM_CONFIGURATION/);
 });
 
-test('a tile that covered part of one kitchen is neither multiplied nor removed by the rest', async (t) => {
+test('a tile that covered part of one room is neither multiplied nor removed by the rest', async (t) => {
   const db = fakeDatabase(t, {
-    visits: [[1, 'Cocina', '3', '3', '2.4'], [2, 'Sala', '4', '5', '2.4'], [3, 'Baño', '2', '2', '2.4'], [4, 'Comedor', '3', '3']],
+    visits: [[1, 'Habitación', '3', '3', '2.4'], [2, 'Sala', '4', '5', '2.4'], [3, 'Baño', '2', '2', '2.4'], [4, 'Comedor', '3', '3']],
     configs: { [roomId(1)]: stored([line(3, 'Paredes', '6')], { wall: 'estucado_liso' }) },
   });
   const walls = (n) => [db.configs[roomId(n)]?.snapshot.selection.map((l) => [l.target, l.quantity]), db.configs[roomId(n)]?.snapshot.finishes.wall];

@@ -3,7 +3,7 @@ import { selectionKey, type FloorType, type FinishOrigin, type RoomFinishes, typ
 import type { RoomChoices } from './room-progress.ts';
 
 // El piso y las paredes se eligen una sola vez para todo el proyecto. Baños y zona de labores reciben
-// lo mismo, pero pueden tener los suyos. El cielo raso y los demás productos son de cada ambiente.
+// lo mismo, pero pueden tener los suyos; la cocina, solo sus paredes. El cielo raso y los demás productos son de cada ambiente.
 // Lo usan el servidor, que lleva el cambio a los demás ambientes, y la pantalla del ambiente.
 export const sharedParts = ['piso', 'paredes'] as const;
 export type SharedPart = (typeof sharedParts)[number];
@@ -11,10 +11,18 @@ export const validSharedParts = (value: unknown): value is SharedPart[] =>
   Array.isArray(value) && value.length <= sharedParts.length && new Set(value).size === value.length &&
   value.every(part => sharedParts.includes(part));
 
-/** `common`: usa siempre lo del proyecto. `flexible`: lo recibe, pero puede cambiarlo. Nulo: aún no se sabe qué espacio es. */
+/** `common`: usa siempre lo del proyecto. `flexible`: lo recibe, pero puede cambiarlo. */
 export type RoomRole = 'common' | 'flexible';
-export const roomRole = (space?: string | null): RoomRole | null =>
-  !space?.trim() ? null : /ba[ñn]o|labores/i.test(space.normalize('NFC')) ? 'flexible' : 'common';
+export type RoomRoles = Readonly<Record<SharedPart, RoomRole>>;
+// Siempre los mismos objetos: la pantalla los compara para saber si el espacio cambió.
+const shares: RoomRoles = { piso: 'common', paredes: 'common' };
+const ownWalls: RoomRoles = { piso: 'common', paredes: 'flexible' };
+const ownBoth: RoomRoles = { piso: 'flexible', paredes: 'flexible' };
+/** Nulo: aún no se sabe qué espacio es. */
+export function roomRoles(space?: string | null): RoomRoles | null {
+  const name = space?.normalize('NFC').trim();
+  return !name ? null : /ba[ñn]o|labores/i.test(name) ? ownBoth : /cocina/i.test(name) ? ownWalls : shares;
+}
 
 type Line = {
   product_id: string;
@@ -56,15 +64,15 @@ export const originOf = (finishes: RoomFinishes, part: SharedPart): FinishOrigin
 export const withOrigin = (finishes: RoomFinishes, part: SharedPart, origin: FinishOrigin | null): RoomFinishes =>
   ({ ...finishes, [originKey[part]]: origin });
 /** Un baño con piso propio, o elegido antes de existir esta regla, conserva el suyo. */
-export const follows = (role: RoomRole | null, content: RoomContent, part: SharedPart) => role === 'common' || (role === 'flexible' &&
+export const follows = (role: RoomRole | null | undefined, content: RoomContent, part: SharedPart) => role === 'common' || (role === 'flexible' &&
   (originOf(content.finishes, part) === 'project' || (originOf(content.finishes, part) !== 'room' && isEmptyPart(content, part))));
 
 /**
  * Antes de esta regla cada enchape se elegía para un solo ambiente, aunque su zona dijera «Paredes» y cubriera
  * apenas una franja. Sigue siendo de su ambiente: ni pasa a los cuatro muros de los demás ni lo borra otro.
  */
-export function withOwnTiles<L extends Line>(content: RoomContent<L>, role: RoomRole | null): RoomContent<L> {
-  if (role !== 'common' || originOf(content.finishes, 'paredes') === 'project' || !linesOf(content.selection, 'paredes').length) return content;
+export function withOwnTiles<L extends Line>(content: RoomContent<L>, roles: RoomRoles | null): RoomContent<L> {
+  if (roles?.paredes !== 'common' || originOf(content.finishes, 'paredes') === 'project' || !linesOf(content.selection, 'paredes').length) return content;
   const taken = new Set(content.selection.map(selectionKey));
   return { ...content, selection: content.selection.map(line => {
     if (partIn(line) !== 'paredes') return line;

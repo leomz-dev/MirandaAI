@@ -107,7 +107,7 @@ export function roomElements(projectType: string | undefined, space: string): Ro
   return spaceElements[space] ?? commonElements;
 }
 
-/** De dónde sale el piso o las paredes de un baño o zona de labores: del proyecto o elegidos en el propio ambiente. */
+/** De dónde sale el piso o las paredes de un baño, zona de labores o cocina: del proyecto o elegidos en el propio ambiente. */
 export type FinishOrigin = 'project' | 'room';
 const validOrigin = (value: unknown) => value === null || value === undefined || value === 'project' || value === 'room';
 export type RoomFinishes = {

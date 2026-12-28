@@ -4,7 +4,7 @@ import { sanitizeImage } from './image-processing.ts';
 import { createHash } from 'node:crypto';
 import { chosenFinishes, normalizeFinishes, selectionKey, shownWork, validFinishes, type RoomFinishes } from './project-scope.ts';
 import { roomChoices, type RoomChoices } from './room-progress.ts';
-import { areaOf, carried, choiceKey, follows, isEmptyPart, needsReview, partKey, refitted, roomRole, sameMeasures, settledMeasures, sharedChoice, sharedParts, validSharedParts, withOwnTiles, withShared, type Measures, type RoomContent, type SharedChoice, type SharedPart, type Spread } from './shared-finishes.ts';
+import { areaOf, carried, choiceKey, follows, isEmptyPart, needsReview, partKey, refitted, roomRoles, sameMeasures, settledMeasures, sharedChoice, sharedParts, validSharedParts, withOrigin, withOwnTiles, withShared, type Measures, type RoomContent, type SharedChoice, type SharedPart, type Spread } from './shared-finishes.ts';
 
 export type RoomSelection = { product_id: string; quantity: string; unit: 'unit' | 'm2' | 'ml'; target: string; name?: string; category?: string };
 export type RoomConfiguration = {
@@ -89,7 +89,7 @@ type ConfigRow = { room_id: string; revision: number; source_revision: number; s
 const measuresOf = (visit: VisitRow): Measures => ({ width: visit.width ?? '', length: visit.length ?? '', height: visit.wall_height ?? '' });
 const sides = (measures?: Measures) => Object.values(measures ?? {}).some(Boolean);
 const contentOf = (snapshot: SavedRoom | null | undefined, space?: string | null): RoomContent<RoomSelection> =>
-  withOwnTiles({ selection: snapshot?.selection ?? [], finishes: normalizeFinishes(snapshot?.finishes) }, roomRole(space));
+  withOwnTiles({ selection: snapshot?.selection ?? [], finishes: normalizeFinishes(snapshot?.finishes) }, roomRoles(space));
 /** Lo que no se ha elegido se omite, igual que en lo guardado antes de existir cada opción, para reconocer un reintento idéntico. */
 function compact(finishes: RoomFinishes) {
   const { wall, floor_from, wall_from, ...others } = finishes;
@@ -191,9 +191,9 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
    * ambientes y, en un empate, los del primero: la fecha del último guardado cambiaría al completar otros.
    */
   function projectChoices(rooms: ProjectRoom[]): SharedChoices {
-    const sources = rooms.filter(({ visit, config }) => config && roomRole(visit.space) === 'common').map(({ visit, config }) => contentOf(config!.snapshot, visit.space));
     const common = (part: SharedPart) => {
-      const chosen = sources.filter((content) => !isEmptyPart(content, part));
+      const chosen = rooms.filter(({ visit, config }) => config && roomRoles(visit.space)?.[part] === 'common')
+        .map(({ visit, config }) => contentOf(config!.snapshot, visit.space)).filter((content) => !isEmptyPart(content, part));
       const uses = (content: RoomContent) => chosen.filter((other) => partKey(other, part) === partKey(content, part)).length;
       return chosen.length ? sharedChoice(chosen.reduce((best, content) => (uses(content) > uses(best) ? content : best)), part) : null;
     };
@@ -222,16 +222,16 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
       const choices = choicesIn(rooms);
       const waiting: string[] = [];
       const results = await Promise.all(rooms.filter(({ visit }) => !skip.includes(visit.id)).map(async ({ visit, config }) => {
-        const role = roomRole(visit.space);
+        const roles = roomRoles(visit.space);
         const before = contentOf(config?.snapshot, visit.space);
-        const wanted = role ? sharedParts.filter((part) => choices[part] && follows(role, before, part) &&
-          (!fillOnly || role === 'flexible' || isEmptyPart(before, part))) : [];
+        const wanted = sharedParts.filter((part) => choices[part] && follows(roles?.[part], before, part) &&
+          (!fillOnly || roles?.[part] === 'flexible' || isEmptyPart(before, part)));
         const byArea = project.project_type === 'obra_gris', known = config?.snapshot.measures, measures = settledMeasures(known, measuresOf(visit));
         // Con las medidas con que se calculó se sabe qué cubría toda la superficie; sin ellas, solo que algo cambió.
         const changed = known ? !sameMeasures(known, measures) : !!config && config.source_revision !== visit.revision;
         const selection = known && changed && !byArea ? refitted(before.selection, known, measures) : before.selection;
         let next = selection === before.selection ? before : { ...before, selection };
-        if (!role || (!wanted.length && next === before)) return true;
+        if (!roles || (!wanted.length && next === before)) return true;
         for (const part of wanted) {
           const choice = choices[part]!;
           if (partKey(next, part) === choiceKey(choice, part)) continue;
@@ -424,7 +424,7 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
         if (registered.status !== 'verified') throw new RoomError(503, 'ROOM_PHOTO_REGISTRY_FAILED');
         photoAssetId = registered.asset_id;
       }
-      const finishes = normalizeFinishes(input.finishes);
+      let finishes = normalizeFinishes(input.finishes);
       let renderId = input.render_id ?? null;
       const oldTab = { wall: !!input.finishes && !('wall' in input.finishes), render: !('render_id' in input),
         origin: !!input.finishes && !('floor_from' in input.finishes) };
@@ -439,6 +439,9 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
       if (!oldTab.render && renderId && !(await renderOf(owner, room, renderId))) {
         throw new RoomError(400, 'INVALID_ROOM_CONFIGURATION');
       }
+      // Una pestaña abierta antes de que la cocina tuviera sus paredes las envía para todos: se quedan en su ambiente.
+      const roles = roomRoles(visits[0].space), shared = (input.share ?? []).filter((part) => roles?.[part] === 'common');
+      for (const part of input.share ?? []) if (roles?.[part] === 'flexible') finishes = withOrigin(finishes, part, 'room');
       const result = await api('/rest/v1/rpc/save_room_configuration_draft', {
         p_owner_id: owner,
         p_room_id: room,
@@ -464,9 +467,9 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
         );
       }
       // Lo de este ambiente ya quedó guardado: si falla el reparto, el reintento llega aquí de nuevo y lo completa.
-      const share = input.share?.length && roomRole(visits[0].space) === 'common'
+      const share = shared.length
         ? { spread: await spread(owner, visits[0].project_id, [room], () =>
-            Object.fromEntries(input.share!.map((part) => [part, sharedChoice({ selection, finishes }, part)]))) } : {};
+            Object.fromEntries(shared.map((part) => [part, sharedChoice({ selection, finishes }, part)]))) } : {};
       return { ...result, photo_asset_id: photoAssetId, photo_url: input.photo_key ? await sign(input.photo_key) : null, ...share };
     },
   };

@@ -5,7 +5,7 @@ import { categoryOptions, roomSelection } from "../../../backend/src/catalog-tax
 import { ceilingLabel, ceilingOptions, emptyFinishes, floorTypeOf, floorTypes, normalizeFinishes, projectTypeLabel, roomElements, selectionKey, wallLabel, wallOptions, type RoomElement, type RoomFinishes } from "../../../backend/src/project-scope";
 import { isFloorTarget, isWallTarget, lineAmount, lineSurface, stuccoArea, surfaceOf } from "../../../backend/src/general-prices";
 import { roomChoices, roomProgress, type RoomChoices } from "../../../backend/src/room-progress";
-import { areaOf, carried, choiceKey, follows, isEmptyPart, joined, needsReview, originOf, ownZone, partIn, partKey, partOf, refitted, roomRole, sameMeasures, settledMeasures, sharedChoice, sharedParts, validSharedParts, withOrigin, withOwnTiles, withShared, type Measures, type RoomContent, type SharedChoice, type SharedPart, type Spread } from "../../../backend/src/shared-finishes";
+import { areaOf, carried, choiceKey, follows, isEmptyPart, joined, needsReview, originOf, ownZone, partIn, partKey, partOf, refitted, roomRoles, sameMeasures, settledMeasures, sharedChoice, sharedParts, validSharedParts, withOrigin, withOwnTiles, withShared, type Measures, type RoomContent, type SharedChoice, type SharedPart, type Spread } from "../../../backend/src/shared-finishes";
 import { roomAreas } from "../lib/room-areas";
 import { canonicalDecimal, shownDecimal } from "../lib/decimal";
 import { archiveBackup, roomBackupKey, roomBackups, settled, sharedWorkKey, track, writeBackup } from "../lib/room-backup";
@@ -302,8 +302,8 @@ export function RoomConfigurator({
   /** No se pudo leer lo guardado: editar encima lo reemplazaría sin verlo. */
   const [unread, setUnread] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
-  /** El piso y las paredes son del proyecto; en baños y zona de labores se pueden cambiar. */
-  const role = roomRole(visit.space);
+  /** El piso y las paredes son del proyecto; en baños y zona de labores se pueden cambiar, y en la cocina solo las paredes. */
+  const roles = roomRoles(visit.space);
   const [shared, setShared] = useState<Remote["shared"]>();
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
@@ -411,7 +411,7 @@ export function RoomConfigurator({
     const headings = categoryOptions([product.category || ""]);
     // Lo que cubre solo una parte del piso o de los muros es de este ambiente; lo que los cubre enteros, del proyecto.
     const part = original ? operationType==="split" && partIn(original) : scope!=="Completo" && surface && partOf(surface);
-    if (role && part) return ownZone(part, product.name);
+    if (roles && part) return ownZone(part, product.name);
     return original?.target || surface || category || (headings.length===1 ? (headings[0]==="Pared"?"Paredes":headings[0]) : "");
   }
   const chosen = (product:Product) => {
@@ -577,7 +577,8 @@ export function RoomConfigurator({
           onSaved?.();
           reportProgress.current?.(roomChoices(r.record.snapshot));
           confirmed.current = fromServer(r.record);
-          if (sent.share?.length) showSpread(sent.share, confirmed.current, r.spread);
+          const sharing = sent.share?.filter(part => roles?.[part] === "common");
+          if (sharing?.length) showSpread(sharing, confirmed.current, r.spread);
           if (currentDraft.current === sent) {
             put(fromServer(r.record));
             mark(false);
@@ -621,12 +622,12 @@ export function RoomConfigurator({
       operation.current = false;
     }
   }
-  const ownTiles = (d: Draft): Draft => ({ ...d, ...withOwnTiles<Selection>(d, role) });
+  const ownTiles = (d: Draft): Draft => ({ ...d, ...withOwnTiles<Selection>(d, roles) });
   function fromServer(record: Remote["record"]): Draft {
     return {
       expected_revision: record?.revision ?? 0,
       source_revision: record?.source_revision ?? visit.revision ?? 0,
-      ...withOwnTiles<Selection>({ selection: record?.snapshot.selection ?? [], finishes: normalizeFinishes(record?.snapshot.finishes) }, role),
+      ...withOwnTiles<Selection>({ selection: record?.snapshot.selection ?? [], finishes: normalizeFinishes(record?.snapshot.finishes) }, roles),
       photo_key: record?.snapshot.photo_key ?? null,
       // Lo guardado antes no dice sus medidas: son las de ahora si la visita no ha cambiado desde entonces.
       measures: record?.snapshot.measures ?? (!record || record.source_revision === visit.revision ? measures : undefined),
@@ -768,7 +769,7 @@ export function RoomConfigurator({
   /** Lo de este ambiente es lo del proyecto, o el proyecto aún no tiene nada: elegir aquí es elegir para todos. */
   function together(d: Draft, part: SharedPart) {
     const choice = shared?.[part];
-    return role === "common" && (!choice || !!d.share?.includes(part) || isEmptyPart(d, part) || partKey(d, part) === choiceKey(choice, part));
+    return roles?.[part] === "common" && (!choice || !!d.share?.includes(part) || isEmptyPart(d, part) || partKey(d, part) === choiceKey(choice, part));
   }
   /** Lo que falta por llevar a los demás ambientes después de guardar `sent`. */
   const pendingShare = (now: Draft, sent: Draft) => now.share?.filter(part => !sent.share?.includes(part) || partKey(now, part) !== partKey(sent, part));
@@ -778,7 +779,7 @@ export function RoomConfigurator({
   function decide(old: Draft, next: Draft, renamed = false): Draft {
     let result = next;
     for (const part of sharedParts) {
-      if (!role || partKey(old, part) === partKey(next, part)) continue;
+      if (!roles || partKey(old, part) === partKey(next, part)) continue;
       // Con otro nombre de zona, el material queda solo aquí y el proyecto conserva el suyo: para quitarlo de todos está «Quitar».
       const left = renamed && isEmptyPart(next, part);
       const share = (result.share ?? []).filter(other => other !== part);
@@ -787,7 +788,7 @@ export function RoomConfigurator({
       result = {
         ...result,
         share: together(old, part) && !left && !known ? [...share, part] : share.length ? share : undefined,
-        finishes: withOrigin(result.finishes, part, role === "flexible" ? "room" : left ? null : "project"),
+        finishes: withOrigin(result.finishes, part, roles[part] === "flexible" ? "room" : left ? null : "project"),
       };
     }
     return result;
@@ -824,12 +825,14 @@ export function RoomConfigurator({
     mark(true);
     keep(next);
     for (const part of sharedParts) {
-      if (role !== "common" || partKey(before, part) === partKey(next, part)) continue;
+      if (roles?.[part] !== "common" || partKey(before, part) === partKey(next, part)) continue;
       const floor = part === "piso";
       if (next.share?.includes(part)) setNotice(`${floor ? "El piso cambió" : "Las paredes cambiaron"} en todo el proyecto.`);
       else if (isEmptyPart(next, part)) setNotice(`Con ese nombre, el material queda solo en este ambiente. El resto del proyecto conserva ${floor ? "su piso" : "sus paredes"}.`);
     }
   }
+  /** La línea es el piso o las paredes que este ambiente comparte con los demás. */
+  const commonPart = (line: Selection) => { const part = partIn(line); return part && roles?.[part] === "common" ? part : null; };
   const isShared = (line: Selection) => { const part = partIn(line); return !!part && !!currentDraft.current.share?.includes(part); };
   const setLine = (index: number, patch: Partial<Selection>) =>
     change({ selection: draft.selection.map((line, i) => i === index ? { ...line, ...patch } : line) });
@@ -849,7 +852,7 @@ export function RoomConfigurator({
     const selection = changed && !fixed ? refitted(old.selection, known, used) : old.selection;
     let next: RoomContent<Selection> = selection === old.selection ? old : { ...old, selection };
     for (const part of sharedParts) {
-      const choice = shared?.[part];
+      const choice = shared?.[part], role = roles?.[part];
       if (!role || !choice || old.share?.includes(part) || !follows(role, next, part) || partKey(next, part) === choiceKey(choice, part)) continue;
       // Un piso distinto, de cuando se elegía por ambiente, no se cambia solo: se pregunta en su fila.
       if (role === "common" && !isEmptyPart(next, part)) continue;
@@ -863,16 +866,18 @@ export function RoomConfigurator({
     else if (changed) put({ ...old, measures: used });
     // Las funciones cambian en cada render; aquí están los datos de los que depende.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disabled, draft, shared, role, fixed, measuresKey, visit.revision, detailIndex]);
+  }, [disabled, draft, shared, roles, fixed, measuresKey, visit.revision, detailIndex]);
   /** Este ambiente pasa a usar lo del proyecto, o lo hará cuando se mida. */
   function takeProjectChoice(part: SharedPart, choice: SharedChoice<Selection>) {
     const content = currentDraft.current;
-    const filled = withShared(content, choice, part, { measures: settledMeasures(content.measures, measures), byArea: fixed, stale: outdated });
+    // El área de lo que era solo de aquí, quizá una franja, no dice cuánto cubre lo del proyecto.
+    const own = roles?.[part] === "flexible" && originOf(content.finishes, part) !== "project";
+    const filled = withShared(content, choice, part, { measures: settledMeasures(content.measures, measures), byArea: fixed, stale: outdated || own });
     change(filled || { finishes: withOrigin(content.finishes, part, "project") }, "automatic");
   }
   /** De quién es el piso o las paredes de este ambiente. */
   function sharedNote(part: SharedPart) {
-    const choice = shared?.[part];
+    const choice = shared?.[part], role = roles?.[part];
     // La fila se llama «Muros» en Obra gris y «Paredes» en Remodelación.
     const say = part === "piso" ? { same: "El mismo", the: "el", these: "este", change: "cambiarlo", none: "Sin el piso" }
       : fixed ? { same: "Los mismos", the: "los", these: "estos", change: "cambiarlos", none: "Sin los muros" }
@@ -895,12 +900,14 @@ export function RoomConfigurator({
       : <span className={base.choice}><span>El resto del proyecto lleva {name}.</span>{useProject}
           <button type="button" disabled={disabled} onClick={() => change({ share: [...(draft.share ?? []), part], finishes: withOrigin(draft.finishes, part, "project") })}>Usar {say.these} en todos</button></span>;
     if (originOf(draft.finishes, part) === "project") return mixed || <span>{say.same} del proyecto. Aquí puedes {say.change}.</span>;
-    return <span className={base.choice}><span>{empty ? `${say.none} del proyecto.` : "Solo en este ambiente."}</span>{useProject}</span>;
+    // Se eligió antes de compartirse, o aquí mismo: si el proyecto cambia, este ambiente conserva lo suyo.
+    const alike = !own && !!choice && !empty && partKey(draft, part) === choiceKey(choice, part);
+    return <span className={base.choice}><span>{empty ? `${say.none} del proyecto.` : alike ? "Igual que en el resto del proyecto, pero elegido aparte." : "Solo en este ambiente."}</span>{useProject}</span>;
   }
   const wallButtons = () => wallOptions.map(option => <button type="button" key={option.id} aria-pressed={wall===option.id} disabled={disabled}
     onClick={()=>{
       const { share } = changeFinishes({wall: wall===option.id ? null : option.id});
-      if (role==="common" && share?.includes("paredes")) setNotice(`${option.label}: ${wall===option.id ? "quitado de" : "elegido para"} todo el proyecto.`);
+      if (roles?.paredes==="common" && share?.includes("paredes")) setNotice(`${option.label}: ${wall===option.id ? "quitado de" : "elegido para"} todo el proyecto.`);
     }}>
     {wall===option.id && <Icon name="check" size={16}/>}{option.label}</button>);
   const latestChange = useRef(change);
@@ -1278,7 +1285,7 @@ export function RoomConfigurator({
                   close();
                   setEditing(null);
                   change({ selection: draft.selection.filter((_, j) => j !== i) });
-                  if (role === "common" && partIn(s)) setNotice(isShared(s) ? `${lineName(s)}: quitado de todo el proyecto.`
+                  if (commonPart(s)) setNotice(isShared(s) ? `${lineName(s)}: quitado de todo el proyecto.`
                     : `${lineName(s)}: quitado de este ambiente. El resto del proyecto conserva ${partIn(s) === "piso" ? "su piso" : "sus paredes"}.`);
                   if (draft.selection.length > 1) focusLine(Math.min(i, draft.selection.length - 2));
                   else showPicker();
@@ -1293,14 +1300,14 @@ export function RoomConfigurator({
             <fieldset disabled={disabled} className="material-edit">
               <legend className="sr-only">{s.sku} · {lineName(s)}</legend>
               {!fixed && s.unit === "m2" && <div className="col-span-full text-sm">
-                <p>{role === "common" && partIn(s) ? "La referencia es la misma en todo el proyecto. El área es la de este ambiente: usa sus medidas o ajústala."
+                <p>{commonPart(s) ? "La referencia es la misma en todo el proyecto. El área es la de este ambiente: usa sus medidas o ajústala."
                   : "Usa las medidas del ambiente o ajusta la cantidad para un revestimiento parcial."}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {(["Piso", "Paredes"] as const).map(surface => {
                     const amount = remainingArea(surface, i);
                     // Una zona particular de esa superficie sigue siendo de este ambiente: solo cambia su área.
                     const kind = surfaceIn(s);
-                    const own = !!role && !!s.target.trim() && !partIn(s) && !!kind && (kind === "piso") === (surface === "Piso");
+                    const own = !!roles && !!s.target.trim() && !partIn(s) && !!kind && (kind === "piso") === (surface === "Piso");
                     return <button key={surface} type="button" disabled={!amount}
                       className="rounded border px-3 py-2 disabled:opacity-50"
                       onClick={() => {
