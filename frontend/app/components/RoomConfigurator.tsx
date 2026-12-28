@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useState, useRef, type ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { categoryOptions, roomSelection } from "../../../backend/src/catalog-taxonomy";
 import { ceilingLabel, ceilingOptions, emptyFinishes, floorTypeOf, floorTypes, normalizeFinishes, projectTypeLabel, roomElements, selectionKey, wallLabel, wallOptions, type RoomElement, type RoomFinishes } from "../../../backend/src/project-scope";
@@ -1029,9 +1029,9 @@ export function RoomConfigurator({
               : !searching);
             const open = expanded === i;
             const editLabel = open ? "Cerrar edición" : "Editar";
-            return <div key={`${s.product_id}:${i}`} className="material-line" data-incomplete={incomplete(s,i) || undefined}
-              role="group" aria-label={`${zone} · ${lineName(s)}`}>
-              <div className="material-line-head">
+            return <Fragment key={`${s.product_id}:${i}`}>
+              <div className="product-card material-card" data-incomplete={incomplete(s,i) || undefined}
+                role="group" aria-label={`${zone} · ${lineName(s)}`}>
                 <SelectedMaterialInfo client={client} line={s} product={product} lookup={lookup}
                   title={lineTitle(s)} quantity={covered(s) ? "Incluido por metraje" : quantityLabel(s)} />
                 <div className="material-line-actions">
@@ -1047,8 +1047,9 @@ export function RoomConfigurator({
                 </div>
               </div>
             <fieldset id={`material-fields-${i}`} hidden={!open} disabled={disabled} className="material-edit">
-              <legend className="sr-only">
-                {s.sku} · {lineName(s)}
+              <legend>
+                <Icon name="edit" size={18} />
+                <span>Editar {zone.toLowerCase()} · {lineName(s)}{s.sku && <span className="sr-only"> · {s.sku}</span>}</span>
               </legend>
               {!fixed && s.unit === "m2" && <div className="col-span-full text-sm">
                 <p>Usa las medidas del ambiente o ajusta la cantidad para un revestimiento parcial.</p>
@@ -1119,7 +1120,7 @@ export function RoomConfigurator({
               >
                 <Icon name="trash" size={18} />Quitar
               </button>
-            </fieldset></div>;
+            </fieldset></Fragment>;
           })}
         </section>}
         <section id="material-picker" tabIndex={-1} className="material-picker" aria-label="Productos para elegir">

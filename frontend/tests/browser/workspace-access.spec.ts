@@ -1452,7 +1452,7 @@ test("rooms keep saving without space on the device and after correcting a rejec
   expect(server.record?.snapshot.finishes).toMatchObject({ ceiling: "sin_intervencion" });
 });
 
-test("chosen materials show the selected finish, zoom the working photo and keep missing photos editable", async ({ page }, info) => {
+test("chosen material cards show large photos, zoom the selected finish and keep missing photos editable", async ({ page }, info) => {
   const batch = "90000000-0000-4000-8000-000000000001";
   const floor = { id: batch + ":1", sku: "P-01", name: "Piso Menorca beige 60 × 60 cm", category: "Piso", finish: "Beige marmolado, ultra brillo",
     images: [{ url: "/samples/missing.svg" }, { url: "/samples/floor.svg" }] };
@@ -1494,11 +1494,30 @@ test("chosen materials show the selected finish, zoom the working photo and keep
   await expect(zoom.locator("img")).toHaveAttribute("src", "/samples/floor.svg");
   await page.keyboard.press("Escape");
   await expect(tile).toBeFocused();
+  const cards = chosen.getByRole("group");
+  const photos = chosen.locator(".product-photo");
+  await expect(photos).toHaveCount(3);
+  for (const [width, columns] of [[1440, 3], [1024, 2], [390, 1], [320, 1]]) {
+    await page.setViewportSize({ width, height: 1800 });
+    await chosen.evaluate(el => el.scrollIntoView({ block: "center" }));
+    const frames = await photos.evaluateAll(items => items.map(item => item.getBoundingClientRect()));
+    expect(frames.filter(frame => frame.top === frames[0].top)).toHaveLength(columns);
+    expect(Math.min(...frames.map(frame => frame.height))).toBeGreaterThanOrEqual(180);
+    const cardWidth = await cards.first().evaluate(el => el.getBoundingClientRect().width);
+    expect(frames[0].width).toBeGreaterThanOrEqual(cardWidth - 2);
+    await chosen.screenshot({ path: info.outputPath(`tarjetas-${width}.png`) });
+    expect(await chosen.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await chosen.getByRole("button", { name: /Piso Menorca.*Editar/ }).click();
+  const tops = await photos.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+  expect(new Set(tops).size).toBe(1);
+  await expect(chosen.getByRole("textbox", { name: "Zona de aplicación" })).toHaveValue("Piso");
   await chosen.getByRole("button", { name: /Iluminación.*Editar/ }).click();
   const quantity = chosen.getByRole("textbox", { name: "Cantidad" });
   await expect(quantity).toHaveValue("6");
   for (const width of [1440, 1024, 390, 320]) {
-    await page.setViewportSize({ width, height: 1500 });
+    await page.setViewportSize({ width, height: 2100 });
     await chosen.evaluate(el => el.scrollIntoView({ block: "center" }));
     await chosen.screenshot({ path: info.outputPath(`materiales-${width}.png`) });
     expect(await chosen.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
