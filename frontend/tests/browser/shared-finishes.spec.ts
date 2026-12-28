@@ -332,11 +332,13 @@ test("a kitchen tile from before the rule stays there, and measures corrected in
   const kitchen = await openRoom(page, "Cocina");
   await expect.poll(() => db.saved[roomId(3)].snapshot.selection[0].quantity, { timeout: 15000 }).toBe("12");
   await expect(kitchen.walls).toContainText("Enchape: Enchape blanco, Mate");
-  await expect(kitchen.walls).toContainText("Las mismas en todo el proyecto.");
+  // Lo común es el estucado: el enchape de la cocina no se anuncia como de todo el proyecto.
+  await expect(kitchen.walls).toContainText("De todo el proyecto: Estucado liso. Lo demás es solo de este ambiente.");
   await expect(kitchen.walls.getByRole("button", { name: "Estucado liso" })).toHaveAttribute("aria-pressed", "true");
   await kitchen.walls.getByRole("button", { name: "Estucado liso" }).click();
   await expect(kitchen.room.getByText("Estucado liso: quitado de todo el proyecto.")).toBeVisible();
   await expect(kitchen.saved).toBeVisible({ timeout: 10000 });
+  await expect(kitchen.walls).toContainText("Solo en este ambiente.");
   expect([1, 2, 3].map(n => db.saved[roomId(n)].snapshot.finishes.wall)).toEqual([null, null, null]);
   expect(db.saved[roomId(1)].snapshot.selection.map(l => [l.target, l.quantity])).toEqual([["Piso", "9"], ["Pared con enchape", "6"]]);
 });

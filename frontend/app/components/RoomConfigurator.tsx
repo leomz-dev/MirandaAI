@@ -883,11 +883,18 @@ export function RoomConfigurator({
     const useProject = choice && <button type="button" disabled={disabled} onClick={() => takeProjectChoice(part, choice)}>Usar {say.the} del proyecto</button>;
     if (choice && empty && !sharing && follows(role, draft, part)) return <span>En el proyecto: {name}. {areaOf(part, measures) > 0
       ? "Aquí la superficie ya tiene otros materiales." : "Faltan las medidas de este ambiente."}</span>;
+    // Un enchape de una sola pared no es del proyecto, aunque el estucado que lo rodea sí lo sea.
+    const own = draft.selection.some(line => {
+      const surface = surfaceIn(line);
+      return !!surface && !partIn(line) && (surface === "piso") === (part === "piso");
+    });
+    const common = [...draft.selection.filter(line => partIn(line) === part).map(line => lineName(line)), part === "paredes" ? wallLabel(wall) : ""].filter(Boolean).join(" y ");
+    const mixed = own && <span>{common ? `De todo el proyecto: ${common}. Lo demás es solo de este ambiente.` : "Solo en este ambiente."}</span>;
     if (role === "common") return !choice || sharing || partKey(draft, part) === choiceKey(choice, part)
-      ? <span>{say.same} en todo el proyecto.</span>
+      ? mixed || <span>{say.same} en todo el proyecto.</span>
       : <span className={base.choice}><span>El resto del proyecto lleva {name}.</span>{useProject}
           <button type="button" disabled={disabled} onClick={() => change({ share: [...(draft.share ?? []), part], finishes: withOrigin(draft.finishes, part, "project") })}>Usar {say.these} en todos</button></span>;
-    if (originOf(draft.finishes, part) === "project") return <span>{say.same} del proyecto. Aquí puedes {say.change}.</span>;
+    if (originOf(draft.finishes, part) === "project") return mixed || <span>{say.same} del proyecto. Aquí puedes {say.change}.</span>;
     return <span className={base.choice}><span>{empty ? `${say.none} del proyecto.` : "Solo en este ambiente."}</span>{useProject}</span>;
   }
   const wallButtons = () => wallOptions.map(option => <button type="button" key={option.id} aria-pressed={wall===option.id} disabled={disabled}
