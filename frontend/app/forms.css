@@ -333,6 +333,14 @@ dialog.form-dialog {
 @media (width < 23rem) {
   .measure-options > div { grid-template-columns: 1fr; }
 }
+.project-type-options.measure-options { margin-bottom: 0; }
+.project-type-options legend { float: none; width: auto; margin-bottom: .375rem; padding: 0; }
+.project-type-options > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.project-type-options button { min-height: 2.875rem; }
+.project-type-options button:disabled { background: var(--color-miranda-canvas); border-color: var(--form-line); }
+@media (width < 23rem) {
+  .project-type-options > div { grid-template-columns: 1.2fr 1fr; }
+}
 
 /* Materiales, fotos y búsquedas */
 .material-area {

@@ -29,7 +29,7 @@ type Values = Pick<Project, Field>;
 const builderFields: Field[] = ["builderId", "builderProjectId", "builderUnitId"];
 function issues(values: Values) {
   // Constructora, proyecto y metraje solo se exigen en Obra gris.
-  // Sin elegir, el tipo es Remodelación: es lo que ya muestra la lista.
+  // El formulario ya selecciona Remodelación por defecto.
   return (Object.keys(fields) as Field[]).filter(key => fields[key][1] && key !== "projectType" && !values[key]?.trim() &&
     (!builderFields.includes(key) || values.projectType === "obra_gris"));
 }
@@ -95,6 +95,34 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
 
   function field(key: Field, wide = false) {
     const [label, message] = fields[key];
+    if (key === "projectType" && creating) {
+      const helpId = id(key) + "-help";
+      return (
+        <fieldset className="measure-options project-type-options col-span-full" aria-describedby={helpId}>
+          <legend className="form-caption">{label} <span aria-hidden className="form-required" /></legend>
+          <input type="hidden" name={key} value={type} />
+          <div>
+            {projectTypes.map(option => {
+              const selected = type === option.id;
+              return (
+                <button key={option.id} type="button" aria-pressed={selected}
+                  disabled={option.id === "obra_gris" && !obraGrisReady}
+                  onClick={() => { if (!selected) choose(key, option.id); }}>
+                  {selected && <Icon name="check" size={16} />}{option.label}
+                </button>
+              );
+            })}
+          </div>
+          <p id={helpId} className="form-help" role="status">
+            {failed ? "No se pudieron cargar las constructoras para Obra gris. Inténtalo más tarde."
+              : !catalog ? "Cargando las constructoras para Obra gris…"
+              : !obraGrisReady ? "Obra gris estará disponible cuando se registren constructoras."
+              : type === "obra_gris" ? "Usa el plano de la constructora y el precio cerrado por metraje."
+              : "Mide cada ambiente para cotizar sus acabados."}
+          </p>
+        </fieldset>
+      );
+    }
     const required = !!message;
     const invalid = errors.includes(key) && (!creating || submitted);
     const attrs = {
@@ -164,10 +192,10 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
         {field("client")}
         {field("city")}
         {typesReady && field("projectType")}
-        {typesReady && type === "obra_gris" && field("builderId")}
+        {typesReady && type === "obra_gris" && field("builderId", creating)}
         {typesReady && type === "obra_gris" && field("builderProjectId")}
         {typesReady && type === "obra_gris" && field("builderUnitId")}
-        {typesReady && (
+        {typesReady && !creating && (
           <p id={id("projectType") + "-help"} className="form-help col-span-full">
             Remodelación se cotiza midiendo cada ambiente; Obra gris es un apartamento de constructora, con su plano y un precio cerrado por metraje.
             {failed ? " No se pudo leer la lista de constructoras; inténtalo de nuevo más tarde." :

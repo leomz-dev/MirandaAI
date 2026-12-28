@@ -587,6 +587,17 @@ test("each room saves ceiling and floor type on its own and leads to the quotati
   expect(roomPosts.at(-1)?.finishes?.ceiling).toBe("estuco");
 });
 
+test("new projects keep Remodelación available when there are no builders", async ({ page }) => {
+  await page.route("**/rest/v1/builders?*", route => route.fulfill({ json: [] }));
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Nuevo proyecto/ }).click();
+  const type = page.getByRole("group", { name: "Tipo de proyecto" });
+  await expect(type.getByRole("status")).toContainText("cuando se registren constructoras");
+  await expect(type.getByRole("button", { name: "Remodelación", pressed: true })).toBeEnabled();
+  await expect(type.getByRole("button", { name: "Obra gris" })).toBeDisabled();
+});
+
 test("project form keeps input and focuses linked errors on narrow screens", async ({ page }, info) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await page.goto("/?view=Proyectos");
@@ -606,6 +617,10 @@ test("project form keeps input and focuses linked errors on narrow screens", asy
   await page.getByRole("button", { name: /Nuevo proyecto/ }).click();
   const dialog = page.getByRole("dialog", { name: "Crear proyecto" });
   const save = dialog.getByRole("button", { name: "Crear proyecto" });
+  const type = dialog.getByRole("group", { name: "Tipo de proyecto" });
+  const remodel = type.getByRole("button", { name: "Remodelación" });
+  const gray = type.getByRole("button", { name: "Obra gris" });
+  await expect(gray).toBeEnabled();
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: info.outputPath("project-mobile.png") });
   await expect(save).toBeInViewport({ ratio: 1 });
@@ -625,11 +640,18 @@ test("project form keeps input and focuses linked errors on narrow screens", asy
   await expect(dialog.getByLabel("Cliente", { exact: true })).toHaveValue("Cliente de prueba");
   await name.fill("Casa del parque");
   await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(0);
-  const type = dialog.getByLabel(/Tipo de proyecto/);
-  await expect(type).toHaveValue("remodelacion");
-  await expect(type.locator("option")).toHaveText(["Remodelación","Obra gris"]);
+  const selectedType = () => dialog.locator("form").evaluate(form => new FormData(form as HTMLFormElement).get("projectType"));
+  await expect(remodel).toHaveAttribute("aria-pressed", "true");
+  await expect(gray).toHaveAttribute("aria-pressed", "false");
+  expect(await selectedType()).toBe("remodelacion");
   await expect(dialog.getByLabel(/^Constructora/)).toHaveCount(0);
-  await type.selectOption("obra_gris");
+  await remodel.focus();
+  await page.keyboard.press("Tab");
+  await expect(gray).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(remodel).toHaveAttribute("aria-pressed", "false");
+  await expect(gray).toHaveAttribute("aria-pressed", "true");
+  expect(await selectedType()).toBe("obra_gris");
   const builder = dialog.getByLabel(/^Constructora/);
   const builderProject = dialog.getByLabel(/Proyecto de la constructora/);
   const unit = dialog.getByLabel(/^Metraje/);
@@ -655,6 +677,8 @@ test("project form keeps input and focuses linked errors on narrow screens", asy
   await expect(unit).toHaveValue("");
   await expect(unit.locator("option:not([disabled])")).toHaveText(["52 m²", "56,5 m² · sin plano"]);
   await unit.selectOption({ label: "52 m²" });
+  await gray.click();
+  await expect(unit.locator("option:checked")).toHaveText("52 m²");
   const plan = dialog.getByRole("img", { name: "Plano Torre Norte · 52 m²" });
   await plan.scrollIntoViewIfNeeded();
   await expect(plan).toBeVisible();
@@ -664,10 +688,21 @@ test("project form keeps input and focuses linked errors on narrow screens", asy
     await page.setViewportSize({ width, height });
     expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     expect(await dialog.locator(".form-body").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const [left, right] = await type.getByRole("button").evaluateAll(buttons =>
+      buttons.map(button => button.getBoundingClientRect()));
+    expect(left.top).toBe(right.top);
+    expect(left.right + 8).toBeLessThanOrEqual(right.left);
+    expect(Math.min(left.height, right.height)).toBeGreaterThanOrEqual(44);
     await save.scrollIntoViewIfNeeded();
     await expect(save).toBeInViewport({ ratio: 1 });
   }
-  await page.screenshot({ path: info.outputPath("project-desktop.png") });
+  await dialog.locator(".form-body").evaluate(el => el.scrollTo(0, 0));
+  await dialog.screenshot({ path: info.outputPath("project-desktop.png") });
+  await remodel.click();
+  await expect(builder).toHaveCount(0);
+  await expect(plan).toHaveCount(0);
+  expect(await selectedType()).toBe("remodelacion");
+  await dialog.screenshot({ path: info.outputPath("project-remodel.png") });
 });
 
 test("room measurements and independent tax and discount validation work on mobile", async ({ page }, info) => {
