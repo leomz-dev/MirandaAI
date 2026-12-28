@@ -70,12 +70,16 @@ export function ReferenceEditor({ id, client, onClose, onSaved, onDeleted }: {
         setSaved(reference);
         setDraft(reference);
       }
-      form.focus("name");
     }, (e) => { if (active) setLoadError(errorText(e, "No se pudo abrir la ficha.")); });
     return () => { active = false; };
-    // El formulario cambia en cada dibujo; solo importa qué ficha se abre.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, id, attempt]);
+
+  useEffect(() => {
+    // Con los campos ya activos: uno desactivado no recibe el cursor.
+    if (!loading) form.focus("name");
+    // El formulario cambia en cada dibujo; solo importa cuándo termina de cargar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
 
   const preview = photo?.url;
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);

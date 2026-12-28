@@ -246,3 +246,18 @@ test("an advisor cannot create, delete or see archived references", async ({ pag
   for (const name of ["Nueva referencia", "Ver eliminadas", "Revisar y editar", "Editar ficha y precios"])
     await expect(page.getByRole("button", { name })).toHaveCount(0);
 });
+
+test("a new reference is ready to type its name even when its fields are enabled late", async ({ page }) => {
+  const { dialog, input } = await openCatalog(page);
+  // En un equipo lento el siguiente cuadro puede llegar antes de que se activen los campos.
+  await page.evaluate(() => {
+    const next = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = draw => {
+      if (document.querySelector("dialog[open] fieldset:disabled #catalog-name")) { draw(performance.now()); return 0; }
+      return next(draw);
+    };
+  });
+  await page.getByRole("button", { name: "Nueva referencia" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(input("Nombre")).toBeFocused();
+});
