@@ -37,6 +37,8 @@ Revisa las migraciones en `backend/supabase/migrations` antes de aplicarlas en u
 
 ### Catálogo privado
 
+Un administrador crea, elimina y recupera referencias en Catálogo › Revisar y editar. Eliminar no borra: la referencia deja de ofrecerse, y los ambientes que ya la tienen la conservan y se cotizan igual.
+
 La importación de imágenes utiliza archivos locales que se excluyen del repositorio. El descargador toma la lista de imágenes de `backend/.env.image-downloads.json` y genera un manifiesto dentro de `backend/.image-import/`. Para subirlas, prepara el inventario `catalog-image-inventory.json` en esa misma carpeta y verifica las coincidencias antes de publicar las fichas.
 
 ## Acceso por rol

@@ -191,7 +191,9 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
       const stagingByKey = new Map<string, { sku: string; name: string }>();
       if (stagingIds.length) {
         // Legacy staging references remain supported during migration, never as tariff authority.
-        const stagingRows = await api('/rest/v1/catalog_import_staging?select=batch_id,source_row,product_data&limit=1000');
+        // Solo las elegidas: el catálogo crece y una respuesta trae como mucho 1000 filas. Incluye las eliminadas que el ambiente ya tenía.
+        const [batches, sourceRows] = [0, 1].map((part) => [...new Set(stagingIds.map((id: string) => id.split(':')[part]))].join(','));
+        const stagingRows = await api(`/rest/v1/catalog_import_staging?batch_id=in.(${batches})&source_row=in.(${sourceRows})&select=batch_id,source_row,product_data`);
         for (const p of stagingRows) {
           stagingByKey.set(`${p.batch_id}:${p.source_row}`, {
             sku: p.product_data.ID_Producto,

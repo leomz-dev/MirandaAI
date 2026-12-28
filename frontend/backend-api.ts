@@ -8,6 +8,7 @@ export { privateDraftService } from '../backend/src/private-drafts';
 export { quotationService } from '../backend/src/quotations';
 export { teamWorkspaceService } from '../backend/src/team-workspace';
 export { adminService } from '../backend/src/admin';
+export { catalogReferenceService } from '../backend/src/catalog-references';
 export { rateLimitService } from '../backend/src/rate-limit';
 export { renderQueueService } from '../backend/src/render-queue';
 export { roomRenderService, roomRenderSettings } from '../backend/src/room-renders';

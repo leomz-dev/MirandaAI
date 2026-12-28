@@ -7,14 +7,19 @@ import {
   CatalogEditor,
   type EditableProduct,
 } from "../components/CatalogEditor";
+import { ReferenceEditor } from "../components/ReferenceEditor";
 import { SearchField } from "../components/FormUI";
+import { Icon } from "../components/Icon";
 import { Button } from "../components/Button";
 import { ProductCard } from "../components/ProductCard";
 import { RateList } from "../components/RateList";
-import { ratesOf, type Rate } from "../lib/rates";
+import { ratesOf, toRates, type Rate } from "../lib/rates";
+import type { CatalogReference } from "../lib/catalog-reference";
 import { Dialog } from "../components/Dialog";
 type Product = EditableProduct & {
   description: string;
+  /** Creada en la aplicación: su ficha es de todo el equipo. */
+  created?: boolean;
   review_required?: boolean;
   rates?: Rate[];
   images?: { url: string | null; ambiguous: boolean }[];
@@ -29,6 +34,16 @@ type PublicationCandidate = {
   approved_image_count: number;
   draft: { name: string; category: string; prices: { city: string; unit: string; amount_cop: string }[] };
 };
+/** Una referencia recién guardada, como la entrega el catálogo. */
+function productOf({ id, details, prices, images, archived }: CatalogReference): Product {
+  const { spaces: _, ...card } = details;
+  const rates = toRates(prices);
+  return {
+    ...card, id, created: true, images: images.map((image) => ({ ...image, ambiguous: false })),
+    description: [card.material, card.finish, card.dimensions].filter(Boolean).join(" · "),
+    ...(rates.length ? { rates, unit: rates[0].unit } : {}), ...(archived ? { archived } : {}),
+  } as Product;
+}
 const defaults = {
   query: "",
   category: "",
@@ -47,6 +62,11 @@ export function CatalogPage({
   userId: string;
 }) {
   const [editing, setEditing] = useState<Product | null>(null);
+  const [creating, setCreating] = useState(false);
+  /** Lista de eliminadas, desde donde se recuperan. */
+  const [archived, setArchived] = useState(false);
+  /** Hasta cuándo pedir el catálogo sin la copia en memoria del servidor: acaba de cambiar. */
+  const freshUntil = useRef(0);
   const [detail, setDetail] = useState<Product | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [mode, setMode] = useState<"browse" | "manage">("browse");
@@ -93,7 +113,7 @@ export function CatalogPage({
     } catch {}
     const timer = setTimeout(() => void search(0), 200);
     return () => clearTimeout(timer);
-  }, [ready, filters]);
+  }, [ready, filters, archived]);
   useEffect(() => {
     if (mode === "manage" && isAdmin) void loadCandidates(0);
   }, [mode, isAdmin]);
@@ -134,6 +154,8 @@ export function CatalogPage({
         offset: String(offset),
       });
       params.delete("query");
+      if (archived) params.set("archived", "only");
+      if (Date.now() < freshUntil.current) params.set("fresh", "1");
       const result = await integrationRequest<{
         mode?: "published" | "staging_review";
         items: Product[];
@@ -150,7 +172,9 @@ export function CatalogPage({
       setMessage(
         result.items.length
           ? ""
-          : "No encontramos referencias con estos filtros.",
+          : archived && !Object.entries(filters).some(([key, value]) => key !== "sort" && value)
+            ? "No hay referencias eliminadas."
+            : "No encontramos referencias con estos filtros.",
       );
     } catch (e) {
       if (seq === sequence.current) {
@@ -161,6 +185,54 @@ export function CatalogPage({
       if (seq === sequence.current) setBusy(false);
     }
   }
+  const changed = () => { freshUntil.current = Date.now() + 40000; };
+  const named = (product: { sku: string; name: string }) => `${product.name.trim()} (${product.sku.trim()})`;
+  function remove(product: Product) {
+    setItems((old) => old.filter((p) => p.id !== product.id));
+    setTotal((n) => (n === null ? n : Math.max(0, n - 1)));
+  }
+  function onReference(reference: CatalogReference) {
+    changed();
+    const product = productOf(reference);
+    const known = items.some((p) => p.id === product.id);
+    setItems((old) => known ? old.map((p) => (p.id === product.id ? product : p)) : [product, ...old]);
+    if (!known) setTotal((n) => (n === null ? n : n + 1));
+    setFacets((old) => {
+      const add = (key: string, value?: string) => [...new Set([...(old[key] ?? []), ...(value ? [value] : [])])].sort((a, b) => a.localeCompare(b, "es"));
+      return { ...old, category: categoryOptions(add("category", product.category)), material: add("material", product.material), finish: add("finish", product.finish) };
+    });
+    setFailed(false);
+    setMessage(`${named(product)} ${editing ? "se guardó" : "ya está en el catálogo"} para todo el equipo.${
+      reference.prices.length ? "" : " Le falta un precio para poder cotizarla."}`);
+    setEditing(null);
+    setCreating(false);
+  }
+  function onDeleted(product: Product) {
+    changed();
+    remove(product);
+    setEditing(null);
+    setFailed(false);
+    setMessage(`${named(product)} ya no aparece en el catálogo. Puedes recuperarla en «Eliminadas».`);
+  }
+  async function restore(product: Product) {
+    setBusy(true);
+    try {
+      await integrationRequest(client, "admin/catalog/references/archive", { id: product.id, archived: false });
+      changed();
+      remove(product);
+      setFailed(false);
+      setMessage(`${named(product)} volvió al catálogo.`);
+    } catch (e) {
+      setMessage(outcomeText(e, "No se pudo confirmar. Vuelve a pulsar «Recuperar»."));
+    } finally { setBusy(false); }
+  }
+  function show(next: boolean) {
+    setItems([]);
+    setTotal(null);
+    setMessage("");
+    setArchived(next);
+  }
+  const managing = isAdmin && mode === "manage" && catalogMode === "staging_review";
   const patch = (key: keyof typeof defaults, value: string) =>
     setFilters((f) => ({ ...f, [key]: value }));
   const detailRates = detail ? ratesOf(detail) : [];
@@ -181,7 +253,7 @@ export function CatalogPage({
         >
           <button
             aria-pressed={mode === "browse"}
-            onClick={() => setMode("browse")}
+            onClick={() => { setMode("browse"); if (archived) show(false); }}
             className={`rounded-md px-4 text-sm ${mode === "browse" ? "bg-slate-900 text-white" : "text-slate-700"}`}
           >
             Explorar
@@ -197,13 +269,26 @@ export function CatalogPage({
       </div>
       <p className="mt-6 rounded-lg bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
         {mode === "manage"
-          ? catalogMode === "published"
+          ? archived
+            ? "Estas referencias ya no se ofrecen. Los ambientes que las tenían las conservan y se cotizan igual."
+            : catalogMode === "published"
             ? "Lo que edites se guarda solo y es privado: no cambia el catálogo ni las cotizaciones hasta publicarse."
             : "Aquí se ponen los precios a todo costo y sus vigencias. Al guardar una referencia, las cotizaciones de todo el equipo usan esos precios."
           : catalogMode === "published"
             ? "Catálogo oficial publicado. Los precios vigentes dependen de la ciudad y la fecha prevista de ejecución del proyecto."
             : "Catálogo en revisión. El precio de cada referencia depende de la ciudad y la fecha de ejecución. Los precios de prueba no tienen validez comercial."}
       </p>
+      {managing && <div className="mt-4 flex flex-wrap items-center gap-2">
+        {archived ? <>
+          <h2 className="mr-auto text-xl font-bold">Referencias eliminadas</h2>
+          <Button onClick={() => show(false)}>Volver al catálogo</Button>
+        </> : <>
+          <Button variant="primary" onClick={() => { if (!failed) setMessage(""); setCreating(true); }}>
+            <Icon name="plus" size={18} /> Nueva referencia
+          </Button>
+          <Button onClick={() => show(true)}>Ver eliminadas</Button>
+        </>}
+      </div>}
       {mode === "manage" && isAdmin && (catalogMode === "published" || candidates.length > 0) && (
         <section className="surface mt-5 p-5" aria-label="Publicación administrativa">
           <h2 className="text-lg font-semibold">Pendientes de publicación</h2>
@@ -329,8 +414,10 @@ export function CatalogPage({
             product={p}
             catalogMode={catalogMode}
             onPreview={() => setDetail(p)}
-            action={isAdmin && mode === "manage" ? "Editar ficha y precios" : "Ver ficha e imágenes"}
+            disabled={archived && busy}
+            action={archived ? "Recuperar" : isAdmin && mode === "manage" ? "Editar ficha y precios" : "Ver ficha e imágenes"}
             onAction={() => {
+              if (archived) return void restore(p);
               if (!isAdmin || mode !== "manage") return setDetail(p);
               // El aviso de la referencia anterior no habla de esta.
               if (!failed) setMessage("");
@@ -403,7 +490,17 @@ export function CatalogPage({
           </p>
         </Dialog>
       )}
-      {isAdmin && editing && (
+      {isAdmin && (creating || editing?.created) && (
+        <ReferenceEditor
+          key={editing?.id ?? "new"}
+          id={editing?.id}
+          client={client}
+          onClose={() => { setCreating(false); setEditing(null); }}
+          onSaved={onReference}
+          onDeleted={() => editing && onDeleted(editing)}
+        />
+      )}
+      {isAdmin && editing && !editing.created && (
         <CatalogEditor
           key={editing.id}
           product={editing}
@@ -414,6 +511,7 @@ export function CatalogPage({
             setEditing(null);
             if (note) setMessage(note);
           }}
+          onDeleted={() => onDeleted(editing)}
           onPrices={(rates) => setItems((old) => old.map((p) =>
             p.id === editing.id ? { ...p, rates, unit: rates[0]?.unit, prices: [], prices_base: [] } : p))}
           onSaved={(saved, note) => {

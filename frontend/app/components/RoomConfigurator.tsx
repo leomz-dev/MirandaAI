@@ -39,6 +39,8 @@ type Draft = {
 };
 type Product = ProductCardData & {
   id: string;
+  /** Eliminada del catálogo: solo la conserva quien ya la eligió. */
+  archived?: boolean;
   unit?: "unit" | "m2" | "ml";
 };
 const validQuantity = (s: Selection) =>
@@ -782,6 +784,7 @@ export function RoomConfigurator({
     const page = await integrationRequest<{mode?:"published"|"staging_review"; items:Product[];next_offset:number|null}>(
       client, "catalog/products?" + new URLSearchParams({
         view: "room",
+        archived: "include",
         ...(published ? { source: "published" } : { space: visit.space }),
         offset: String(offset),
       }));
@@ -802,7 +805,8 @@ export function RoomConfigurator({
         if(sequence!==requestNumber.current) return;
         if (page.mode === "staging_review") setHasReviewCatalog(true);
         if (page.mode) setCatalogMode(page.mode);
-        setItems(old => [...old, ...page.options]);
+        // Una eliminada solo sirve para lo que ya estaba elegido: no se ofrece.
+        setItems(old => [...old, ...page.options.filter(product => !product.archived)]);
         offset=page.next;
       } while(offset!==null);
     } catch(e) {

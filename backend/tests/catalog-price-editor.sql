@@ -1,8 +1,8 @@
 begin;
--- La importación vive fuera de las migraciones; aquí basta con su identidad.
-create table if not exists public.catalog_import_staging (batch_id uuid not null, source_row integer not null, product_data jsonb);
-grant select on public.catalog_import_staging to service_role;
-insert into public.catalog_import_staging(batch_id,source_row) values('86000000-0000-4000-8000-000000000001',5);
+insert into public.catalog_import_staging(batch_id,sheet,source_row,source_file,source_sha256,product_data)
+  select '86000000-0000-4000-8000-000000000001','02_PRODUCTOS',5,'catalogo.xlsx',repeat('a',64), jsonb_object_agg(k,'')
+  from unnest(array['ID_Producto','Nombre_Comercial','Espacio_Principal','Categoria','Material','Acabado_Color','Medidas_cm','Unidad_Venta',
+    'Tipo_Elemento_IA','Accion_IA','Descripcion_Visual_IA','Archivo_Foto','Archivo_Textura']) k;
 insert into public.user_roles(user_id,role) values('00000000-0000-4000-8000-000000000001','administrador')
   on conflict (user_id) do update set role = excluded.role;
 insert into public.catalog_reference_prices(batch_id,source_row,city,unit,amount_minor,valid_from,valid_until,status,is_test) values

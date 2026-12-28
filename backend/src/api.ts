@@ -51,6 +51,13 @@ export type ApiDependencies = {
     quotations: (actor: string, offset: number) => Promise<unknown>;
     quotation: (actor: string, id: string) => Promise<unknown>;
   };
+  references?: {
+    form: () => Promise<unknown>;
+    get: (actor: string, id: unknown) => Promise<unknown>;
+    save: (actor: string, input: unknown) => Promise<unknown>;
+    setArchived: (actor: string, id: unknown, archived: unknown) => Promise<unknown>;
+    upload: (actor: string, input: unknown) => Promise<unknown>;
+  };
   admin?: {
     inviteUser: (actor: string, input: {email: string; role: string; delivery: string; resend?: string}) => Promise<unknown>;
     listUsers: (actor: string) => Promise<unknown>;
@@ -339,6 +346,30 @@ export async function handleApi(
       }
     }
 
+    if (name.startsWith('admin/catalog/references')) {
+      const service = deps.references;
+      if (!service) throw new ApiError(503, 'ADMIN_NOT_CONFIGURED');
+      const action = `${request.method} ${path.slice(3).join('/')}`.trim();
+      try {
+        if (action === 'GET') {
+          const id = search.get('id');
+          return reply(await (id === null ? service.form() : service.get(user.id, id)), 200, requestId);
+        }
+        if (['POST', 'POST archive', 'POST photo'].includes(action)) {
+          const input = await readBody(request);
+          return reply(await (action === 'POST' ? service.save(user.id, input)
+            : action === 'POST photo' ? service.upload(user.id, input)
+            : service.setArchived(user.id, input?.id, input?.archived)), 200, requestId);
+        }
+      } catch (e) {
+        const error = e as { status?: number; code?: string };
+        if (!(e instanceof ApiError) && error.status && [400, 403, 404, 409, 503].includes(error.status)) {
+          throw new ApiError(error.status, error.code ?? 'ADMIN_BACKEND_UNAVAILABLE');
+        }
+        throw e;
+      }
+    }
+
     if (request.method === 'GET' && name === 'admin/catalog/candidates') {
       if (!deps.admin) throw new ApiError(503, 'ADMIN_NOT_CONFIGURED');
       const offset = Number(search.get('offset') ?? 0);
@@ -481,6 +512,14 @@ export async function handleApi(
         ['category', 'space', 'material', 'finish', 'review', 'sort'].map((key) => [key, search.get(key) ?? '']),
       );
       if (Object.values(filters).some((v) => v.length > 120)) throw new ApiError(400, 'INVALID_SEARCH');
+      const archived = search.get('archived');
+      if (archived !== null) {
+        if (!['include', 'only'].includes(archived)) throw new ApiError(400, 'INVALID_SEARCH');
+        if (archived === 'only' && !permissions.canEditCatalog) throw new ApiError(403, 'ADMIN_REQUIRED');
+        filters.archived = archived;
+      }
+      // Quien acaba de crear o eliminar una referencia consulta sin la copia en memoria de este servidor.
+      if (permissions.canEditCatalog && search.get('fresh') === '1') filters.fresh = '1';
 
       try {
         if (deps.catalogSearch) {

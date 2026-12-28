@@ -9,6 +9,7 @@ import {
   privateDraftService,
   quotationService,
   adminService,
+  catalogReferenceService,
   teamWorkspaceService,
   rateLimitService,
   renderQueueService,
@@ -60,6 +61,22 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
     ...adminBase,
     publishReferencePrices: async (...input: Parameters<typeof adminBase.publishReferencePrices>) => {
       const saved = await adminBase.publishReferencePrices(...input);
+      refreshCatalogIndex();
+      return saved;
+    },
+  };
+
+  const referencesBase = cfg.catalogMode === 'staging_review' && hasSecret
+    ? catalogReferenceService(cfg.url, cfg.secretKey, cfg.allowedOrigin) : undefined;
+  const references = referencesBase && {
+    ...referencesBase,
+    save: async (...input: Parameters<typeof referencesBase.save>) => {
+      const saved = await referencesBase.save(...input);
+      refreshCatalogIndex();
+      return saved;
+    },
+    setArchived: async (...input: Parameters<typeof referencesBase.setArchived>) => {
+      const saved = await referencesBase.setArchived(...input);
       refreshCatalogIndex();
       return saved;
     },
@@ -131,6 +148,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
           }
         : undefined,
       admin,
+      references,
       workspace: hasSecret ? teamWorkspaceService(cfg.url, cfg.secretKey, cfg.allowedOrigin, {
         rooms: !!rooms, quotations: !!quotations,
       }) : undefined,

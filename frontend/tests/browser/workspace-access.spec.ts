@@ -1326,6 +1326,34 @@ test("changing a finish replaces it, models group their finishes and one product
   await expect(summary.getByRole("listitem")).toHaveText([/Paredes · Piedra clara/, /Mueble alto, Cartagena/]);
 });
 
+test("a room keeps a reference deleted from the catalog and nobody else is offered it", async ({ page }) => {
+  const id = (row: number) => `90000000-0000-4000-8000-000000000001:${row}`;
+  const item = (row: number, name: string, more = {}) => ({ id: id(row), sku: `REF-${row}`, name, category: "Piso", material: "Porcelanato", finish: "",
+    images: [], prices: [], unit: "m2", rates: [{ city: first.project.city, unit: "m2", amount_cop: "90000", valid_from: "2027-01-01", valid_until: "2027-12-31", test: true }], ...more });
+  await page.route("**/rest/v1/project_visits*", route => route.fulfill({ json: [{ ...first.visit, space: "Sala" }] }));
+  await page.route("**/api/v1/catalog/products?*", route => {
+    // El servidor solo entrega las eliminadas a quien las pide.
+    const include = new URL(route.request().url()).searchParams.get("archived") === "include";
+    return route.fulfill({ json: { mode: "staging_review", next_offset: null, total: 2,
+      items: [item(22, "Roble natural"), ...(include ? [item(21, "Piedra retirada", { archived: true })] : [])] } });
+  });
+  await page.route("**/api/v1/rooms/*/configuration", route => route.request().method() === "GET" ? route.fulfill({ json: { photo_url: null,
+    record: { revision: 1, source_revision: 1, snapshot: { photo_key: null, selection: [
+      { product_id: id(21), sku: "REF-21", name: "Piedra retirada", category: "Piso", target: "Piso", unit: "m2", quantity: "6" }] } } } }) : route.fallback());
+  await page.goto("/?view=Proyectos");
+  await login(page, first);
+  await page.getByRole("button", { name: /Casa del río/ }).click();
+  await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+  const room = page.getByRole("region", { name: "Acabados de Sala" });
+  // Sigue elegida y con su precio: 6 m² × 90.000.
+  await expect(room.getByRole("region", { name: "Resumen de Sala" }).getByRole("listitem")).toHaveText([/Piso · Piedra retirada · 6 m².*540\.000/]);
+  await room.getByRole("button", { name: "Cambiar piso" }).click();
+  const picker = room.locator("#material-picker");
+  await picker.getByRole("button", { name: /^Porcelanato/ }).click();
+  await expect(picker.getByRole("article")).toHaveCount(1);
+  await expect(picker.getByRole("article")).toContainText("Roble natural");
+});
+
 test("a room changed on another device offers both versions and the chosen render reaches the presentation", async ({ page }) => {
   const room = first.visit.id;
   const render = (n: number) => `95000000-0000-4000-8000-00000000000${n}`;

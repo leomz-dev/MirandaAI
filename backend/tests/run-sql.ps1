@@ -45,6 +45,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'admin catalog tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'catalog-price-editor.sql')
   if ($LASTEXITCODE -ne 0) { throw 'catalog price editor tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'catalog-references.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'catalog reference tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'rate-limits.sql')
   if ($LASTEXITCODE -ne 0) { throw 'rate limit tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'render-queue.sql')

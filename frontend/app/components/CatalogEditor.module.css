@@ -129,6 +129,31 @@
   color: #782612;
   font-size: .875rem;
 }
+.photoColumn { display: grid; grid-template-rows: minmax(9rem, 1fr) auto; align-content: start; gap: .625rem; }
+.photoColumn :global(.form-upload) { padding: .75rem .875rem; }
+.link { min-height: 44px; justify-self: start; font-size: .8125rem; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
+.spaces { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; }
+.spaces legend { margin-bottom: .375rem; font-size: .875rem; font-weight: 600; }
+.spaces label {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 44px;
+  padding: 0 .875rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  font-size: .875rem;
+  cursor: pointer;
+}
+.spaces label:has(:checked) { border-color: var(--brand-navy); background: #fff7e3; font-weight: 650; }
+.spaces label:has(:focus-visible) { outline: 2px solid var(--brand-navy); outline-offset: 2px; }
+.spaces input { width: 1.125rem; height: 1.125rem; accent-color: var(--brand-navy); }
+.delete { padding: 1rem var(--gutter); border-top: 1px solid var(--line); font-size: .875rem; }
+.delete > button { display: inline-flex; align-items: center; gap: .5rem; min-height: 44px; color: var(--error); font-weight: 650; }
+.delete > button:hover:enabled { text-decoration: underline; text-underline-offset: .2em; }
+.delete p { margin-top: .25rem; color: var(--muted); }
+.delete div > div { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.danger { color: var(--error); border-color: currentColor; }
 .alert ul { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .25rem; }
 .alert li button { text-align: left; text-decoration: underline; text-underline-offset: .2em; }
 @media (min-width: 63rem) {
@@ -162,6 +187,7 @@
   .details { grid-template-columns: minmax(0, 1fr); padding-block: 1.125rem; }
   .photo { height: 8rem; }
   .photo[data-empty] { display: none; }
+  .photoColumn { grid-template-rows: auto; }
   .priceHeading { align-items: stretch; flex-direction: column; gap: .75rem; }
   .prices { padding-block: 1rem; }
   .rate .money input { padding-left: 1.6rem; }

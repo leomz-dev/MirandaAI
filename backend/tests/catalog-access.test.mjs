@@ -50,12 +50,18 @@ for (const [method, route, body, expectedArgs] of [
   ['POST', 'admin/catalog/publish', publication, [actor, actor, product, 1]],
   ['GET', 'admin/catalog/prices?id=' + reference, undefined, [actor, reference]],
   ['POST', 'admin/catalog/prices', priceChange, [actor, reference, 'v1', []]],
+  ['GET', 'admin/catalog/references', undefined, []],
+  ['GET', 'admin/catalog/references?id=' + reference, undefined, [actor, reference]],
+  ['POST', 'admin/catalog/references', { request_id: product }, [actor, { request_id: product }]],
+  ['POST', 'admin/catalog/references/archive', { id: reference, archived: true }, [actor, reference, true]],
+  ['POST', 'admin/catalog/references/photo', { mime_type: 'image/png' }, [actor, { mime_type: 'image/png' }]],
 ]) {
   test(method + ' ' + route + ' requires an administrator before invoking catalog services', async t => {
     const invoke = t.mock.fn(async () => ({ status: 'ok' }));
     const services = {
       catalogSave: invoke,
       privateDrafts: { get: invoke, save: invoke },
+      references: { form: invoke, get: invoke, save: invoke, setArchived: invoke, upload: invoke },
       admin: { listCatalogDrafts: invoke, publishCatalogDraft: invoke, referencePrices: invoke, publishReferencePrices: invoke },
     };
 
@@ -88,6 +94,22 @@ for (const [role, expectedOwner] of [['asesor', null], ['administrador', actor]]
     assert.equal(catalogPreview.mock.calls[1].arguments[2], null);
   });
 }
+
+test('only an administrator lists archived references, and rooms can still read theirs', async t => {
+  const catalogPreview = t.mock.fn(async () => ({ items: [] }));
+  const filters = async (role, query) => {
+    const res = await request(role, 'GET', 'catalog/products?' + query, undefined, { catalogPreview });
+    return res.status === 200 ? catalogPreview.mock.calls.at(-1).arguments[3] : res.status;
+  };
+  assert.equal(await filters('asesor', 'archived=only'), 403);
+  assert.equal(await filters('administrador', 'archived=todo'), 400);
+  assert.equal((await filters('administrador', 'archived=only')).archived, 'only');
+  assert.equal((await filters('asesor', 'view=room&archived=include')).archived, 'include');
+  // Sin pedirlo no aparecen, y un asesor no puede saltarse la copia en memoria.
+  assert.equal('archived' in await filters('asesor', 'fresh=1'), false);
+  assert.equal('fresh' in await filters('asesor', 'fresh=1'), false);
+  assert.equal((await filters('administrador', 'fresh=1')).fresh, '1');
+});
 
 test('advisors can read and save image plans for their own visits', async t => {
   const get = t.mock.fn(async () => ({ record: null }));

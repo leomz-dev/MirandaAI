@@ -62,9 +62,10 @@ const products = new Map<string, { at: number; item: Promise<CatalogItem | null 
 export function productFor(client: SupabaseClient, line: Pick<Selection, "product_id" | "sku">) {
   const key = line.product_id;
   if (Date.now() - (products.get(key)?.at ?? 0) > PHOTO_MS) {
+    // También las eliminadas: el ambiente que ya la tenía la sigue mostrando.
     // Sin `source: "published"`: esa lista solo trae tarifas, sin fotos y sin buscar por código.
     products.set(key, { at: Date.now(), item: integrationRequest<{ items: CatalogItem[] }>(client,
-      "catalog/products?" + new URLSearchParams({ q: line.sku, view: "room" }))
+      "catalog/products?" + new URLSearchParams({ q: line.sku, view: "room", archived: "include" }))
       .then(page => {
         // Hay códigos repetidos en el catálogo: por código solo vale si identifica un único producto.
         const same = page.items.filter(p => p.sku === line.sku);
