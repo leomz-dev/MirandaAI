@@ -96,6 +96,21 @@
 .rate .money input { padding-left: 1.75rem; font-variant-numeric: tabular-nums; font-weight: 650; }
 .remove { color: var(--muted); margin-top: 1.625rem; }
 .remove:hover, .remove[aria-expanded="true"] { color: var(--error); background: #ffe9e4; }
+.test {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 .5rem;
+  color: var(--color-amber-900);
+  font-size: .8125rem;
+}
+.test button, .current button { min-height: 44px; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
+.note { grid-column: 1 / -1; }
+.empty { margin-top: 1rem; color: var(--muted); font-size: .875rem; }
+.current { margin-top: 1rem; padding: 1rem 1rem .25rem; border: 1px solid var(--line); border-radius: .625rem; background: white; }
+.current h4 { font-size: .875rem; font-weight: 700; }
+.current button { font-size: .8125rem; }
 .confirm {
   grid-column: 1 / -1;
   gap: .5rem;

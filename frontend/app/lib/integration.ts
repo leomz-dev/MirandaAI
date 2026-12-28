@@ -56,6 +56,8 @@ export const integrationMessages: Record<string,string> = {
  INVALID_ROOM_PHOTO:'La foto debe ser JPG o PNG, hasta 12 MB, y corresponder a este ambiente.',
  ROOM_REVISION_CONFLICT:'Este ambiente se cambió desde otra pestaña o dispositivo. Compara las dos versiones antes de seguir.',
  INVALID_CATALOG_EDIT:'Revisa la ficha y las tarifas: importe en pesos enteros, ciudad, fechas válidas y vigencias sin solaparse para la misma ciudad.',
+ CATALOG_PRICES_CONFLICT:'Otra persona cambió estos precios mientras los editabas. Revisa los de abajo y vuelve a guardar.',
+ REFERENCE_NOT_FOUND:'Esta referencia ya no está en el catálogo. Vuelve a buscarla.',
  CATALOG_REVISION_CONFLICT:'Esta ficha se cambió en otra pestaña. Tus cambios se conservan: consulta la ficha de nuevo antes de guardarla.',
  CATALOG_NOT_APPROVED:'Todavía no hay productos publicados en el catálogo.',
  PRICES_NOT_APPROVED:'No hay tarifas aprobadas para consultar. No se usarán valores estimados.',

@@ -1,5 +1,8 @@
 import { uuid } from './domain.ts';
 import { isAllowedSupabaseOrigin } from './config.ts';
+import { publishablePrices, type CatalogPriceDraft } from './catalog-editor.ts';
+
+export type ReferencePrices = { version: string; prices: CatalogPriceDraft[] };
 
 export class AdminError extends Error {
   status: number;
@@ -30,8 +33,34 @@ export function adminService(origin: string, secret: string, allowedOrigin?: str
     if (result.status !== 'ok' || !Array.isArray(result.users)) throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
     return result.users;
   }
+  /** Una referencia en revisión se identifica por su lote y su fila importada. */
+  async function referencePriceCall(action: string, actor: string, id: string, extra: object = {}): Promise<ReferencePrices> {
+    const [, batch, row] = /^([0-9a-f-]{36}):([1-9]\d{0,3})$/i.exec(typeof id === 'string' ? id : '') ?? [];
+    if (!uuid(actor) || !uuid(batch)) throw new AdminError(400, 'INVALID_CATALOG_EDIT');
+    const response = await fetch(`${origin}/rest/v1/rpc/${action}_catalog_reference_prices`, {
+      method: 'POST',
+      headers: { apikey: secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_actor_id: actor, p_batch_id: batch, p_source_row: Number(row), ...extra }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+    const { status, version, prices } = await response.json();
+    if (status === 'ok') return { version, prices };
+    if (status === 'forbidden') throw new AdminError(403, 'ADMIN_REQUIRED');
+    if (status === 'not_found') throw new AdminError(404, 'REFERENCE_NOT_FOUND');
+    if (status === 'version_conflict') throw new AdminError(409, 'CATALOG_PRICES_CONFLICT');
+    if (['price_overlap', 'invalid_price'].includes(status)) throw new AdminError(400, 'INVALID_CATALOG_EDIT');
+    throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+  }
   return {
     listUsers,
+    referencePrices: (actor: string, id: string) => referencePriceCall('get', actor, id),
+    /** Desde aquí los usa la cotización. `version` son las tarifas que tenía delante quien las cambió. */
+    async publishReferencePrices(actor: string, id: string, version: unknown, prices: unknown) {
+      if (typeof version !== 'string' || !publishablePrices(prices)) throw new AdminError(400, 'INVALID_CATALOG_EDIT');
+      return referencePriceCall('publish', actor, id, { p_expected_version: version, p_prices: prices });
+    },
     async inviteUser(actor: string, input: {email: string; role: string; delivery: string; resend?: string}) {
       const { role, delivery, resend } = input;
       const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';

@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 import { isTile, TilePhoto } from "./TilePhoto";
-import { ratePrice, ratesOf, type Rate } from "../lib/rates";
+import { hasPendingPrices, ratePrice, ratesOf, type Rate } from "../lib/rates";
 
 export type ProductCardData = {
   id?: string;
@@ -17,6 +17,7 @@ export type ProductCardData = {
   images?: { url: string | null }[];
   review_required?: boolean;
   prices?: readonly Rate[];
+  prices_base?: readonly Rate[];
   /** Tarifas que usa la cotización para una referencia en revisión. */
   rates?: readonly Rate[];
   /** Mayor que cero si hay un borrador privado de la ficha. */
@@ -114,7 +115,7 @@ export function ProductCard({ product, catalogMode, action, onAction, onPreview,
   const rate = price ?? (lowest
     ? `Desde ${ratePrice(lowest)}${lowest.test ? " · precio de prueba" : ""}`
     : count
-    ? `${count} ${count === 1 ? "tarifa" : "tarifas"} ${published ? (count === 1 ? "publicada" : "publicadas") : "sin publicar"}`
+    ? `${count} ${count === 1 ? "tarifa" : "tarifas"} ${published ? (count === 1 ? "publicada" : "publicadas") : "sin aplicar"}`
     : published ? "Tarifa pendiente" : "Sin precio publicado");
   const specs = [["Material", product.material], ["Acabado", finishName(product)], ["Medidas", product.dimensions]]
     .filter(([, value]) => value?.trim());
@@ -132,7 +133,7 @@ export function ProductCard({ product, catalogMode, action, onAction, onPreview,
         {children}
       </div>
       <footer className="product-footer">
-        <p>{rate}{!price && lowest && !published && !!product.revision && count > 0 && <><br />Tienes precios sin publicar: aún no se usan al cotizar</>}</p>
+        <p>{rate}{!price && lowest && !published && hasPendingPrices(product) && <><br />Tienes cambios de precio sin aplicar: aún no se usan al cotizar</>}</p>
         <button type="button" disabled={disabled || selected} className="product-action" onClick={onAction}>
           {selected ? "Ya está en el ambiente" : reason || action}<Icon name={icon} size={18} />
         </button>

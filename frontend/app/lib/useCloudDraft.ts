@@ -87,6 +87,20 @@ export function useCloudDraft<T extends object>(
       }),
     );
   }
+  /** La copia más reciente pasa a esta pestaña y las demás se archivan: si quedaran, volverían como un conflicto después de guardar otra cosa. */
+  function adopt(next: T) {
+    try {
+      checkpoint(next);
+      for (const key of Object.keys(localStorage)) {
+        if (key === journal.current || (key !== backupKey && !key.startsWith(backupKey + ":tab:"))) continue;
+        const raw = localStorage.getItem(key)!;
+        const copy = JSON.parse(raw);
+        if (content(copy.payload ?? copy) !== content(next))
+          localStorage.setItem(`${backupKey}:conflict:${Date.now()}:${crypto.randomUUID()}`, raw);
+        localStorage.removeItem(key);
+      }
+    } catch {}
+  }
   function setValue(update: SetStateAction<T>) {
     const next =
       typeof update === "function"
@@ -144,6 +158,7 @@ export function useCloudDraft<T extends object>(
         if (old && content(old) !== content(remote?.payload ?? initial)) {
           current.current = old;
           revision.current = local?.expected_revision ?? local?.revision ?? 0;
+          adopt(old);
           pending.current = true;
           setDirty(true);
           setState(old);

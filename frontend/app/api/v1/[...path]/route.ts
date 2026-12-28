@@ -4,6 +4,7 @@ import {
   loadBackendRuntimeConfig,
   catalogService,
   catalogPreview,
+  refreshCatalogIndex,
   roomService,
   privateDraftService,
   quotationService,
@@ -54,7 +55,15 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       })
     : undefined;
 
-  const admin = hasSecret ? adminService(cfg.url, cfg.secretKey, cfg.allowedOrigin) : undefined;
+  const adminBase = hasSecret ? adminService(cfg.url, cfg.secretKey, cfg.allowedOrigin) : undefined;
+  const admin = adminBase && {
+    ...adminBase,
+    publishReferencePrices: async (...input: Parameters<typeof adminBase.publishReferencePrices>) => {
+      const saved = await adminBase.publishReferencePrices(...input);
+      refreshCatalogIndex();
+      return saved;
+    },
+  };
 
   const publishedCatalog =
     cfg.catalogMode === 'published' && hasSecret

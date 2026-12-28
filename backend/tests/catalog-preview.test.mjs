@@ -27,3 +27,18 @@ test('review references carry their loaded rates, a private draft stays editable
  const [edited]=await load({'batch:1':{name:'Ref 1',category:'Piso',material:'Piedra',finish:'Mate',dimensions:'',prices:draft,revision:1}});
  assert.deepEqual(edited.prices,draft);assert.equal(edited.rates[0].amount_cop,'89000');
 });
+test('a search that began before a price was saved does not bring the old one back',async t=>{
+ const origin='https://refresh.example.supabase.co';let amount=78400,release;
+ const held=new Promise(done=>{release=done;});
+ t.mock.method(globalThis,'fetch',async url=>{const u=String(url);
+  if(u.includes('/catalog_reference_prices?')){const row={batch_id:'batch',source_row:1,city:'Cali',unit:'m2',amount_minor:amount,valid_from:'2027-01-01',valid_until:'2028-01-01',is_test:false};if(amount===78400)await held;return Response.json([row]);}
+  return Response.json(u.includes('/catalog_import_staging?')?[{batch_id:'batch',source_row:1,product_data:{ID_Producto:'PIS-010',Nombre_Comercial:'Piso',Categoria:'Piso'}}]:[]);});
+ const {catalogPreview:fresh,refreshCatalogIndex}=await import('../src/catalog-preview.ts?refresh');
+ const price=async()=>(await fresh(origin,'sb_secret_test_fixture','',0,{},{},origin)).items[0].rates[0].amount_cop;
+ const early=price();
+ await new Promise(done=>setImmediate(done));
+ amount=90000;refreshCatalogIndex();
+ assert.equal(await price(),'90000');
+ release();assert.equal(await early,'78400');
+ assert.equal(await price(),'90000');
+});

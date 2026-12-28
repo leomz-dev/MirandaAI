@@ -61,6 +61,13 @@ export function Dialog({
         e.preventDefault();
         onClose();
       }}
+      onClose={(e) => {
+        // El navegador no deja frenar un segundo Escape seguido. Si quien la abrió la mantiene, se vuelve a mostrar.
+        const dialog = e.currentTarget;
+        if (e.target !== dialog || dialog.open || !dialog.isConnected) return;
+        dialog.showModal();
+        onClose();
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           const r = e.currentTarget.getBoundingClientRect();

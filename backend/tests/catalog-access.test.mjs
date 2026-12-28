@@ -38,6 +38,8 @@ function request(role, method, route, body, services) {
 
 const draft = { name: 'Piso', category: 'Piso', revision: 0, prices: [] };
 const privateDraft = { expected_revision: 0, payload: draft };
+const reference = visit + ':5';
+const priceChange = { id: reference, expected_version: 'v1', prices: [] };
 const publication = { owner_id: actor, product_id: product, expected_revision: 1 };
 
 for (const [method, route, body, expectedArgs] of [
@@ -46,13 +48,15 @@ for (const [method, route, body, expectedArgs] of [
   ['POST', 'drafts/catalog_product/' + product, privateDraft, [actor, 'catalog_product', product, privateDraft]],
   ['GET', 'admin/catalog/candidates', undefined, [actor, 0]],
   ['POST', 'admin/catalog/publish', publication, [actor, actor, product, 1]],
+  ['GET', 'admin/catalog/prices?id=' + reference, undefined, [actor, reference]],
+  ['POST', 'admin/catalog/prices', priceChange, [actor, reference, 'v1', []]],
 ]) {
   test(method + ' ' + route + ' requires an administrator before invoking catalog services', async t => {
     const invoke = t.mock.fn(async () => ({ status: 'ok' }));
     const services = {
       catalogSave: invoke,
       privateDrafts: { get: invoke, save: invoke },
-      admin: { listCatalogDrafts: invoke, publishCatalogDraft: invoke },
+      admin: { listCatalogDrafts: invoke, publishCatalogDraft: invoke, referencePrices: invoke, publishReferencePrices: invoke },
     };
 
     const denied = await request('asesor', method, route, body, services);

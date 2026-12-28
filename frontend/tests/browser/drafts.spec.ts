@@ -332,7 +332,7 @@ test("catalogue modes, accessible editor, COP, inclusive dates and failed-save r
     created_at: "2026-11-18T00:00:00Z",
   };
   const product = {
-    id: "90000000-0000-4000-8000-000000000001:2",
+    id: "90000000-0000-4000-8000-000000000001",
     sku: "PIS-TEST",
     name: "Piso claro",
     category: "Piso",

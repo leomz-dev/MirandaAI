@@ -197,12 +197,14 @@ export function CatalogPage({
       </div>
       <p className="mt-6 rounded-lg bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
         {mode === "manage"
-          ? "Lo que edites se guarda solo y es privado: no cambia el catálogo ni las cotizaciones hasta publicarse."
+          ? catalogMode === "published"
+            ? "Lo que edites se guarda solo y es privado: no cambia el catálogo ni las cotizaciones hasta publicarse."
+            : "Aquí se ponen los precios a todo costo y sus vigencias. Al guardar una referencia, las cotizaciones de todo el equipo usan esos precios."
           : catalogMode === "published"
             ? "Catálogo oficial publicado. Los precios vigentes dependen de la ciudad y la fecha prevista de ejecución del proyecto."
             : "Catálogo en revisión. El precio de cada referencia depende de la ciudad y la fecha de ejecución. Los precios de prueba no tienen validez comercial."}
       </p>
-      {mode === "manage" && isAdmin && (
+      {mode === "manage" && isAdmin && (catalogMode === "published" || candidates.length > 0) && (
         <section className="surface mt-5 p-5" aria-label="Publicación administrativa">
           <h2 className="text-lg font-semibold">Pendientes de publicación</h2>
           <p className="mt-1 text-sm text-slate-600">Solo se publican productos con foto aprobada y tarifas verificadas.</p>
@@ -328,7 +330,12 @@ export function CatalogPage({
             catalogMode={catalogMode}
             onPreview={() => setDetail(p)}
             action={isAdmin && mode === "manage" ? "Editar ficha y precios" : "Ver ficha e imágenes"}
-            onAction={() => isAdmin && mode === "manage" ? setEditing(p) : setDetail(p)}
+            onAction={() => {
+              if (!isAdmin || mode !== "manage") return setDetail(p);
+              // El aviso de la referencia anterior no habla de esta.
+              if (!failed) setMessage("");
+              setEditing(p);
+            }}
           />
         ))}
       </div>
@@ -402,14 +409,21 @@ export function CatalogPage({
           product={editing}
           client={client}
           userId={userId}
-          onClose={() => setEditing(null)}
-          onSaved={(saved) => {
+          onClose={(note, changes) => {
+            if (changes) setItems((old) => old.map((p) => p.id === editing.id ? { ...p, ...changes } : p));
+            setEditing(null);
+            if (note) setMessage(note);
+          }}
+          onPrices={(rates) => setItems((old) => old.map((p) =>
+            p.id === editing.id ? { ...p, rates, unit: rates[0]?.unit, prices: [], prices_base: [] } : p))}
+          onSaved={(saved, note) => {
             setItems((old) =>
               old.map((p) =>
                 p.id === saved.id
                   ? {
                       ...p,
                       ...saved,
+                      rates: p.rates,
                       description: [
                         saved.material,
                         saved.finish,
@@ -422,9 +436,7 @@ export function CatalogPage({
               ),
             );
             setEditing(null);
-            setMessage(
-              "Ficha y precios guardados. Son privados hasta publicarse.",
-            );
+            setMessage(note);
           }}
         />
       )}

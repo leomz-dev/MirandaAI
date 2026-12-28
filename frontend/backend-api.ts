@@ -2,7 +2,7 @@
 export { handleApi } from '../backend/src/api';
 export { loadBackendRuntimeConfig } from '../backend/src/config';
 export { catalogService } from '../backend/src/catalog';
-export { catalogPreview } from '../backend/src/catalog-preview';
+export { catalogPreview, refreshCatalogIndex } from '../backend/src/catalog-preview';
 export { roomService } from '../backend/src/room-configuration';
 export { privateDraftService } from '../backend/src/private-drafts';
 export { quotationService } from '../backend/src/quotations';
