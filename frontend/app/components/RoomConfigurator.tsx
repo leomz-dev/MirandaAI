@@ -94,7 +94,7 @@ export type RoomState = {
   pending: boolean;
 };
 
-const finishIcons: Record<string, IconName> = { piso: "floor", muros: "wall", pintura: "paint", cielo_raso: "ceiling" };
+const finishIcons: Record<string, IconName> = { piso: "floor", muros: "wall", cielo_raso: "ceiling" };
 
 function BaseFinishRow({ element, detail, children }: {
   element: RoomElement;
@@ -266,8 +266,8 @@ export function RoomConfigurator({
   const proposedQuantity = original && operationType==="replace" ? original.quantity : original || surface ? measuredQuantity : "1";
   const splitOK = !original || operationType!=="split" || (Number(custom)>0 && Number(custom)<Number(original.quantity));
   const [floorFilter,setFloorFilter] = useState("");
-  function chooseCategory(name:string, search = "") {
-    setCategory(name);setBrowse(true);setScope("Completo");setCustom("");setCompare([]);setQuery(search);setTerm(search);setEditing(null);setAdding(false);setNotice("");
+  function chooseCategory(name:string) {
+    setCategory(name);setBrowse(true);setScope("Completo");setCustom("");setCompare([]);setQuery("");setTerm("");setEditing(null);setAdding(false);setNotice("");
     setFloorFilter(name==="Piso" ? draft.finishes.floor_type ?? "" : "");
   }
   // La lista es más alta que la pantalla: el foco solo la dejaría a la mitad.
@@ -279,7 +279,7 @@ export function RoomConfigurator({
     });
   }
   function openPicker(element:RoomElement) {
-    chooseCategory(element.category!, element.match ? "pintura" : "");
+    chooseCategory(element.category!);
     // El enchape y la pintura comparten la categoría del catálogo, no la decisión.
     setAdding(element.kind==="wall" ? draft.selection.some(line=>surfaceIn(line)==="enchape") : elementLines(element).length>0);
     showPicker();
@@ -579,11 +579,8 @@ export function RoomConfigurator({
     return draft.selection.map((line, index) => ({ line, index })).filter(({ line }) => {
       // Un producto de piso y pared cuenta donde se puso, no en las dos partes.
       const surface = surfaceIn(line);
-      const inCategory = surface ? element.category===(surface==="piso" ? "Piso" : "Pared") :
+      return surface ? element.category===(surface==="piso" ? "Piso" : "Pared") :
         lineHeadings(line).includes(element.category!) || normalize(line.target)===normalize(element.label);
-      if (!inCategory) return false;
-      const painted = /pintura/i.test(line.name ?? "");
-      return element.match ? painted : !(elements.some(e => e.match && e.category===element.category) && painted);
     });
   }
   const wall = draft.finishes.wall;
@@ -599,16 +596,12 @@ export function RoomConfigurator({
   const wallMissing = areas.Paredes>0 ? "por confirmar, el enchape no indica sus m²" : missing;
   const wallCost = fixed ? "precio cerrado por metraje" : stucco===null ? wallMissing : stucco>0 ? "se suma por m² al cotizar" : "sin área por estucar";
   const ceilingCost = fixed ? "precio cerrado por metraje" : areas.Piso>0 ? "se suma por m² al cotizar" : missing;
-  const offers = (element: RoomElement) => !!element.category && items.some(p=>
-    categoryOptions([p.category || ""]).includes(element.category!) && (!element.match || element.match.test(p.name)));
   const pendingElements = elements.filter(element =>
-    // El catálogo aún no trae pinturas: no puede quedar pendiente algo que no se puede elegir.
-    element.match && items.length && !offers(element) ? false :
     element.kind==="ceiling" ? !draft.finishes.ceiling :
     element.kind==="tileHeight" ? !draft.finishes.tile_height && !(wall && !tileLines.length) :
     // En Remodelación intervenir las paredes es opcional.
     element.kind==="wall" ? fixed && !wall && !tileLines.length :
-    element.category ? !elementLines(element).length && !(wall && !draft.finishes.tile_height && element.category==="Pared" && !element.match) : false);
+    element.category ? !elementLines(element).length && !(wall && !draft.finishes.tile_height && element.category==="Pared") : false);
 
   const disabled =
     !visit.revision || !!visit.dirty || !!project.dirty || loading || unread;
@@ -926,9 +919,8 @@ export function RoomConfigurator({
               }
               const isWall = element.kind === "wall";
               const lines = isWall ? (element.category ? tileLines : []) : elementLines(element);
-              const available = isWall
-                ? !!element.category && items.some(p => categoryOptions([p.category || ""]).includes(element.category!) && !/pintura/i.test(p.name))
-                : offers(element);
+              const available = !!element.category && items.some(p =>
+                categoryOptions([p.category || ""]).includes(element.category!) && (!isWall || !/pintura/i.test(p.name)));
               const name = isWall ? "enchape" : element.label.toLowerCase();
               const addLabel = isWall ? "Añadir otro enchape" : `Añadir otro elemento de ${name}`;
               const choose = available && <button type="button" disabled={disabled} onClick={() => openPicker(element)}

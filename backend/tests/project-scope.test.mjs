@@ -17,7 +17,7 @@ test('each space lists the elements agreed in the meeting and nothing else', () 
   assert.deepEqual(ids(roomElements(undefined, 'Zona de Labores')), ['puerta', 'mueble', 'baldosa', 'altura_enchape', 'paredes', 'cielo_raso']);
   assert.deepEqual(ids(roomElements('remodelacion', 'Cocina')), ['paredes', 'cielo_raso']);
   assert.deepEqual(ids(roomElements('remodelacion', 'Habitación')), ['paredes', 'cielo_raso']);
-  assert.deepEqual(ids(roomElements('obra_gris', 'Cocina')), ['piso', 'muros', 'pintura', 'cielo_raso']);
+  assert.deepEqual(ids(roomElements('obra_gris', 'Cocina')), ['piso', 'muros', 'cielo_raso']);
   // Todos los espacios permiten estucar las paredes, también en Obra gris.
   for (const type of ['remodelacion', 'obra_gris']) for (const space of ['Sala', 'Comedor', 'Cocina', 'Habitación', 'Baño', 'Zona de Labores', 'Otro']) {
     assert.equal(roomElements(type, space).filter((e) => e.kind === 'wall').length, 1, `${type} ${space}`);

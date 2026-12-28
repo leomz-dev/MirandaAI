@@ -856,7 +856,6 @@ test("obra gris opens the zones of the official plan without per-room measuremen
   await expect(areas.getByRole("button", { name: "Cocina" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Acabados de Cocina" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: /Acabados base/ })).toBeVisible();
-  // Sin pinturas en el catálogo, la pintura no puede quedar pendiente para siempre.
   const finishes = page.getByRole("region", { name: "Acabados de Cocina" });
   await expect(finishes.getByText("Sin empezar")).toBeVisible();
   // El siguiente paso es la otra zona del plano, y lo elegido se cuenta igual en el plano.
@@ -1452,7 +1451,7 @@ test("rooms keep saving without space on the device and after correcting a rejec
   expect(server.record?.snapshot.finishes).toMatchObject({ ceiling: "sin_intervencion" });
 });
 
-test("obra gris keeps base finishes usable on mobile and separates catalog actions from direct choices", async ({ page }) => {
+test("obra gris keeps paint in the catalog and out of base finishes on desktop and mobile", async ({ page }, info) => {
   const items = ["Piso roble", "Enchape blanco", "Pintura marfil"].map((name, index) => ({
     id: `90000000-0000-4000-8000-000000000001:${index + 1}`, sku: `BASE-${index}`,
     name, category: index ? "Pared" : "Piso", finish: "Mate", images: [], prices: [], unit: "m2",
@@ -1468,7 +1467,9 @@ test("obra gris keeps base finishes usable on mobile and separates catalog actio
   const base = page.getByRole("region", { name: /Acabados base/ });
   const ceiling = base.getByRole("group", { name: "Cielo raso" });
   const picker = page.getByRole("region", { name: "Productos para elegir" });
-  await expect(base.getByRole("button", { name: /^Elegir / })).toHaveCount(3);
+  await expect(base.getByRole("button", { name: /^Elegir / })).toHaveText(["Elegir piso", "Elegir enchape"]);
+  await expect(base.getByRole("listitem")).toHaveCount(3);
+  await expect(base).not.toContainText(/pintura/i);
   await page.evaluate(() => document.fonts.ready);
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
@@ -1480,6 +1481,10 @@ test("obra gris keeps base finishes usable on mobile and separates catalog actio
     expect(new Set(rows).size).toBe(width === 1440 ? 1 : 2);
     expect(rows[0]).toBe(rows[1]);
     expect(rows[2]).toBe(rows[3]);
+    if (width === 1440 || width === 390) {
+      await base.evaluate(el => el.scrollIntoView({ block: "center" }));
+      await base.screenshot({ path: info.outputPath(`acabados-base-${width}.png`) });
+    }
   }
   const stucco = base.getByRole("button", { name: "Estucado liso" });
   await stucco.press("Space");
@@ -1489,11 +1494,11 @@ test("obra gris keeps base finishes usable on mobile and separates catalog actio
   await expect(drywall).toHaveAttribute("aria-pressed", "true");
   await ceiling.getByRole("button", { name: "Sin intervención" }).click();
   await expect(drywall).toHaveAttribute("aria-pressed", "false");
-  await base.getByRole("button", { name: "Elegir pintura" }).click();
+  await page.getByRole("group", { name: "Categoría de materiales" }).getByRole("button", { name: "Pared" }).click();
   await expect(picker).toBeFocused();
   await picker.getByRole("button", { name: "Usar esta pintura" }).click();
-  await expect(base.getByRole("group", { name: "Pintura" })).toContainText("Pintura marfil");
-  await expect(base.getByRole("button", { name: "Cambiar pintura" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Resumen de Cocina" })).toContainText("Pintura marfil");
+  await expect(base).not.toContainText(/pintura/i);
   await expect(base.getByRole("button", { name: "Elegir enchape" })).toBeVisible();
   await expect.poll(() => server.record?.snapshot).toMatchObject({
     selection: [{ product_id: items[2].id }], finishes: { wall: "estucado_liso", ceiling: "sin_intervencion" },

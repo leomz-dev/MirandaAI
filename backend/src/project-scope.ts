@@ -67,7 +67,6 @@ export type RoomElement = {
   id: string;
   label: string;
   category?: string;
-  match?: RegExp;
   kind?: 'ceiling' | 'tileHeight' | 'wall';
 };
 const ceiling: RoomElement = { id: 'cielo_raso', label: 'Cielo raso', kind: 'ceiling' };
@@ -98,7 +97,6 @@ const spaceElements: Record<string, RoomElement[]> = {
 const realEstateElements: RoomElement[] = [
   { id: 'piso', label: 'Piso', category: 'Piso' },
   { ...walls, id: 'muros', label: 'Muros' },
-  { id: 'pintura', label: 'Pintura', category: 'Pared', match: /pintura/i },
   ceiling,
 ];
 
