@@ -4,8 +4,9 @@ import { sanitizeImage } from './image-processing.ts';
 import { createHash } from 'node:crypto';
 import { chosenFinishes, normalizeFinishes, selectionKey, shownWork, validFinishes, type RoomFinishes } from './project-scope.ts';
 import { roomChoices, type RoomChoices } from './room-progress.ts';
+import { areaOf, carried, choiceKey, follows, isEmptyPart, needsReview, partKey, refitted, roomRole, sameMeasures, settledMeasures, sharedChoice, sharedParts, validSharedParts, withOwnTiles, withShared, type Measures, type RoomContent, type SharedChoice, type SharedPart, type Spread } from './shared-finishes.ts';
 
-export type RoomSelection = { product_id: string; quantity: string; unit: 'unit' | 'm2' | 'ml'; target: string };
+export type RoomSelection = { product_id: string; quantity: string; unit: 'unit' | 'm2' | 'ml'; target: string; name?: string; category?: string };
 export type RoomConfiguration = {
   expected_revision: number;
   source_revision: number;
@@ -16,7 +17,16 @@ export type RoomConfiguration = {
   finishes?: RoomFinishes;
   /** Render que ve el cliente en la presentación en lugar de la foto actual. */
   render_id?: string | null;
+  /** Piso o paredes que se acaban de elegir: van a todos los ambientes que los comparten. */
+  share?: SharedPart[];
+  /** El ambiente cambió de medidas y nadie ha revisado todavía las cantidades que no se calculan solas. */
+  review_quantities?: boolean;
+  /** Medidas con las que se calcularon las cantidades. */
+  measures?: Measures;
 };
+/** Lo que el resto del proyecto tiene en piso y paredes. */
+export type SharedChoices<L extends RoomSelection = RoomSelection> = Record<SharedPart, SharedChoice<L> | null>;
+const MAX_LINES = 20;
 
 export class RoomError extends Error {
   status: number;
@@ -34,6 +44,9 @@ export const isStagingProductId = (id: unknown): id is string =>
 export const isValidProductId = (id: unknown): id is string =>
   uuid(id) || isStagingProductId(id);
 
+const validMeasures = (value: unknown) => value === undefined || (!!value && typeof value === 'object' && !Array.isArray(value) &&
+  Object.entries(value).every(([side, text]) => ['width', 'length', 'height'].includes(side) && typeof text === 'string' && text.length <= 40));
+
 export function validRoomConfiguration(v: unknown): v is RoomConfiguration {
   if (!v || typeof v !== 'object') return false;
   const d = v as RoomConfiguration;
@@ -48,7 +61,10 @@ export function validRoomConfiguration(v: unknown): v is RoomConfiguration {
     validFinishes(d.finishes) &&
     (d.render_id === undefined || d.render_id === null || uuid(d.render_id)) &&
     Array.isArray(d.selection) &&
-    d.selection.length <= 20 &&
+    (d.share === undefined || validSharedParts(d.share)) &&
+    (d.review_quantities === undefined || typeof d.review_quantities === 'boolean') &&
+    validMeasures(d.measures) &&
+    d.selection.length <= MAX_LINES &&
     d.selection.every(
       (s) =>
         s &&
@@ -67,7 +83,18 @@ export function validRoomConfiguration(v: unknown): v is RoomConfiguration {
   );
 }
 
-type SavedRoom = { selection?: (RoomSelection & { name?: string })[]; finishes?: unknown };
+type SavedRoom = { selection?: RoomSelection[]; finishes?: unknown; measures?: Measures; review_quantities?: boolean };
+type VisitRow = { id: string; project_id: string; space?: string | null; width?: string; length?: string; wall_height?: string; revision: number };
+type ConfigRow = { room_id: string; revision: number; source_revision: number; snapshot: SavedRoom };
+const measuresOf = (visit: VisitRow): Measures => ({ width: visit.width ?? '', length: visit.length ?? '', height: visit.wall_height ?? '' });
+const sides = (measures?: Measures) => Object.values(measures ?? {}).some(Boolean);
+const contentOf = (snapshot: SavedRoom | null | undefined, space?: string | null): RoomContent<RoomSelection> =>
+  withOwnTiles({ selection: snapshot?.selection ?? [], finishes: normalizeFinishes(snapshot?.finishes) }, roomRole(space));
+/** Lo que no se ha elegido se omite, igual que en lo guardado antes de existir cada opción, para reconocer un reintento idéntico. */
+function compact(finishes: RoomFinishes) {
+  const { wall, floor_from, wall_from, ...others } = finishes;
+  return { ...others, ...(wall ? { wall } : {}), ...(floor_from ? { floor_from } : {}), ...(wall_from ? { wall_from } : {}) };
+}
 type RenderedProduct = { product_id?: string; name?: string; target?: string };
 /** El render muestra unos acabados concretos: si después se cambiaron, ya no representa la propuesta. */
 export function renderMatches(request: { products?: RenderedProduct[]; finishes?: unknown } | null | undefined, room: SavedRoom) {
@@ -124,6 +151,127 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
       return signed.signedURL ? { render_url: `${origin}/storage/v1${signed.signedURL}`, ...(render.request?.view_key ? { render_from_plan: true } : {}) } : {};
     } catch { return {}; }
   }
+  const roomFields = 'id,project_id,space,width,length,wall_height,revision';
+  /** Solo las filas elegidas: el catálogo crece y una respuesta trae como mucho 1000. Incluye las eliminadas que un ambiente ya tenía. */
+  function stagingRows(ids: string[], fields: string) {
+    const [batches, rows] = [0, 1].map((part) => [...new Set(ids.map((id) => id.split(':')[part]))].join(','));
+    return api(`/rest/v1/catalog_import_staging?batch_id=in.(${batches})&source_row=in.(${rows})&select=batch_id,source_row,${fields}`);
+  }
+  /** Lo guardado antes de esta regla no dice de qué categoría es cada producto, y su zona puede engañar. */
+  async function addCategories(configs: { snapshot?: SavedRoom | null }[]) {
+    const lines = configs.flatMap((config) => config.snapshot?.selection ?? []).filter((line) => !line.category && isValidProductId(line.product_id));
+    if (!lines.length) return;
+    const ids = [...new Set(lines.map((line) => line.product_id))];
+    const published = ids.filter(uuid), staged = ids.filter((id) => !uuid(id));
+    const [products, imported] = await Promise.all([
+      published.length ? api(`/rest/v1/catalog_products?id=in.(${published.join(',')})&select=id,category`) : [],
+      staged.length ? stagingRows(staged, 'category:product_data->>Categoria') : [],
+    ]) as [{ id: string; category?: string }[], { batch_id: string; source_row: number; category?: string }[]];
+    const known = new Map([...products.map((p) => [p.id, p.category] as const), ...imported.map((p) => [`${p.batch_id}:${p.source_row}`, p.category] as const)]);
+    for (const line of lines) {
+      const category = known.get(line.product_id);
+      if (category) line.category = category;
+    }
+  }
+  type ProjectRoom = { visit: VisitRow; config?: ConfigRow };
+  /** Los ambientes del proyecto con lo que tienen guardado. */
+  async function roomsOf(owner: string, project: string): Promise<ProjectRoom[]> {
+    const visits = ((await api(`/rest/v1/project_visits?project_id=eq.${project}&owner_id=eq.${owner}&select=${roomFields}&order=created_at.asc,id.asc&limit=500`)) as VisitRow[])
+      .filter((visit) => visit.id);
+    const configs: ConfigRow[] = [];
+    // En lotes: los identificadores viajan en la dirección de la consulta.
+    for (let i = 0; i < visits.length; i += 100) {
+      configs.push(...await api(`/rest/v1/room_configuration_drafts?owner_id=eq.${owner}&room_id=in.(${visits.slice(i, i + 100).map((v) => v.id).join(',')})&select=room_id,revision,source_revision,snapshot`));
+    }
+    await addCategories(configs);
+    return visits.map((visit) => ({ visit, config: configs.find((config) => config.room_id === visit.id) }));
+  }
+  /**
+   * Piso y paredes del proyecto. Si hay varios, de cuando se elegían por separado, valen los de más
+   * ambientes y, en un empate, los del primero: la fecha del último guardado cambiaría al completar otros.
+   */
+  function projectChoices(rooms: ProjectRoom[]): SharedChoices {
+    const sources = rooms.filter(({ visit, config }) => config && roomRole(visit.space) === 'common').map(({ visit, config }) => contentOf(config!.snapshot, visit.space));
+    const common = (part: SharedPart) => {
+      const chosen = sources.filter((content) => !isEmptyPart(content, part));
+      const uses = (content: RoomContent) => chosen.filter((other) => partKey(other, part) === partKey(content, part)).length;
+      return chosen.length ? sharedChoice(chosen.reduce((best, content) => (uses(content) > uses(best) ? content : best)), part) : null;
+    };
+    return { piso: common('piso'), paredes: common('paredes') };
+  }
+  /** Lo que tiene el resto del proyecto, visto desde un ambiente. */
+  async function sharedFor(owner: string, room: string) {
+    const visit = (await api(`/rest/v1/project_visits?id=eq.${room}&owner_id=eq.${owner}&select=project_id&limit=1`))[0];
+    return projectChoices(visit ? (await roomsOf(owner, visit.project_id)).filter((item) => item.visit.id !== room) : []);
+  }
+  /**
+   * Lleva el piso y las paredes a los ambientes que los comparten, con las medidas de cada uno.
+   * Repetirlo no cambia nada: si se corta a la mitad, el mismo pedido lo termina.
+   */
+  async function spread(owner: string, projectId: string, skip: string[], choicesIn: (rooms: ProjectRoom[]) => Partial<SharedChoices>,
+    /** Solo completa lo que falta: no cambia un piso que ya se eligió. */
+    fillOnly = false): Promise<Spread> {
+    const done: Spread['rooms'] = {};
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const [projects, rooms] = await Promise.all([
+        api(`/rest/v1/projects?id=eq.${projectId}&owner_id=eq.${owner}&select=revision,city,execution_date,project_type&limit=1`),
+        roomsOf(owner, projectId),
+      ]);
+      const project = projects[0];
+      if (!project) throw new RoomError(404, 'NOT_FOUND');
+      const choices = choicesIn(rooms);
+      const waiting: string[] = [];
+      const results = await Promise.all(rooms.filter(({ visit }) => !skip.includes(visit.id)).map(async ({ visit, config }) => {
+        const role = roomRole(visit.space);
+        const before = contentOf(config?.snapshot, visit.space);
+        const wanted = role ? sharedParts.filter((part) => choices[part] && follows(role, before, part) &&
+          (!fillOnly || role === 'flexible' || isEmptyPart(before, part))) : [];
+        const byArea = project.project_type === 'obra_gris', known = config?.snapshot.measures, measures = settledMeasures(known, measuresOf(visit));
+        // Con las medidas con que se calculó se sabe qué cubría toda la superficie; sin ellas, solo que algo cambió.
+        const changed = known ? !sameMeasures(known, measures) : !!config && config.source_revision !== visit.revision;
+        const selection = known && changed && !byArea ? refitted(before.selection, known, measures) : before.selection;
+        let next = selection === before.selection ? before : { ...before, selection };
+        if (!role || (!wanted.length && next === before)) return true;
+        for (const part of wanted) {
+          const choice = choices[part]!;
+          if (partKey(next, part) === choiceKey(choice, part)) continue;
+          const filled = withShared(next, choice, part, { measures, byArea, stale: changed && !known });
+          if (filled && filled.selection.length <= MAX_LINES) next = filled;
+          // Medido y sin superficie libre, sus zonas particulares ya lo cubren todo: no espera nada.
+          else if (!(areaOf(part, measures) > 0) && !waiting.includes(visit.id)) waiting.push(visit.id);
+        }
+        if (next !== before) {
+          // Las medidas de ese ambiente cambiaron y quedan cantidades sin revisar: guardar no puede quitar el aviso.
+          const unseen = changed && !byArea && needsReview(before.selection, known ? carried(selection, next) : next.selection, known, measures);
+          const result = await api('/rest/v1/rpc/save_room_configuration_draft', {
+            p_owner_id: owner,
+            p_room_id: visit.id,
+            p_expected_revision: config?.revision ?? 0,
+            p_source_revision: visit.revision,
+            p_snapshot: {
+              photo_key: null,
+              photo_asset_id: null,
+              ...config?.snapshot,
+              ...(unseen ? { review_quantities: true } : {}),
+              ...(sides(measures) ? { measures } : {}),
+              selection: next.selection,
+              finishes: compact(next.finishes),
+              project_revision: project.revision,
+              city: project.city,
+              execution_date: project.execution_date,
+            },
+          });
+          // Un ambiente borrado mientras tanto ya no necesita nada. Si cambió, se vuelve a leer.
+          if (result.status === 'not_found') return true;
+          if (!['saved', 'replayed'].includes(result.status)) return false;
+        }
+        if (next !== before || !fillOnly) done[visit.id] = roomChoices(next);
+        return true;
+      }));
+      if (results.every(Boolean)) return { rooms: done, waiting };
+    }
+    throw new RoomError(503, 'ROOM_SHARE_PENDING');
+  }
   return {
     /** Lo elegido en cada ambiente guardado: todos los del propietario o solo los indicados. */
     async progress(filter: { owner: string } | { rooms: string[] }): Promise<Record<string, RoomChoices>> {
@@ -142,16 +290,29 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
       }
       return result;
     },
-    async get(owner: string, room: string) {
+    /** Completa el piso y las paredes de los ambientes que se crearon o se midieron después de elegirlos. */
+    async sync(owner: string, input: unknown): Promise<Spread> {
+      const { project_id: project, skip = [] } = (input ?? {}) as { project_id?: unknown; skip?: unknown };
+      if (!uuid(owner) || !uuid(project) || !Array.isArray(skip) || skip.length > 500 || !skip.every(uuid)) {
+        throw new RoomError(400, 'INVALID_ROOM_CONFIGURATION');
+      }
+      return spread(owner, project, skip, projectChoices, true);
+    },
+    /** `alone`: solo lo guardado en ese ambiente, para listados que no van a editarlo. */
+    async get(owner: string, room: string, alone = false) {
       if (!uuid(owner) || !uuid(room)) throw new RoomError(400, 'INVALID_ROOM_CONFIGURATION');
-      const rows = await api(`/rest/v1/room_configuration_drafts?room_id=eq.${room}&owner_id=eq.${owner}&select=*&limit=1`);
+      const [rows, shared] = await Promise.all([
+        api(`/rest/v1/room_configuration_drafts?room_id=eq.${room}&owner_id=eq.${owner}&select=*&limit=1`),
+        alone ? null : sharedFor(owner, room),
+      ]);
       const record = rows[0] ?? null;
+      if (record && !alone) await addCategories([record]);
       const key = record?.snapshot?.photo_key;
       const render = await chosenRender(owner, room, record?.snapshot);
       if (key && !photoPath(key, owner, room)) {
-        return { record: { ...record, snapshot: { ...record.snapshot, photo_key: null } }, photo_url: null, ...render };
+        return { record: { ...record, snapshot: { ...record.snapshot, photo_key: null } }, photo_url: null, shared, ...render };
       }
-      return { record, photo_url: key ? await sign(key) : null, ...render };
+      return { record, photo_url: key ? await sign(key) : null, shared, ...render };
     },
     async upload(owner: string, room: string, input: unknown) {
       const payload = (input && typeof input === 'object' ? input : {}) as {
@@ -180,37 +341,36 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
       const canonicalIds = [...new Set(input.selection.map((s) => s.product_id).filter(uuid))];
       const stagingIds = [...new Set(input.selection.map((s) => s.product_id).filter((id) => !uuid(id)))];
 
-      const publishedById = new Map<string, { id: string; sku: string; name: string }>();
+      const publishedById = new Map<string, { id: string; sku: string; name: string; category?: string }>();
       if (canonicalIds.length) {
         const rows = await api(
-          `/rest/v1/catalog_products?status=eq.published&id=in.(${canonicalIds.join(',')})&select=id,sku,name`,
+          `/rest/v1/catalog_products?status=eq.published&id=in.(${canonicalIds.join(',')})&select=id,sku,name,category`,
         );
         for (const p of rows) publishedById.set(p.id, p);
       }
 
-      const stagingByKey = new Map<string, { sku: string; name: string }>();
+      const stagingByKey = new Map<string, { sku: string; name: string; category?: string }>();
       if (stagingIds.length) {
         // Legacy staging references remain supported during migration, never as tariff authority.
-        // Solo las elegidas: el catálogo crece y una respuesta trae como mucho 1000 filas. Incluye las eliminadas que el ambiente ya tenía.
-        const [batches, sourceRows] = [0, 1].map((part) => [...new Set(stagingIds.map((id: string) => id.split(':')[part]))].join(','));
-        const stagingRows = await api(`/rest/v1/catalog_import_staging?batch_id=in.(${batches})&source_row=in.(${sourceRows})&select=batch_id,source_row,product_data`);
-        for (const p of stagingRows) {
+        for (const p of await stagingRows(stagingIds, 'product_data')) {
           stagingByKey.set(`${p.batch_id}:${p.source_row}`, {
             sku: p.product_data.ID_Producto,
             name: p.product_data.Nombre_Comercial,
+            category: p.product_data.Categoria,
           });
         }
       }
 
-      const selection = input.selection.map((s) => {
+      // La categoría dice si un producto reviste el piso o las paredes, que son del proyecto, o solo está puesto ahí.
+      const selection: RoomSelection[] = input.selection.map(({ category: _, ...s }) => {
         if (uuid(s.product_id)) {
           const p = publishedById.get(s.product_id);
           if (!p) throw new RoomError(400, 'INVALID_ROOM_CONFIGURATION');
-          return { ...s, sku: p.sku, name: p.name, approval: 'approved' };
+          return { ...s, sku: p.sku, name: p.name, ...(p.category ? { category: p.category } : {}), approval: 'approved' };
         }
         const p = stagingByKey.get(s.product_id);
         if (!p) throw new RoomError(400, 'INVALID_ROOM_CONFIGURATION');
-        return { ...s, sku: p.sku, name: p.name, approval: 'pending_review' };
+        return { ...s, sku: p.sku, name: p.name, ...(p.category ? { category: p.category } : {}), approval: 'pending_review' };
       });
 
       let sanitizedPhoto: Uint8Array | null = null;
@@ -241,7 +401,7 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
         if (!stored.ok) throw new RoomError(503, 'ROOM_PHOTO_SANITIZE_FAILED');
       }
 
-      const visits = await api(`/rest/v1/project_visits?id=eq.${room}&owner_id=eq.${owner}&select=project_id&limit=1`);
+      const visits = await api(`/rest/v1/project_visits?id=eq.${room}&owner_id=eq.${owner}&select=${roomFields}&limit=1`);
       if (!visits[0]) throw new RoomError(404, 'NOT_FOUND');
       const projects = await api(
         `/rest/v1/projects?id=eq.${visits[0].project_id}&owner_id=eq.${owner}&select=revision,city,execution_date&limit=1`,
@@ -266,16 +426,19 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
       }
       const finishes = normalizeFinishes(input.finishes);
       let renderId = input.render_id ?? null;
-      const oldTab = { wall: !!input.finishes && !('wall' in input.finishes), render: !('render_id' in input) };
-      if (oldTab.wall || oldTab.render) {
+      const oldTab = { wall: !!input.finishes && !('wall' in input.finishes), render: !('render_id' in input),
+        origin: !!input.finishes && !('floor_from' in input.finishes) };
+      if (oldTab.wall || oldTab.render || oldTab.origin) {
         // Una pestaña abierta antes de existir estas opciones no las conoce: se conserva lo guardado.
         const before = await saved(owner, room);
-        if (oldTab.wall) finishes.wall = normalizeFinishes(before?.finishes).wall;
+        const kept = normalizeFinishes(before?.finishes);
+        if (oldTab.wall) finishes.wall = kept.wall;
+        if (oldTab.origin) Object.assign(finishes, { floor_from: kept.floor_from, wall_from: kept.wall_from });
         if (oldTab.render) renderId = uuid(before?.render_id) ? before.render_id : null;
-      } else if (renderId && !(await renderOf(owner, room, renderId))) {
+      }
+      if (!oldTab.render && renderId && !(await renderOf(owner, room, renderId))) {
         throw new RoomError(400, 'INVALID_ROOM_CONFIGURATION');
       }
-      const { wall, ...others } = finishes;
       const result = await api('/rest/v1/rpc/save_room_configuration_draft', {
         p_owner_id: owner,
         p_room_id: room,
@@ -285,9 +448,10 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
           photo_key: input.photo_key,
           photo_asset_id: photoAssetId,
           selection,
-          // Sin estucado se omite la clave, igual que en lo guardado antes, para reconocer un reintento idéntico.
-          finishes: wall ? finishes : others,
+          finishes: compact(finishes),
           ...(renderId ? { render_id: renderId } : {}),
+          ...(input.review_quantities ? { review_quantities: true } : {}),
+          ...(sides(input.measures) ? { measures: input.measures } : {}),
           project_revision: project.revision,
           city: project.city,
           execution_date: project.execution_date,
@@ -299,7 +463,11 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
           result.status === 'source_revision_conflict' ? 'REVISION_CONFLICT' : 'ROOM_REVISION_CONFLICT',
         );
       }
-      return { ...result, photo_asset_id: photoAssetId, photo_url: input.photo_key ? await sign(input.photo_key) : null };
+      // Lo de este ambiente ya quedó guardado: si falla el reparto, el reintento llega aquí de nuevo y lo completa.
+      const share = input.share?.length && roomRole(visits[0].space) === 'common'
+        ? { spread: await spread(owner, visits[0].project_id, [room], () =>
+            Object.fromEntries(input.share!.map((part) => [part, sharedChoice({ selection, finishes }, part)]))) } : {};
+      return { ...result, photo_asset_id: photoAssetId, photo_url: input.photo_key ? await sign(input.photo_key) : null, ...share };
     },
   };
 }

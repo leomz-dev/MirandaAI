@@ -75,7 +75,7 @@ export function teamWorkspaceService(
   }
 
   async function room(owner: string, roomId: string) {
-    const { record, photo_url } = await rooms.get(owner, roomId);
+    const { record, photo_url } = await rooms.get(owner, roomId, true);
     if (record && (record.owner_id !== owner || record.room_id !== roomId)) {
       throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
     }

@@ -5,9 +5,10 @@ import { categoryOptions, roomSelection } from "../../../backend/src/catalog-tax
 import { ceilingLabel, ceilingOptions, emptyFinishes, floorTypeOf, floorTypes, normalizeFinishes, projectTypeLabel, roomElements, selectionKey, wallLabel, wallOptions, type RoomElement, type RoomFinishes } from "../../../backend/src/project-scope";
 import { isFloorTarget, isWallTarget, lineAmount, lineSurface, stuccoArea, surfaceOf } from "../../../backend/src/general-prices";
 import { roomChoices, roomProgress, type RoomChoices } from "../../../backend/src/room-progress";
+import { areaOf, carried, choiceKey, follows, isEmptyPart, joined, needsReview, originOf, ownZone, partIn, partKey, partOf, refitted, roomRole, sameMeasures, settledMeasures, sharedChoice, sharedParts, validSharedParts, withOrigin, withOwnTiles, withShared, type Measures, type RoomContent, type SharedChoice, type SharedPart, type Spread } from "../../../backend/src/shared-finishes";
 import { roomAreas } from "../lib/room-areas";
 import { canonicalDecimal, shownDecimal } from "../lib/decimal";
-import { archiveBackup, roomBackupKey, roomBackups, settled, track, writeBackup } from "../lib/room-backup";
+import { archiveBackup, roomBackupKey, roomBackups, settled, sharedWorkKey, track, writeBackup } from "../lib/room-backup";
 import { cop, rateFor, ratePrice, ratesOf, unitShort } from "../lib/rates";
 import { FormHeading, PhotoInput, SearchField } from "./FormUI";
 import { Button } from "./Button";
@@ -15,7 +16,7 @@ import { Dialog } from "./Dialog";
 import { DecimalInput } from "./DecimalInput";
 import { Icon, type IconName } from "./Icon";
 import base from "./BaseFinishes.module.css";
-import { roomTitle, type Project, type Visit } from "../lib/types";
+import { roomTitle, roomTitles, type Project, type Visit } from "../lib/types";
 import { byModel, finishName, ModelCard, ProductPhoto, type ProductCardData } from "./ProductCard";
 import { PhotoZoom, type Picture } from "./PhotoZoom";
 import { productFor, type CatalogItem } from "../lib/useProposal";
@@ -27,6 +28,7 @@ type Selection = {
   target: string;
   sku?: string;
   name?: string;
+  category?: string;
 };
 type Draft = {
   expected_revision: number;
@@ -36,6 +38,12 @@ type Draft = {
   finishes: RoomFinishes;
   /** Render que verá el cliente. Ausente en copias anteriores a esta opción: el servidor conserva el suyo. */
   render_id?: string | null;
+  /** Piso o paredes elegidos aquí que faltan por llevar a los demás ambientes. */
+  share?: SharedPart[];
+  /** El ambiente cambió de medidas y quedan cantidades sin revisar. */
+  review_quantities?: boolean;
+  /** Medidas con las que se calcularon las cantidades. Ausente si cambiaron y no se sabe cuáles eran. */
+  measures?: Measures;
 };
 type Product = ProductCardData & {
   id: string;
@@ -52,9 +60,11 @@ type Remote = {
   record: null | {
     revision: number;
     source_revision: number;
-    snapshot: { selection: Selection[]; photo_key: string | null; finishes?: Partial<RoomFinishes>; render_id?: string | null };
+    snapshot: { selection: Selection[]; photo_key: string | null; finishes?: Partial<RoomFinishes>; render_id?: string | null; review_quantities?: boolean; measures?: Measures };
   };
   photo_url: string | null;
+  /** Piso y paredes del resto del proyecto. */
+  shared?: Record<SharedPart, SharedChoice<Selection> | null>;
 };
 const MAX_LINES = 20;
 const NO_SPACE = "Este dispositivo no tiene espacio para guardar una copia. Mantén la página abierta hasta que diga «Guardado».";
@@ -68,19 +78,22 @@ const isIncomplete = (selection: Selection[], index: number) =>
 const isComplete = (d: Draft) => validTileHeight(d.finishes.tile_height) && !d.selection.some((_, i) => isIncomplete(d.selection, i));
 /** La base devuelve las claves en otro orden y añade el nombre vigente: se compara solo lo elegido. */
 const contentOf = (d: Draft) => JSON.stringify([
-  d.selection.map(s => [selectionKey(s), s.unit, s.quantity]), d.photo_key, d.render_id ?? null, normalizeFinishes(d.finishes)]);
+  d.selection.map(s => [selectionKey(s), s.unit, s.quantity]), d.photo_key, d.render_id ?? null, !!d.review_quantities, normalizeFinishes(d.finishes)]);
 const sameConfiguration = (a: Draft, b: Draft) => contentOf(a) === contentOf(b);
+type Copy = { draft: Draft; savedAt: number; /** Lo último confirmado cuando se hizo la copia. */ confirmed: Draft | null };
 /** Copia de este dispositivo. Las antiguas guardaban «12,5» como se escribe. */
-function readCopy(raw: string | null): (Draft & { _savedAt?: number }) | null {
+function readCopy(raw: string | null): Copy | null {
   try {
-    const d = JSON.parse(raw ?? "");
+    const { _savedAt, _confirmed, ...d } = JSON.parse(raw ?? "");
     if (!Array.isArray(d.selection) || typeof d.expected_revision !== "number") return null;
     const finishes = normalizeFinishes(d.finishes);
-    return {
+    const draft: Draft = {
       ...d,
+      share: validSharedParts(d.share) ? d.share : undefined,
       selection: d.selection.map((s: Selection) => ({ ...s, quantity: canonicalDecimal(String(s.quantity ?? "")) })),
       finishes: { ...finishes, tile_height: finishes.tile_height && canonicalDecimal(finishes.tile_height) },
     };
+    return { draft, savedAt: _savedAt ?? 0, confirmed: readCopy(JSON.stringify(_confirmed ?? null))?.draft ?? null };
   } catch { return null; }
 }
 /** Lo guardado en el servidor, que es lo único que puede usar el render. */
@@ -211,6 +224,7 @@ export function RoomConfigurator({
   onState,
   onSaved,
   onProgress,
+  onSpread,
 }: {
   client: SupabaseClient;
   userId: string;
@@ -225,6 +239,8 @@ export function RoomConfigurator({
   onSaved?: () => void;
   /** Lo que tiene guardado este ambiente, para el avance del proyecto. */
   onProgress?: (choices: RoomChoices) => void;
+  /** El piso o las paredes de aquí llegaron a los demás ambientes. */
+  onSpread?: (spread: Spread) => void;
 }) {
   const previewUrl = useRef<string | null>(null);
   useEffect(
@@ -244,7 +260,7 @@ export function RoomConfigurator({
       const raw = localStorage.getItem(k);
       const copy = readCopy(raw);
       return copy ? [{ k, raw: raw!, copy }] : [];
-    }).sort((a, b) => (b.copy._savedAt ?? 0) - (a.copy._savedAt ?? 0));
+    }).sort((a, b) => b.copy.savedAt - a.copy.savedAt);
     const [latest, ...older] = copies;
     if (!latest) return null;
     try {
@@ -254,16 +270,18 @@ export function RoomConfigurator({
       }
       for (const { k, raw, copy } of older) {
         if (k !== backupKey.current) localStorage.removeItem(k);
-        if (!sameConfiguration(copy, latest.copy)) archiveBackup(key, raw);
+        if (!sameConfiguration(copy.draft, latest.copy.draft)) archiveBackup(key, raw);
       }
     } catch {}
     return latest.copy;
   }
-  const keep = (d: Draft) => writeBackup(backupKey.current, d);
+  /** Lo último que confirmó el servidor: con ello se distingue lo elegido aquí de lo que llegó de otro ambiente. */
+  const confirmed = useRef<Draft | null>(null);
+  const keep = (d: Draft) => writeBackup(backupKey.current, { ...d, _confirmed: confirmed.current });
   function clearBackup(sent: Draft) {
     for (const k of roomBackups(key)) {
       const copy = readCopy(localStorage.getItem(k));
-      if (k === backupKey.current || (copy && sameConfiguration(copy, sent))) localStorage.removeItem(k);
+      if (k === backupKey.current || (copy && sameConfiguration(copy.draft, sent))) localStorage.removeItem(k);
     }
   }
   const [draft, setDraft] = useState<Draft>({
@@ -284,6 +302,9 @@ export function RoomConfigurator({
   /** No se pudo leer lo guardado: editar encima lo reemplazaría sin verlo. */
   const [unread, setUnread] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
+  /** El piso y las paredes son del proyecto; en baños y zona de labores se pueden cambiar. */
+  const role = roomRole(visit.space);
+  const [shared, setShared] = useState<Remote["shared"]>();
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
       if (dirty) e.preventDefault();
@@ -313,6 +334,8 @@ export function RoomConfigurator({
   const unanswered = useRef<Draft | null>(null);
   const attempts = useRef(0);
   const operation = useRef(false);
+  const inFlight = useRef<Promise<void> | null>(null);
+  const projectWork = sharedWorkKey(userId, project.id);
   const tileHeightValid = validTileHeight(draft.finishes.tile_height);
   const repeated = (index: number) => isRepeated(draft.selection, index);
   const valid = isComplete(draft);
@@ -321,6 +344,7 @@ export function RoomConfigurator({
   const fixed = project.projectType === "obra_gris";
   const width = Number(visit.width), length = Number(visit.length), height = Number(visit.wallHeight);
   const areas = roomAreas(visit);
+  const measures = { width: visit.width, length: visit.length, height: visit.wallHeight };
   type Surface = keyof typeof areas;
   function remainingArea(surface: Surface, exceptIndex?: number) {
     const used = draft.selection.filter((line, index) => index !== exceptIndex && line.unit === "m2" &&
@@ -385,6 +409,9 @@ export function RoomConfigurator({
   /** Zona en la que quedaría el producto. Vacía si el asesor debe escribirla. */
   function targetFor(product:Product) {
     const headings = categoryOptions([product.category || ""]);
+    // Lo que cubre solo una parte del piso o de los muros es de este ambiente; lo que los cubre enteros, del proyecto.
+    const part = original ? operationType==="split" && partIn(original) : scope!=="Completo" && surface && partOf(surface);
+    if (role && part) return ownZone(part, product.name);
     return original?.target || surface || category || (headings.length===1 ? (headings[0]==="Pared"?"Paredes":headings[0]) : "");
   }
   const chosen = (product:Product) => {
@@ -437,7 +464,7 @@ export function RoomConfigurator({
     const unit = included ? "unit" : unitFor(product);
     const quantity = included ? "1" : original && original.unit===unit ? (operationType==="split"?custom:original.quantity) : surface && unit==="m2" ? measuredQuantity :
       unit==="m2" ? (target==="Piso" || target==="Paredes" ? remainingArea(target,editing ?? undefined) : "") : "1";
-    const line = {product_id:product.id,sku:product.sku,name:product.name,target,unit,quantity};
+    const line = {product_id:product.id,sku:product.sku,name:product.name,category:product.category,target,unit,quantity};
     let selection = [...draft.selection,line];
     let index = draft.selection.length;
     if(original && editing!==null) {
@@ -455,7 +482,7 @@ export function RoomConfigurator({
     const floor = target==="Piso";
     change({selection, ...(floor ? {finishes:{...draft.finishes, floor_type: floorTypeOf(product.material) || null}} : {})});
     setEditing(null);setAdding(false);setCompare([]);
-    setNotice(`${product.name.trim()}${finishName(product) ? `, ${finishName(product)}` : ""}: ${previous>=0 || (original && operationType==="replace") ? "cambiado" : "añadido"}${target ? ` en ${target.toLowerCase()}` : ". Escribe en qué zona va"}.`);
+    setNotice(`${product.name.trim()}${finishName(product) ? `, ${finishName(product)}` : ""}: ${previous>=0 || (original && operationType==="replace") ? "cambiado" : "añadido"}${target ? ` en ${target.toLowerCase()}${isShared(line) ? " de todo el proyecto" : ""}` : ". Escribe en qué zona va"}.`);
     focusLine(index, isIncomplete(selection, index));
   }
   const inArea = "Incluido en el precio por metraje";
@@ -495,11 +522,39 @@ export function RoomConfigurator({
     if (disabled || operation.current || !pendingSave.current || !isComplete(currentDraft.current)) return;
     operation.current = true;
     setSaving(true);
-    await track(key, sendConfiguration());
+    inFlight.current = track(key, sendConfiguration());
+    await inFlight.current;
     setSaving(false);
   }
+  /** El servidor confirmó el reparto: el resto del proyecto tiene ahora lo mismo que este ambiente. */
+  function showSpread(parts: SharedPart[], saved: RoomContent<Selection>, spread?: Spread) {
+    setShared(old => ({ piso: null, paredes: null, ...old,
+      ...Object.fromEntries(parts.map(part => [part, isEmptyPart(saved, part) ? null : sharedChoice(saved, part)])) }));
+    if (!spread) return;
+    onSpread?.(spread);
+    const titles = roomTitles(project.visits);
+    const rooms = spread.waiting.flatMap(id => titles.get(id) ?? []);
+    const what = parts.length > 1 ? "El piso y las paredes se añadirán" : parts[0] === "piso" ? "El piso se añadirá" : "Las paredes se añadirán";
+    if (rooms.length) setNotice(`${what} al medir ${rooms.join(", ")}.`);
+  }
+  /** Lo de esta pantalla sobre lo que guardó el servidor, si allí solo cambió el piso o las paredes del proyecto. */
+  function rebased(mine: Draft, server: Draft): Draft | null {
+    for (const known of [confirmed.current, unanswered.current]) {
+      const same = (field: "photo_key" | "render_id") => [known, mine].some(d => (d?.[field] ?? null) === (server[field] ?? null));
+      if (!known || !same("photo_key") || !same("render_id")) continue;
+      const both = joined<Selection>(known, mine, server, mine.share);
+      if (both && both.selection.length <= MAX_LINES) return {
+        ...mine, ...both,
+        expected_revision: server.expected_revision,
+        source_revision: server.source_revision,
+        measures: mine.measures && known.measures && !sameMeasures(mine.measures, known.measures) ? mine.measures : server.measures,
+        review_quantities: mine.review_quantities || server.review_quantities,
+      };
+    }
+    return null;
+  }
   async function sendConfiguration() {
-    let rebased = false;
+    let conflicts = 0;
     try {
       for (;;) {
         const sent = currentDraft.current;
@@ -509,6 +564,7 @@ export function RoomConfigurator({
           const r = await integrationRequest<{
             record: NonNullable<Remote["record"]>;
             photo_url: string | null;
+            spread?: Spread;
           }>(client, configuration, {
             ...sent,
             source_revision: visit.revision,
@@ -520,6 +576,8 @@ export function RoomConfigurator({
           setFailure(null);
           onSaved?.();
           reportProgress.current?.(roomChoices(r.record.snapshot));
+          confirmed.current = fromServer(r.record);
+          if (sent.share?.length) showSpread(sent.share, confirmed.current, r.spread);
           if (currentDraft.current === sent) {
             put(fromServer(r.record));
             mark(false);
@@ -528,19 +586,27 @@ export function RoomConfigurator({
             return;
           }
           // Se eligió algo más mientras se guardaba: sigue sobre la versión recién guardada.
-          put({ ...currentDraft.current, expected_revision: r.record.revision, source_revision: r.record.source_revision });
+          put({ ...currentDraft.current, share: pendingShare(currentDraft.current, sent), expected_revision: r.record.revision, source_revision: r.record.source_revision });
           keep(currentDraft.current);
           // En pantalla lo envía el guardado automático; si el ambiente ya se cerró, no lo haría nadie.
           if (!gone.current || !isComplete(currentDraft.current)) return;
         } catch (e) {
           const code = errorCode(e);
-          if (code === "ROOM_REVISION_CONFLICT" && !rebased) {
+          if (code === "ROOM_REVISION_CONFLICT" && conflicts++ < 3) {
             const remote = await integrationRequest<Remote>(client, configuration).catch(() => null);
             const server = remote?.record && fromServer(remote.record);
             // El guardado anterior llegó aunque se perdiera la respuesta: no son dos versiones.
             if (server && [sent, unanswered.current].some(d => d && sameConfiguration(d, server))) {
-              rebased = true;
+              confirmed.current = server;
               put({ ...currentDraft.current, expected_revision: server.expected_revision });
+              continue;
+            }
+            // Desde otro ambiente se cambió el piso o las paredes de todo el proyecto: se une a lo elegido aquí.
+            const both = server && rebased(currentDraft.current, server);
+            if (both) {
+              confirmed.current = server;
+              setShared(remote.shared);
+              put(both);
               continue;
             }
           }
@@ -555,14 +621,17 @@ export function RoomConfigurator({
       operation.current = false;
     }
   }
+  const ownTiles = (d: Draft): Draft => ({ ...d, ...withOwnTiles<Selection>(d, role) });
   function fromServer(record: Remote["record"]): Draft {
     return {
       expected_revision: record?.revision ?? 0,
       source_revision: record?.source_revision ?? visit.revision ?? 0,
-      selection: record?.snapshot.selection ?? [],
+      ...withOwnTiles<Selection>({ selection: record?.snapshot.selection ?? [], finishes: normalizeFinishes(record?.snapshot.finishes) }, role),
       photo_key: record?.snapshot.photo_key ?? null,
-      finishes: normalizeFinishes(record?.snapshot.finishes),
+      // Lo guardado antes no dice sus medidas: son las de ahora si la visita no ha cambiado desde entonces.
+      measures: record?.snapshot.measures ?? (!record || record.source_revision === visit.revision ? measures : undefined),
       render_id: record?.snapshot.render_id ?? null,
+      ...(record?.snapshot.review_quantities ? { review_quantities: true } : {}),
     };
   }
   function retrySave() {
@@ -578,6 +647,8 @@ export function RoomConfigurator({
       attempts.current = 0;
       setFailure(null);
       mark(true);
+      confirmed.current = fromServer(remote.record);
+      setShared(remote.shared);
       put({ ...currentDraft.current, expected_revision: remote.record?.revision ?? 0 });
     } catch (e) {
       setFailure({ code: "ROOM_REVISION_CONFLICT", text: errorText(e) });
@@ -586,7 +657,8 @@ export function RoomConfigurator({
   const saveRef = useRef(saveConfiguration);
   saveRef.current = saveConfiguration;
   useEffect(() => {
-    if (disabled || saving || !dirty || !valid || paused.current) return;
+    // Una zona a medio escribir se guarda al terminarla.
+    if (disabled || saving || !dirty || !valid || paused.current || writing.current) return;
     const timer = setTimeout(
       () => {
         if (navigator.onLine) void saveRef.current();
@@ -615,6 +687,8 @@ export function RoomConfigurator({
       window.removeEventListener("online", online);
       gone.current = true;
       if (!paused.current) void saveRef.current();
+      // El ambiente que se abre ahora espera a tener el piso y las paredes recién elegidos aquí.
+      if (operation.current && currentDraft.current.share?.length && inFlight.current) void track(projectWork, inFlight.current);
     };
   }, []);
   const [query, setQuery] = useState("");
@@ -691,9 +765,45 @@ export function RoomConfigurator({
 
   const disabled =
     !visit.revision || !!visit.dirty || !!project.dirty || loading || unread;
-  function change(patch: Partial<Draft>) {
+  /** Lo de este ambiente es lo del proyecto, o el proyecto aún no tiene nada: elegir aquí es elegir para todos. */
+  function together(d: Draft, part: SharedPart) {
+    const choice = shared?.[part];
+    return role === "common" && (!choice || !!d.share?.includes(part) || isEmptyPart(d, part) || partKey(d, part) === choiceKey(choice, part));
+  }
+  /** Lo que falta por llevar a los demás ambientes después de guardar `sent`. */
+  const pendingShare = (now: Draft, sent: Draft) => now.share?.filter(part => !sent.share?.includes(part) || partKey(now, part) !== partKey(sent, part));
+  /** Una zona a medio escribir no dice nada: «Piso» pasa por «Pis» al convertirse en «Piso balcón». */
+  const writing = useRef<Draft | null>(null);
+  /** El piso o las paredes cambiaron: a quién le corresponde el cambio. */
+  function decide(old: Draft, next: Draft, renamed = false): Draft {
+    let result = next;
+    for (const part of sharedParts) {
+      if (!role || partKey(old, part) === partKey(next, part)) continue;
+      // Con otro nombre de zona, el material queda solo aquí y el proyecto conserva el suyo: para quitarlo de todos está «Quitar».
+      const left = renamed && isEmptyPart(next, part);
+      const share = (result.share ?? []).filter(other => other !== part);
+      // Volver a lo que ya lleva el proyecto no es una elección nueva, salvo que la anterior ya vaya en camino.
+      const choice = shared?.[part], known = !!choice && !old.share?.includes(part) && partKey(next, part) === choiceKey(choice, part);
+      result = {
+        ...result,
+        share: together(old, part) && !left && !known ? [...share, part] : share.length ? share : undefined,
+        finishes: withOrigin(result.finishes, part, role === "flexible" ? "room" : left ? null : "project"),
+      };
+    }
+    return result;
+  }
+  /**
+   * `automatic`: completa el ambiente con lo del proyecto, no es una elección nueva.
+   * `writing`: se está escribiendo una zona; se decide al terminar, en `finishZone`.
+   */
+  function change(patch: Partial<Draft>, kind: "choice" | "automatic" | "writing" = "choice") {
     const old = currentDraft.current;
-    const next = { ...old, ...patch, finishes: { ...old.finishes, ...patch.finishes } };
+    let next: Draft = { ...old, ...patch, finishes: { ...old.finishes, ...patch.finishes } };
+    if (kind === "writing") writing.current ??= old;
+    if (kind === "choice") next = decide(old, next);
+    // Al guardar quedan las medidas de ahora: lo que se calculó con otras sigue pendiente de revisar.
+    if (outdated && !fixed && !("review_quantities" in patch) && needsReview(old.selection, next.selection, undefined, measures)) next.review_quantities = true;
+    if (outdated) next.measures = measures;
     put(next);
     mark(true);
     // El servidor rechazó un dato: al corregirlo se vuelve a intentar.
@@ -702,16 +812,93 @@ export function RoomConfigurator({
       setFailure(null);
     }
     if (!keep(next)) setFailure({ code: "", text: NO_SPACE });
+    return next;
   }
+  /** Se terminó de escribir una zona. */
+  function finishZone() {
+    const before = writing.current;
+    if (!before) return;
+    writing.current = null;
+    const now = currentDraft.current, next = decide(before, now, true);
+    put({ ...next });
+    mark(true);
+    keep(next);
+    for (const part of sharedParts) {
+      if (role !== "common" || partKey(before, part) === partKey(next, part)) continue;
+      const floor = part === "piso";
+      if (next.share?.includes(part)) setNotice(`${floor ? "El piso cambió" : "Las paredes cambiaron"} en todo el proyecto.`);
+      else if (isEmptyPart(next, part)) setNotice(`Con ese nombre, el material queda solo en este ambiente. El resto del proyecto conserva ${floor ? "su piso" : "sus paredes"}.`);
+    }
+  }
+  const isShared = (line: Selection) => { const part = partIn(line); return !!part && !!currentDraft.current.share?.includes(part); };
   const setLine = (index: number, patch: Partial<Selection>) =>
     change({ selection: draft.selection.map((line, i) => i === index ? { ...line, ...patch } : line) });
   function changeFinishes(patch: Partial<RoomFinishes>) {
-    change({ finishes: { ...draft.finishes, ...patch } });
+    return change({ finishes: { ...draft.finishes, ...patch } });
+  }
+  const measuresKey = Object.values(measures).join("|");
+  /** Las medidas cambiaron en otra visita y no se sabe con cuáles se calculó lo guardado. */
+  const outdated = !draft.measures && draft.expected_revision > 0 && draft.source_revision !== visit.revision;
+  // El piso y las paredes del proyecto llegan solos a este ambiente, y siguen a sus medidas si se corrigen.
+  useEffect(() => {
+    // Con el detalle abierto se está escribiendo una cantidad: lo que falta por cubrir se calcula al cerrarlo.
+    if (disabled || paused.current || writing.current || detailIndex !== null) return;
+    const old = currentDraft.current, known = old.measures;
+    const used = settledMeasures(known, measures);
+    const changed = !!known && !sameMeasures(known, used);
+    const selection = changed && !fixed ? refitted(old.selection, known, used) : old.selection;
+    let next: RoomContent<Selection> = selection === old.selection ? old : { ...old, selection };
+    for (const part of sharedParts) {
+      const choice = shared?.[part];
+      if (!role || !choice || old.share?.includes(part) || !follows(role, next, part) || partKey(next, part) === choiceKey(choice, part)) continue;
+      // Un piso distinto, de cuando se elegía por ambiente, no se cambia solo: se pregunta en su fila.
+      if (role === "common" && !isEmptyPart(next, part)) continue;
+      const filled = withShared(next, choice, part, { measures: used, byArea: fixed, stale: outdated });
+      if (filled && filled.selection.length <= MAX_LINES) next = filled;
+    }
+    const review = changed && !fixed && needsReview(old.selection, carried(selection, next), known, used);
+    if (next !== old || (review && !old.review_quantities))
+      change({ selection: next.selection, finishes: next.finishes, ...(known ? { measures: used } : {}), ...(review ? { review_quantities: true } : {}) }, "automatic");
+    // No hay cantidades que dependan de ellas: basta con recordarlas.
+    else if (changed) put({ ...old, measures: used });
+    // Las funciones cambian en cada render; aquí están los datos de los que depende.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled, draft, shared, role, fixed, measuresKey, visit.revision, detailIndex]);
+  /** Este ambiente pasa a usar lo del proyecto, o lo hará cuando se mida. */
+  function takeProjectChoice(part: SharedPart, choice: SharedChoice<Selection>) {
+    const content = currentDraft.current;
+    const filled = withShared(content, choice, part, { measures: settledMeasures(content.measures, measures), byArea: fixed, stale: outdated });
+    change(filled || { finishes: withOrigin(content.finishes, part, "project") }, "automatic");
+  }
+  /** De quién es el piso o las paredes de este ambiente. */
+  function sharedNote(part: SharedPart) {
+    const choice = shared?.[part];
+    // La fila se llama «Muros» en Obra gris y «Paredes» en Remodelación.
+    const say = part === "piso" ? { same: "El mismo", the: "el", these: "este", change: "cambiarlo", none: "Sin el piso" }
+      : fixed ? { same: "Los mismos", the: "los", these: "estos", change: "cambiarlos", none: "Sin los muros" }
+      : { same: "Las mismas", the: "las", these: "estas", change: "cambiarlas", none: "Sin las paredes" };
+    const empty = isEmptyPart(draft, part), sharing = draft.share?.includes(part);
+    if (!role || (role === "flexible" && empty && !choice)) return null;
+    const name = choice ? [...choice.lines.map(line => lineName(line)), wallLabel(choice.wall)].filter(Boolean).join(" y ") : "";
+    const useProject = choice && <button type="button" disabled={disabled} onClick={() => takeProjectChoice(part, choice)}>Usar {say.the} del proyecto</button>;
+    if (choice && empty && !sharing && follows(role, draft, part)) return <span>En el proyecto: {name}. {areaOf(part, measures) > 0
+      ? "Aquí la superficie ya tiene otros materiales." : "Faltan las medidas de este ambiente."}</span>;
+    if (role === "common") return !choice || sharing || partKey(draft, part) === choiceKey(choice, part)
+      ? <span>{say.same} en todo el proyecto.</span>
+      : <span className={base.choice}><span>El resto del proyecto lleva {name}.</span>{useProject}
+          <button type="button" disabled={disabled} onClick={() => change({ share: [...(draft.share ?? []), part], finishes: withOrigin(draft.finishes, part, "project") })}>Usar {say.these} en todos</button></span>;
+    if (originOf(draft.finishes, part) === "project") return <span>{say.same} del proyecto. Aquí puedes {say.change}.</span>;
+    return <span className={base.choice}><span>{empty ? `${say.none} del proyecto.` : "Solo en este ambiente."}</span>{useProject}</span>;
   }
   const wallButtons = () => wallOptions.map(option => <button type="button" key={option.id} aria-pressed={wall===option.id} disabled={disabled}
-    onClick={()=>changeFinishes({wall: wall===option.id ? null : option.id})}>
+    onClick={()=>{
+      const { share } = changeFinishes({wall: wall===option.id ? null : option.id});
+      if (role==="common" && share?.includes("paredes")) setNotice(`${option.label}: ${wall===option.id ? "quitado de" : "elegido para"} todo el proyecto.`);
+    }}>
     {wall===option.id && <Icon name="check" size={16}/>}{option.label}</button>);
-  const chooseRender = useRef((id: string | null) => change({ render_id: id })).current;
+  const latestChange = useRef(change);
+  latestChange.current = change;
+  const chooseRender = useRef((id: string | null) => { latestChange.current({ render_id: id }); }).current;
   useEffect(() => {
     onState?.({
       revision: draft.expected_revision,
@@ -740,6 +927,7 @@ export function RoomConfigurator({
     try {
       // Un guardado o una foto de la visita anterior a este ambiente puede no haber terminado.
       await settled(key);
+      await settled(projectWork);
       const result = await integrationRequest<Remote>(client, configuration);
       const server = fromServer(result.record);
       if (replace) {
@@ -749,24 +937,38 @@ export function RoomConfigurator({
           try { if (old) archiveBackup(key, old); } catch {}
         }
       }
-      const found = replace ? null : adoptBackup();
-      const copy = found && !sameConfiguration(found, server) ? found : null;
+      const copied = replace ? null : adoptBackup();
+      const found = copied && ownTiles(copied.draft);
+      confirmed.current = copied?.confirmed ? ownTiles(copied.confirmed) : null;
+      // Se guardó este ambiente, pero no se sabe si el piso o las paredes llegaron a los demás: se envía otra vez.
+      const unshared = found?.share?.length ? { ...server, share: found.share } : null;
+      let copy = found && !sameConfiguration(found, server) ? found : unshared;
       if (found && !copy) clearBackup(found);
+      // Mientras tanto pudo llegar el piso o las paredes del proyecto: no son dos versiones.
+      if (copy && copy.expected_revision < server.expected_revision) {
+        // Aquí quedó sin confirmar un piso para todo el proyecto y ahora hay otro, quizá el de antes, elegido después: decide la persona.
+        const mine = copy;
+        const clash = mine.share?.some(part => partKey(mine, part) !== partKey(server, part));
+        if (!clash) copy = rebased(copy, server) ?? copy;
+      }
+      confirmed.current = server;
+      setShared(result.shared);
       put(copy ?? server);
       mark(!!copy);
       setUnread(false);
       attempts.current = 0;
       // La copia parte de una versión anterior: se comparan antes de tocar nada.
-      const outdated = !!copy && copy.expected_revision < server.expected_revision;
-      paused.current = outdated ? "ROOM_REVISION_CONFLICT" : "";
-      setFailure(outdated ? { code: paused.current, text: integrationMessages.ROOM_REVISION_CONFLICT } : null);
+      const behind = !!copy && copy.expected_revision < server.expected_revision;
+      paused.current = behind ? "ROOM_REVISION_CONFLICT" : "";
+      setFailure(behind ? { code: paused.current, text: integrationMessages.ROOM_REVISION_CONFLICT } : null);
       setDetailIndex(null);
       setEditing(null);
       setPhoto(copy && copy.photo_key !== server.photo_key ? null : result.photo_url);
     } catch (e) {
       const copy = adoptBackup();
       if (copy) {
-        put(copy);
+        confirmed.current = copy.confirmed && ownTiles(copy.confirmed);
+        put(ownTiles(copy.draft));
         mark(true);
       } else setUnread(true);
       setFailure({ code: errorCode(e), text: errorText(e, "No se pudieron cargar los acabados guardados.") });
@@ -828,6 +1030,17 @@ export function RoomConfigurator({
     })().catch(() => {});  // Sin respuesta, la línea sigue diciendo que su precio se consulta al cotizar.
     return () => { active = false; };
   }, [missingPublished]);
+  // El piso del proyecto puede no estar entre las referencias de este espacio: se consulta para saber su precio y su acabado.
+  const elsewhere = visible && !searching && items.length ? [...new Map([...draft.selection, ...sharedParts.flatMap(part => shared?.[part]?.lines ?? [])]
+    .filter(line => line.sku && line.product_id.includes(":") && !productOf(line.product_id)).map(line => [line.product_id, line.sku!]))] : [];
+  useEffect(() => {
+    let active = true;
+    for (const [id, sku] of elsewhere) void productFor(client, { product_id: id, sku }).then(item => {
+      if (active && item?.id === id) setSeen(old => ({ ...old, [id]: item as Product }));
+    });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, elsewhere.join()]);
   async function upload(file: File) {
     if (disabled || uploading) return;
     setUploading(true);
@@ -917,10 +1130,10 @@ export function RoomConfigurator({
           </div>
         </div>}
         {notice && <p role="status" className="status-note mb-3">{notice}</p>}
-        {!planned && draft.expected_revision > 0 && !!visit.revision && draft.source_revision !== visit.revision && (
+        {!planned && draft.expected_revision > 0 && !!visit.revision && (outdated || draft.review_quantities) && (
           <div className="quote-issues mb-4">
             <p>Los datos del ambiente cambiaron después de elegir los acabados. Revisa las cantidades.</p>
-            <div className="quote-flow-actions"><Button disabled={disabled} onClick={() => change({ source_revision: visit.revision! })}>Las cantidades están bien</Button></div>
+            <div className="quote-flow-actions"><Button disabled={disabled} onClick={() => change({ source_revision: visit.revision!, review_quantities: undefined, measures })}>Las cantidades están bien</Button></div>
           </div>
         )}
         {areas.Piso > 0 && <div className="material-area">
@@ -1018,9 +1231,13 @@ export function RoomConfigurator({
               const detail = isWall ? <>
                 {tileNames && <span>Enchape: {tileNames}</span>}
                 {wallHelp && <span>{wallHelp}{fixed ? "" : stucco===null ? ` Su valor queda ${wallMissing}.` : stucco>0 ? " Se suma por m² al cotizar." : ""}</span>}
-              </> : lines.length ? lines.map(({line, index}) => <span key={index} className={base.reference}>
-                {lineName(line)}{lines.length > 1 && changeButton(index)}
-              </span>) : !available && (element.category && searching ? "Consultando catálogo…" : "Sin referencias para este ambiente");
+                {sharedNote("paredes")}
+              </> : <>
+                {lines.length ? lines.map(({line, index}) => <span key={index} className={base.reference}>
+                  {lineName(line)}{lines.length > 1 && changeButton(index)}
+                </span>) : !available && <span>{element.category && searching ? "Consultando catálogo…" : "Sin referencias para este ambiente"}</span>}
+                {element.id === "piso" && sharedNote("piso")}
+              </>;
               return <BaseFinishRow key={element.id} element={element} detail={detail}>
                 {isWall && wallButtons()}
                 {lines.length === 1 && changeButton(lines[0].index)}
@@ -1043,7 +1260,7 @@ export function RoomConfigurator({
             const lookup = visible && (product
               ? hasReviewCatalog && !s.product_id.includes(":") && !product.images?.some(image => image.url)
               : !searching);
-            const close = () => setDetailIndex(null);
+            const close = () => { finishZone(); setDetailIndex(null); };
             return <SelectedMaterialCard key={`${s.product_id}:${i}`} index={i}
               client={client} line={s} product={product} lookup={lookup} title={lineTitle(s)}
               quantity={covered(s) ? "Incluido por metraje" : quantityLabel(s)} cost={lineCost(s)}
@@ -1054,6 +1271,8 @@ export function RoomConfigurator({
                   close();
                   setEditing(null);
                   change({ selection: draft.selection.filter((_, j) => j !== i) });
+                  if (role === "common" && partIn(s)) setNotice(isShared(s) ? `${lineName(s)}: quitado de todo el proyecto.`
+                    : `${lineName(s)}: quitado de este ambiente. El resto del proyecto conserva ${partIn(s) === "piso" ? "su piso" : "sus paredes"}.`);
                   if (draft.selection.length > 1) focusLine(Math.min(i, draft.selection.length - 2));
                   else showPicker();
                 }}>
@@ -1067,13 +1286,20 @@ export function RoomConfigurator({
             <fieldset disabled={disabled} className="material-edit">
               <legend className="sr-only">{s.sku} · {lineName(s)}</legend>
               {!fixed && s.unit === "m2" && <div className="col-span-full text-sm">
-                <p>Usa las medidas del ambiente o ajusta la cantidad para un revestimiento parcial.</p>
+                <p>{role === "common" && partIn(s) ? "La referencia es la misma en todo el proyecto. El área es la de este ambiente: usa sus medidas o ajústala."
+                  : "Usa las medidas del ambiente o ajusta la cantidad para un revestimiento parcial."}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {(["Piso", "Paredes"] as const).map(surface => {
                     const amount = remainingArea(surface, i);
+                    // Una zona particular de esa superficie sigue siendo de este ambiente: solo cambia su área.
+                    const kind = surfaceIn(s);
+                    const own = !!role && !!s.target.trim() && !partIn(s) && !!kind && (kind === "piso") === (surface === "Piso");
                     return <button key={surface} type="button" disabled={!amount}
                       className="rounded border px-3 py-2 disabled:opacity-50"
-                      onClick={() => setLine(i, { target: surface, quantity: amount })}>
+                      onClick={() => {
+                        change({ selection: draft.selection.map((line, j) => j === i ? { ...line, target: own ? line.target : surface, quantity: amount } : line) }, "writing");
+                        finishZone();
+                      }}>
                       {surface} · {amount ? Number(amount).toLocaleString("es-CO") + " m² disponibles" :
                         areas[surface] ? "sin área disponible" : "faltan medidas"}
                     </button>;
@@ -1120,7 +1346,8 @@ export function RoomConfigurator({
                   value={s.target}
                   aria-invalid={!s.target.trim() || repeated(i)}
                   aria-describedby={!s.target.trim() || repeated(i) ? `zone-${i}` : undefined}
-                  onChange={(e) => setLine(i, { target: e.target.value })}
+                  onChange={(e) => change({ selection: draft.selection.map((line, j) => j === i ? { ...line, target: e.target.value } : line) }, "writing")}
+                  onBlur={finishZone}
                 />
                 {(!s.target.trim() || repeated(i)) && <span id={`zone-${i}`} className="form-error">
                   {repeated(i) ? "Este producto ya está en esa zona. Cambia la zona o suma la cantidad en una sola línea." : "Escribe dónde va, por ejemplo piso o mesón."}</span>}

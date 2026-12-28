@@ -1,5 +1,7 @@
 /** Copia en este dispositivo de lo elegido en un ambiente, una por pestaña. Se borra cuando el servidor confirma. */
 export const roomBackupKey = (userId: string, visitId: string) => `miranda-room:${userId}:${visitId}`;
+/** Mientras se lleva el piso o las paredes a los demás ambientes del proyecto, el que se abre espera. */
+export const sharedWorkKey = (userId: string, projectId: string) => `miranda-shared:${userId}:${projectId}`;
 export function roomBackups(key: string) {
   // Con el almacenamiento bloqueado por el navegador no hay copias, pero se sigue guardando en el servidor.
   try { return Object.keys(localStorage).filter(k => k === key || k.startsWith(key + ":tab:")); } catch { return []; }

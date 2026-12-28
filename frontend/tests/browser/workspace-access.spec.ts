@@ -145,6 +145,8 @@ test.beforeEach(async ({ page }) => {
     }
     // Avance de los ambientes: sin nada guardado todavía.
     if (pathname === "/api/v1/rooms/progress") return route.fulfill({ json: {} });
+    // Piso y paredes compartidos: nada que completar, salvo en las pruebas que lo usan.
+    if (pathname === "/api/v1/rooms/sync") return route.fulfill({ json: { rooms: {}, waiting: [] } });
     if (pathname === `/api/v1/drafts/quotation_terms/${project.id}`) {
       return route.fulfill({ json: { record: request.method() === "POST"
         ? { revision: request.postDataJSON().expected_revision + 1, payload: request.postDataJSON().payload } : null } });
@@ -1391,7 +1393,8 @@ test("a room changed on another device offers both versions and the chosen rende
   await alert.getByRole("button", { name: "Dejar lo de esta pantalla" }).click();
   await expect(alert).toHaveCount(0);
   await expect.poll(() => (record.snapshot.finishes as Record<string, unknown>).ceiling, { timeout: 10000 }).toBe("drywall_liso");
-  record = { ...record, revision: 9, snapshot: { ...record.snapshot, finishes: { ceiling: "drywall_liso", wall: "estucado_liso" } } };
+  // Solo con las paredes se uniría, porque son de todo el proyecto; la altura del enchape es de este ambiente.
+  record = { ...record, revision: 9, snapshot: { ...record.snapshot, finishes: { ceiling: "drywall_liso", wall: "estucado_liso", tile_height: "1.5" } } };
   await ceiling.getByRole("button", { name: "Estuco" }).click();
   await alert.getByRole("button", { name: "Usar lo guardado" }).click({ timeout: 10000 });
   await expect(ceiling.getByRole("button", { name: "Drywall liso" })).toHaveAttribute("aria-pressed", "true");
@@ -1739,9 +1742,9 @@ test("obra gris keeps paint in the catalog and out of base finishes on desktop a
 });
 
 const remodelRooms = {
-  Cocina: ["Paredes", "Cielo raso"],
+  Cocina: ["Piso", "Paredes", "Cielo raso"],
   Sala: ["Centro de entretenimiento", "Iluminación", "Piso", "Paredes", "Techo (cielo raso)"],
-  "Zona de Labores": ["Puerta", "Mueble", "Baldosa de enchape", "Altura del enchape", "Paredes", "Cielo raso"],
+  "Zona de Labores": ["Puerta", "Mueble", "Piso", "Baldosa de enchape", "Altura del enchape", "Paredes", "Cielo raso"],
 };
 for (const [space, rows] of Object.entries(remodelRooms)) {
   test(`remodelación shows base finishes with the obra gris design in ${space}`, async ({ page }, info) => {

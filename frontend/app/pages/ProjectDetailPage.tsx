@@ -7,6 +7,8 @@ import type { Project, Visit } from "../lib/types";
 import { dateLabel, roomSelection, roomTitles, spaces } from "../lib/types";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { roomAreas } from "../lib/room-areas";
+import { useSharedFinishes } from "../lib/useSharedFinishes";
+import type { Spread } from "../../../backend/src/shared-finishes";
 import { byArea, type ChoicesOf } from "../lib/project-progress";
 import { roomChoices, roomProgress, type RoomChoices } from "../../../backend/src/room-progress";
 import { DecimalInput } from "../components/DecimalInput";
@@ -79,6 +81,8 @@ export function ProjectDetailPage({
   const { zones, failed: zonesFailed, reload: reloadZones } = usePlanZones(planned ? project.builderUnitId : null);
   const [editingZones, setEditingZones] = useState(false);
   const [saves, setSaves] = useState(0);
+  const applySpread = ({ rooms }: Spread) => Object.entries(rooms).forEach(([id, choices]) => onProgress(id, choices));
+  useSharedFinishes({ client, userId, project, open: visit?.id, quoteOpen, onFilled: spread => { applySpread(spread); setSaves(n => n + 1); } });
   const zoneLabels = (zones?.length ? zones : zonePresets).map(z => z.label.toLowerCase());
   const visitFor = (label: string) => project.visits.find(v => v.name.trim().toLowerCase() === label.toLowerCase());
   const titles = roomTitles(project.visits);
@@ -210,6 +214,7 @@ export function ProjectDetailPage({
             onQuote={() => onSectionChange(true)}
             next={nextRoom(visit)}
             onProgress={onProgress}
+            onSpread={applySpread}
             onSaved={() => setSaves(n => n + 1)}
             fixed={planned}
             shown={!quoteOpen}
@@ -242,6 +247,7 @@ function RoomWorkspace({
   next,
   onSaved,
   onProgress,
+  onSpread,
   fixed,
   shown,
 }: Pick<Props, "client" | "userId" | "project" | "onUpdateVisit" | "onProgress"> & {
@@ -249,6 +255,7 @@ function RoomWorkspace({
   next?: { label: string; go: () => void };
   onQuote: () => void;
   onSaved: () => void;
+  onSpread: (spread: Spread) => void;
   /** Obra gris con metraje: sin paso de medidas, el precio sale del metraje. */
   fixed: boolean;
   /** La cotización no la está tapando. */
@@ -382,6 +389,7 @@ function RoomWorkspace({
           onState={setRoom}
           onSaved={onSaved}
           onProgress={report}
+          onSpread={onSpread}
         />
       </div>
       <div hidden={tool !== "visual"}>

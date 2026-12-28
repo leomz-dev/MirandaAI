@@ -243,6 +243,7 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   await expect(detail.getByLabel("Cantidad", { exact: true })).toHaveValue("");
   await detail.getByRole("button", { name: /^Paredes ·/ }).click();
   await expect(detail.getByLabel("Cantidad", { exact: true })).toHaveValue("33,6");
+  await expect(detail.getByLabel("Zona de aplicación", { exact: true })).toHaveValue("Paredes");
   await detail.getByRole("button", { name: /^Piso ·.*disponibles/ }).click();
   await expect(detail.getByLabel("Cantidad", { exact: true })).toHaveValue("12");
   await detail.locator("fieldset").filter({ hasText: "PIS-TEST" }).screenshot({ path: "test-results/superficie.png" });

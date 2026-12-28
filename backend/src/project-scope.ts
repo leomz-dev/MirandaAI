@@ -44,7 +44,8 @@ export const selectionKey = (s: { product_id: string; target: string }) =>
 
 /** Lo que muestra un render: cada referencia en su zona y los acabados sin producto. Si cambia, ya no representa la propuesta. */
 export const shownWork = (products: { product_id: string; target: string }[], finishes?: { wall?: string | null; ceiling?: string | null } | null) =>
-  [...products.map(selectionKey), ...chosenFinishes(finishes).map((f) => `${f.key}|${f.name}`)].sort().join('\n');
+  // Un enchape elegido antes en «Paredes» puede llamarse ahora «Pared con enchape»: la imagen es la misma.
+  [...products.map((p) => selectionKey({ ...p, target: p.target.replace(/^\s*pared con (enchape|pintura)( \d+)?\s*$/i, 'Paredes') })), ...chosenFinishes(finishes).map((f) => `${f.key}|${f.name}`)].sort().join('\n');
 
 /** Tipos de piso nombrados por el negocio. Se reconocen por el campo Material del catálogo. */
 export const floorTypes = [
@@ -69,33 +70,33 @@ export type RoomElement = {
   category?: string;
   kind?: 'ceiling' | 'tileHeight' | 'wall';
 };
+const floor: RoomElement = { id: 'piso', label: 'Piso', category: 'Piso' };
 const ceiling: RoomElement = { id: 'cielo_raso', label: 'Cielo raso', kind: 'ceiling' };
 const walls: RoomElement = { id: 'paredes', label: 'Paredes', category: 'Pared', kind: 'wall' };
 const spaceElements: Record<string, RoomElement[]> = {
   Sala: [
     { id: 'centro_entretenimiento', label: 'Centro de entretenimiento' },
     { id: 'iluminacion', label: 'Iluminación', category: 'Iluminación' },
-    { id: 'piso', label: 'Piso', category: 'Piso' },
+    floor,
     walls,
     { ...ceiling, id: 'techo', label: 'Techo (cielo raso)' },
   ],
   'Zona de Labores': [
     { id: 'puerta', label: 'Puerta', category: 'Puertas' },
     { id: 'mueble', label: 'Mueble', category: 'Muebles' },
+    floor,
     { id: 'baldosa', label: 'Baldosa de enchape', category: 'Pared' },
     { id: 'altura_enchape', label: 'Altura del enchape', kind: 'tileHeight' },
     // El enchape de este espacio ya tiene su propio elemento.
     { ...walls, category: undefined },
     ceiling,
   ],
-  Cocina: [walls, ceiling],
-  Habitación: [walls, ceiling],
-  Baño: [walls, ceiling],
-  Comedor: [walls, ceiling],
 };
+// El piso y las paredes son los mismos en todo el proyecto: aparecen en cada ambiente.
+const commonElements: RoomElement[] = [floor, walls, ceiling];
 // Obra gris: proyecto de una constructora, con acabados base por espacio.
 const realEstateElements: RoomElement[] = [
-  { id: 'piso', label: 'Piso', category: 'Piso' },
+  floor,
   { ...walls, id: 'muros', label: 'Muros' },
   ceiling,
 ];
@@ -103,17 +104,23 @@ const realEstateElements: RoomElement[] = [
 /** Obra gris usa acabados base; Remodelación conserva los elementos del espacio. */
 export function roomElements(projectType: string | undefined, space: string): RoomElement[] {
   if (projectType === 'obra_gris') return realEstateElements;
-  return spaceElements[space] ?? [walls, ceiling];
+  return spaceElements[space] ?? commonElements;
 }
 
+/** De dónde sale el piso o las paredes de un baño o zona de labores: del proyecto o elegidos en el propio ambiente. */
+export type FinishOrigin = 'project' | 'room';
+const validOrigin = (value: unknown) => value === null || value === undefined || value === 'project' || value === 'room';
 export type RoomFinishes = {
   wall: WallOption | null;
   ceiling: CeilingOption | null;
   tile_height: string | null;
   floor_type: FloorType | null;
   confirmed: boolean;
+  floor_from: FinishOrigin | null;
+  wall_from: FinishOrigin | null;
 };
-export const emptyFinishes = (): RoomFinishes => ({ wall: null, ceiling: null, tile_height: null, floor_type: null, confirmed: false });
+export const emptyFinishes = (): RoomFinishes =>
+  ({ wall: null, ceiling: null, tile_height: null, floor_type: null, confirmed: false, floor_from: null, wall_from: null });
 
 /** Valida la parte de acabados de una configuración. Ausente equivale a vacío. */
 export function validFinishes(value: unknown): value is RoomFinishes | undefined {
@@ -122,7 +129,8 @@ export function validFinishes(value: unknown): value is RoomFinishes | undefined
   const f = value as Record<string, unknown>;
   const keys = Object.keys(f);
   return (
-    keys.every((key) => ['wall', 'ceiling', 'tile_height', 'floor_type', 'confirmed'].includes(key)) &&
+    keys.every((key) => ['wall', 'ceiling', 'tile_height', 'floor_type', 'confirmed', 'floor_from', 'wall_from'].includes(key)) &&
+    validOrigin(f.floor_from) && validOrigin(f.wall_from) &&
     (f.wall === null || f.wall === undefined || wallOptions.some((o) => o.id === f.wall)) &&
     (f.ceiling === null || f.ceiling === undefined || ceilingOptions.some((o) => o.id === f.ceiling)) &&
     (f.floor_type === null || f.floor_type === undefined || floorTypes.some((o) => o.id === f.floor_type)) &&
@@ -140,6 +148,8 @@ export function normalizeFinishes(value: unknown): RoomFinishes {
     tile_height: f.tile_height ?? null,
     floor_type: f.floor_type ?? null,
     confirmed: f.confirmed === true,
+    floor_from: f.floor_from ?? null,
+    wall_from: f.wall_from ?? null,
   };
 }
 

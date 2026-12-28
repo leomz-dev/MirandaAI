@@ -33,6 +33,7 @@ export type ApiDependencies = {
     get: (owner: string, room: string) => Promise<unknown>;
     save: (owner: string, room: string, input: unknown) => Promise<unknown>;
     upload: (owner: string, room: string, input: unknown) => Promise<unknown>;
+    sync: (owner: string, input: unknown) => Promise<unknown>;
     progress: (filter: { owner: string }) => Promise<unknown>;
   };
   renders?: {
@@ -433,10 +434,18 @@ export async function handleApi(
       return reply(await deps.rooms.progress({ owner: user.id }), 200, requestId);
     }
 
-    if (path.length === 3 && path[0] === 'rooms' && ['configuration', 'photo-upload'].includes(path[2])) {
-      await ownedRow('project_visits', path[1]);
+    const syncing = request.method === 'POST' && name === 'rooms/sync';
+    if (syncing || (path.length === 3 && path[0] === 'rooms' && ['configuration', 'photo-upload'].includes(path[2]))) {
+      if (!syncing) await ownedRow('project_visits', path[1]);
       if (!deps.rooms) throw new ApiError(503, 'ROOM_STORAGE_NOT_CONFIGURED');
       try {
+        if (syncing) {
+          const input = await readBody(request);
+          const project = (input as { project_id?: unknown } | null)?.project_id;
+          if (!uuid(project)) throw new ApiError(400, 'INVALID_ROOM_CONFIGURATION');
+          await ownedRow('projects', project);
+          return reply(await deps.rooms.sync(user.id, input), 200, requestId);
+        }
         if (path[2] === 'configuration') {
           return reply(
             request.method === 'GET'

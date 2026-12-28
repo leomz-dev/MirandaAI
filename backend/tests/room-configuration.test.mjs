@@ -58,6 +58,7 @@ test('the render chosen for the client is checked, kept by old tabs and dropped 
   if(path.includes('/project_visits?'))return Response.json([{project_id:owner}]);
   if(path.includes('/projects?'))return Response.json([{revision:1,city:'Barranquilla',execution_date:null}]);
   if(path.includes('/room_configuration_drafts?'))return Response.json([{snapshot:stored}]);
+  if(path.includes('/catalog_import_staging?'))return Response.json([]);
   if(path.includes('/room_renders?')){
    assert.match(path,new RegExp(`room_id=eq\\.${room}&owner_id=eq\\.${owner}&status=eq\\.succeeded`));
    return Response.json(path.includes(render)?[{id:render,storage_key:`${owner}/${room}/${render}.jpg`,request:{products:[chosen],finishes:{wall:'estucado_liso'},...source}}]:[]);

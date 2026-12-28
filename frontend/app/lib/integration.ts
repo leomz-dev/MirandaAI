@@ -52,6 +52,7 @@ export const integrationMessages: Record<string,string> = {
  PRIVATE_DRAFT_REVISION_CONFLICT:'Se guardó una versión distinta desde otro dispositivo. La tuya se conserva: compara antes de reemplazarla.',
  INVALID_PRIVATE_DRAFT:'Revisa los datos: hay alguno que no se puede guardar. Lo que escribiste sigue aquí.',
  ROOM_STORAGE_NOT_CONFIGURED:'Por ahora no se pueden guardar los acabados del ambiente. Lo elegido sigue en este dispositivo.',
+ ROOM_SHARE_PENDING:'Este ambiente quedó guardado, pero falta llevar el piso o las paredes a los demás. Lo reintentamos en unos segundos.',
  INVALID_ROOM_CONFIGURATION:'Revisa los productos: cantidades, unidades enteras y una sola vez cada producto por zona.',
  INVALID_ROOM_PHOTO:'La foto debe ser JPG o PNG, hasta 12 MB, y corresponder a este ambiente.',
  PLAN_VIEW_UNREADABLE:'No se pudo leer esta vista del plano. Elige otra o usa una foto del espacio.',
