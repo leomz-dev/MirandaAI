@@ -90,6 +90,8 @@ test('a render can start from a bare view built from the floor plan', async t =>
   const { prompt } = calls.provider[0];
   assert.match(prompt, /computer-generated view of an unfinished apartment room/);
   assert.match(prompt, /not listed stay as raw concrete/);
+  // En la primera prueba real apareció una ventana dentro de la ducha que el plano no tiene.
+  assert.match(prompt, /Never cut a new window, doorway or opening into a wall that image 1 shows solid; a listed door or window goes in an opening/);
   assert.doesNotMatch(prompt, /real photograph of a room that is going|keep their model, color and place/);
   assert.match(prompt, /Keep the camera position/);
   assert.equal(calls.finish[0].p_error_code, null);

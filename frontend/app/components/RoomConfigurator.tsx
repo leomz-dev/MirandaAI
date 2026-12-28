@@ -84,7 +84,7 @@ function readCopy(raw: string | null): (Draft & { _savedAt?: number }) | null {
 export type RoomState = {
   /** 0 si aún no hay configuración guardada. */
   revision: number;
-  selection: { product_id: string; name?: string; target: string; finish: string }[];
+  selection: { product_id: string; sku?: string; name?: string; target: string; finish: string }[];
   wall: RoomFinishes["wall"];
   ceiling: RoomFinishes["ceiling"];
   photo_key: string | null;
@@ -135,7 +135,7 @@ function SelectedMaterialInfo({ client, line, product, title, quantity, lookup }
     if (!lookup || !sku) return;
     let active = true;
     void productFor(client, { product_id: id, sku }).then(item => {
-      if (active) setReference(item);
+      if (active) setReference(item ?? null);
     });
     return () => { active = false; };
   }, [client, id, sku, lookup]);
@@ -670,7 +670,7 @@ export function RoomConfigurator({
   useEffect(() => {
     onState?.({
       revision: draft.expected_revision,
-      selection: draft.selection.map((line) => ({ product_id: line.product_id, name: line.name, target: line.target, finish: lineFinish(line) })),
+      selection: draft.selection.map((line) => ({ product_id: line.product_id, sku: line.sku || productOf(line.product_id)?.sku, name: line.name, target: line.target, finish: lineFinish(line) })),
       wall: draft.finishes.wall,
       ceiling: draft.finishes.ceiling,
       photo_key: draft.photo_key,

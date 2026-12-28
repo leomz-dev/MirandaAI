@@ -1,9 +1,10 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { chosenFinishes, selectionKey, shownWork } from "../../../backend/src/project-scope";
 import { roomTitle, type Visit } from "../lib/types";
 import { useCloudDraft } from "../lib/useCloudDraft";
+import { AppliedProducts, type Applied } from "./AppliedProducts";
 import { FormHeading, PhotoInput } from "./FormUI";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
@@ -149,8 +150,9 @@ export function ImageStudio({
       .filter((r) => r.photo_key !== room?.photo_key)
       .map((r) => ({ key: r.photo_key, name: r.name, url: previews[r.photo_key] || cloud.assets[r.photo_key] || null })),
   ];
-  const applied = [
-    ...(room?.selection.map((s) => ({ key: selectionKey(s), target: s.target, name: [(s.name || "Producto elegido").trim(), s.finish].filter(Boolean).join(", ") })) ?? []),
+  const appliedId = useId();
+  const applied: Applied[] = [
+    ...(room?.selection.map((s) => ({ key: selectionKey(s), target: s.target, product: s, name: [(s.name || "Producto elegido").trim(), s.finish].filter(Boolean).join(", ") })) ?? []),
     ...chosenFinishes(room),
   ];
   const plan = usePlanViews(unitId, visit.name, visible);
@@ -335,11 +337,9 @@ export function ImageStudio({
           </div>
           <div className="form-stack content-start">
             <div>
-              <h3 className="form-subtitle"><Icon name="box" /> Lo que se aplicará</h3>
+              <h3 id={appliedId} className="form-subtitle"><Icon name="box" /> Lo que se aplicará</h3>
               {applied.length ? (
-                <ul className="render-products">
-                  {applied.map((item) => <li key={item.key}><strong>{item.target}</strong> {item.name}</li>)}
-                </ul>
+                <AppliedProducts client={client} items={applied} visible={visible} labelledBy={appliedId} />
               ) : (
                 <p className="form-help">Aún no hay productos ni acabados elegidos para este ambiente.</p>
               )}

@@ -1530,7 +1530,8 @@ test("chosen material cards show large photos, zoom the selected finish and keep
       : '<rect width="200" height="160" fill="#e2ceb4"/><path stroke="#fdfaf4" stroke-width="2" d="M0 80H200M100 0V160"/>';
     return route.fulfill({ contentType: "image/svg+xml", body: `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="160">${sample}</svg>` });
   });
-  await page.route("**/api/v1/catalog/products?*", route => route.fulfill({ json:
+  let down = false;
+  await page.route("**/api/v1/catalog/products?*", route => down ? route.abort() : route.fulfill({ json:
     new URL(route.request().url()).searchParams.get("source") === "published"
       ? { mode: "published", items: [cabinet], next_offset: null }
       : { mode: "staging_review", items, total: items.length, next_offset: null },
@@ -1538,7 +1539,7 @@ test("chosen material cards show large photos, zoom the selected finish and keep
   const selection = [floor, cabinet, light].map(p => ({
     product_id: p.id, name: p.name, sku: p.sku, target: p.category, unit: "unit", quantity: p === light ? "6" : "1",
   }));
-  const server = await roomServer(page, third.visit.id, 1, { selection, finishes: {}, photo_key: null });
+  const server = await roomServer(page, third.visit.id, 1, { selection, finishes: { wall: "estucado_liso" }, photo_key: null });
   await page.goto("/?view=Proyectos");
   await login(page, third);
   await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
@@ -1585,6 +1586,45 @@ test("chosen material cards show large photos, zoom the selected finish and keep
   await quantity.fill("4");
   await expect.poll(() => server.record?.snapshot.selection).toMatchObject([{}, {}, { quantity: "4" }]);
   expect(JSON.stringify(server.record)).not.toContain("/samples/");
+  // «Render con IA» repasa lo mismo en tarjetas pequeñas, con la foto de cada producto.
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  down = true;
+  await page.getByRole("button", { name: "Render con IA", exact: true }).click();
+  const applied = page.getByRole("list", { name: "Lo que se aplicará" });
+  const card = (text: string | RegExp) => applied.getByRole("listitem").filter({ hasText: text });
+  await expect(applied.getByRole("listitem")).toHaveCount(4);
+  // Sin conexión no afirma que falten las fotos: las carga solas cuando vuelve.
+  await expect(card("Mueble superior").locator("img")).toBeVisible();
+  await expect(applied.getByText("Sin foto")).toHaveCount(0);
+  down = false;
+  await expect(card("Piso Menorca").locator("img")).toBeVisible({ timeout: 12000 });
+  await expect(card("Piso Menorca").locator("img")).toHaveAttribute("src", "/samples/floor.svg");
+  await expect(card("Mueble superior").locator("img")).toHaveAttribute("src", "/samples/wood.svg");
+  await expect(card("Ojo de buey")).toContainText("Sin foto");
+  // El estucado no es un producto: lleva su símbolo, sin decir que le falta la foto.
+  await expect(card("Estucado liso")).toContainText("Paredes");
+  await expect(card("Estucado liso")).not.toContainText("Sin foto");
+  await applied.getByRole("button", { name: /Ampliar foto de Piso Menorca/ }).click();
+  await expect(zoom.locator("img")).toHaveAttribute("src", "/samples/floor.svg");
+  await page.keyboard.press("Escape");
+  for (const [width, columns] of [[1440, 3], [868, 4], [390, 2], [320, 2]]) {
+    await page.setViewportSize({ width, height: 1200 });
+    await applied.evaluate(el => el.scrollIntoView({ block: "center" }));
+    const tops = await applied.getByRole("listitem").evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+    await applied.screenshot({ path: info.outputPath(`se-aplicara-${width}.png`) });
+    expect(tops.filter(top => top === tops[0]).length).toBeGreaterThanOrEqual(columns);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  }
+  // Detrás de la cotización espera: las fotos y los renders se piden cuando se vuelve a ver.
+  let asked = 0;
+  await page.route("**/api/v1/rooms/*/renders", route => { asked += 1; return route.fulfill({ json: { enabled: true, budget_available: true, items: [] } }); });
+  await page.goto(`/?view=Proyectos&project=${third.project.id}&step=quote`);
+  await expect(page.getByRole("region", { name: "Cotización del proyecto" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(asked).toBe(0);
+  await page.getByRole("button", { name: /^Ambientes/ }).click();
+  await expect(card("Piso Menorca").locator("img")).toBeVisible();
+  await expect.poll(() => asked).toBeGreaterThan(0);
 });
 
 test("obra gris keeps paint in the catalog and out of base finishes on desktop and mobile", async ({ page }, info) => {

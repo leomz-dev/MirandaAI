@@ -212,6 +212,7 @@ export function ProjectDetailPage({
             onProgress={onProgress}
             onSaved={() => setSaves(n => n + 1)}
             fixed={planned}
+            shown={!quoteOpen}
           />
         ) : (
           <p className="mt-4 text-sm">
@@ -242,6 +243,7 @@ function RoomWorkspace({
   onSaved,
   onProgress,
   fixed,
+  shown,
 }: Pick<Props, "client" | "userId" | "project" | "onUpdateVisit" | "onProgress"> & {
   visit: Visit;
   next?: { label: string; go: () => void };
@@ -249,6 +251,8 @@ function RoomWorkspace({
   onSaved: () => void;
   /** Obra gris con metraje: sin paso de medidas, el precio sale del metraje. */
   fixed: boolean;
+  /** La cotización no la está tapando. */
+  shown: boolean;
 }) {
   type Tool = "measures" | "materials" | "visual";
   const positionKey = `visit-task:${userId}:${project.id}:${visit.id}`;
@@ -386,7 +390,7 @@ function RoomWorkspace({
           userId={userId}
           visit={visit}
           room={room}
-          visible={tool === "visual"}
+          visible={shown && tool === "visual"}
           unitId={fixed ? project.builderUnitId : undefined}
           onMaterials={() => setTool("materials")}
         />

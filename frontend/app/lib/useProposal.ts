@@ -57,7 +57,8 @@ export type CatalogItem = { id: string; sku: string; category?: string; material
 const none: string[] = [];
 // Las fotos firmadas del catálogo duran 10 minutos: se reutilizan menos tiempo y se piden de nuevo al reabrir.
 const PHOTO_MS = 5 * 60 * 1000;
-const products = new Map<string, { at: number; item: Promise<CatalogItem | null> }>();
+const products = new Map<string, { at: number; item: Promise<CatalogItem | null | undefined> }>();
+/** Nulo si el catálogo no tiene la referencia; sin definir si no se pudo consultar. */
 export function productFor(client: SupabaseClient, line: Pick<Selection, "product_id" | "sku">) {
   const key = line.product_id;
   if (Date.now() - (products.get(key)?.at ?? 0) > PHOTO_MS) {
@@ -69,7 +70,7 @@ export function productFor(client: SupabaseClient, line: Pick<Selection, "produc
         const same = page.items.filter(p => p.sku === line.sku);
         return page.items.find(p => p.id === line.product_id) ?? (same.length === 1 ? same[0] : null);
       })
-      .catch(() => { products.delete(key); return null; }) });
+      .catch(() => { products.delete(key); return undefined; }) });
   }
   return products.get(key)!.item;
 }
