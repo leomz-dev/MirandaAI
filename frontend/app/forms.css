@@ -1019,7 +1019,7 @@ button.form-search-action:hover { background: #1c3b53; border-color: #1c3b53; }
 .applied-products .proposal-zoom-mark svg { width: .875rem; }
 .applied-products p { padding: .5rem .625rem .625rem; font-size: .8125rem; line-height: 1.35; overflow-wrap: anywhere; }
 .applied-products strong { display: block; margin-bottom: .125rem; font-size: .75rem; color: var(--form-muted); }
-.applied-products small { padding: .375rem .625rem 0; font-size: .75rem; color: var(--form-muted); }
+.applied-products small { order: 1; margin-top: auto; padding: 0 .625rem .625rem; font-size: .75rem; color: var(--form-muted); }
 .render-list { display: grid; gap: 1.5rem; }
 .render-list li { min-width: 0; }
 .render-list li + li { border-top: 1px solid var(--form-line); padding-top: 1.5rem; }

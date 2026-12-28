@@ -1541,7 +1541,7 @@ test("compact material cards open an editable detail with the matching photo and
   const light = { id: batch + ":3", sku: "L-03", name: "Ojo de buey cálido 6 W", category: "Iluminación", unit: "unit", images: [] };
   const items = [floor, light,
     { ...cabinet, id: batch + ":4", sku: "M-01", finish: "Blanco", images: [{ url: "/samples/white.svg" }] },
-    { ...cabinet, id: batch + ":5", finish: "Roble natural", images: [{ url: "/samples/wood.svg" }] },
+    { ...cabinet, id: batch + ":5", finish: "Roble natural", images: [{ url: "/samples/wood.svg" }], review_required: true },
   ];
   await page.route("**/samples/*.svg", route => {
     const url = route.request().url();
@@ -1625,6 +1625,10 @@ test("compact material cards open an editable detail with the matching photo and
   await expect(card("Piso Menorca").locator("img")).toHaveAttribute("src", "/samples/floor.svg");
   await expect(card("Mueble superior").locator("img")).toHaveAttribute("src", "/samples/wood.svg");
   await expect(card("Ojo de buey")).toContainText("Sin foto");
+  // El aviso va al final para no desalinear las zonas entre tarjetas.
+  const zones = await applied.locator("strong").evaluateAll(items => items.map(item => Math.round(item.getBoundingClientRect().top)));
+  expect(zones[1]).toBe(zones[0]);
+  await expect(card("Mueble superior")).toContainText("Foto de referencia");
   // El estucado no es un producto: lleva su símbolo, sin decir que le falta la foto.
   await expect(card("Estucado liso")).toContainText("Paredes");
   await expect(card("Estucado liso")).not.toContainText("Sin foto");
