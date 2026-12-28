@@ -8,23 +8,23 @@ export function Dialog({
   children,
   wide = false,
   className = "",
+  initialFocus = "field",
 }: {
   titleId: string;
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
   className?: string;
+  initialFocus?: "field" | "button";
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
     const previous = document.activeElement as HTMLElement | null;
     dialog.showModal();
-    (
-      dialog.querySelector<HTMLElement>(
-        "input:not([type=hidden], :disabled),select:enabled,textarea:enabled",
-      ) ?? dialog.querySelector<HTMLElement>("button")
-    )?.focus();
+    const field = dialog.querySelector<HTMLElement>("input:not([type=hidden], :disabled),select:enabled,textarea:enabled");
+    const button = dialog.querySelector<HTMLElement>("button:enabled");
+    (initialFocus === "button" ? button ?? field : field ?? button)?.focus();
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -32,7 +32,7 @@ export function Dialog({
       document.body.style.overflow = overflow;
       previous?.focus();
     };
-  }, []);
+  }, [initialFocus]);
   return (
     <dialog
       ref={ref}

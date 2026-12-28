@@ -239,26 +239,28 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
   await configurator
     .getByRole("article").filter({hasText:"Piso de prueba"}).getByRole("button", { name: "Añadir al ambiente" })
     .click();
-  await expect(configurator.getByLabel("Cantidad", { exact: true })).toHaveValue("");
-  await configurator.getByRole("button", { name: /^Paredes ·/ }).click();
-  await expect(configurator.getByLabel("Cantidad", { exact: true })).toHaveValue("33,6");
-  await configurator.getByRole("button", { name: /^Piso ·.*disponibles/ }).click();
-  await expect(configurator.getByLabel("Cantidad", { exact: true })).toHaveValue("12");
-  await configurator.locator("fieldset").filter({ hasText: "PIS-TEST" }).screenshot({ path: "test-results/superficie.png" });
-  await configurator
+  const detail = page.getByRole("dialog");
+  await expect(detail.getByLabel("Cantidad", { exact: true })).toHaveValue("");
+  await detail.getByRole("button", { name: /^Paredes ·/ }).click();
+  await expect(detail.getByLabel("Cantidad", { exact: true })).toHaveValue("33,6");
+  await detail.getByRole("button", { name: /^Piso ·.*disponibles/ }).click();
+  await expect(detail.getByLabel("Cantidad", { exact: true })).toHaveValue("12");
+  await detail.locator("fieldset").filter({ hasText: "PIS-TEST" }).screenshot({ path: "test-results/superficie.png" });
+  await detail
     .getByLabel("Zona de aplicación", { exact: true })
     .fill("piso");
-  await configurator.getByLabel("Cantidad", { exact: true }).fill("3");
-  await expect(configurator.getByRole("status").filter({ hasText: /^Guardado$/ })).toBeVisible({ timeout: 10000 });
+  await detail.getByLabel("Cantidad", { exact: true }).fill("3");
+  await expect(detail.getByRole("status").filter({ hasText: /^Guardado$/ })).toBeVisible({ timeout: 10000 });
   expect(configuration.snapshot.selection[0].quantity).toBe("3");
-  await configurator.getByRole("button",{name:"Cambiar referencia"}).click();
+  await detail.getByRole("button",{name:"Cambiar referencia"}).click();
   await configurator.getByRole("button",{name:"Comparar",exact:true}).first().click();
   await configurator.getByRole("button",{name:"Comparar",exact:true}).last().click();
   await expect(configurator.getByRole("heading",{name:/Comparación/})).toBeVisible();
   const alternative = configurator.getByRole("article").filter({has:page.getByRole("heading",{name:"Piso alternativo"})});
   await alternative.getByRole("button",{name:"Elegir esta referencia"}).click();
-  await expect(configurator.getByLabel("Cantidad", {exact:true})).toHaveValue("3");
-  await configurator.getByRole("button",{name:"Dividir superficie"}).click();
+  await configurator.getByRole("region", { name: /Materiales elegidos/ }).getByRole("button", { name: /Piso alternativo/ }).click();
+  await expect(detail.getByLabel("Cantidad", {exact:true})).toHaveValue("3");
+  await detail.getByRole("button",{name:"Dividir superficie"}).click();
   await configurator.getByLabel(/Área para la segunda referencia/).fill("1");
   await configurator.getByRole("article").filter({hasText:"Piso de prueba"}).getByRole("button",{name:"Elegir esta referencia"}).click();
   await expect.poll(()=>configuration.snapshot.selection.map((line:{quantity:string})=>line.quantity)).toEqual(["2","1"]);
@@ -275,7 +277,10 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
     page.getByLabel("Altura del muro del espacio en metros"),
   ).toHaveValue("2,4");
   await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
-  await expect(configurator.getByRole("group",{name:"piso · Piso alternativo",exact:true})).toContainText("2 m²");
+  await configurator.getByRole("region", { name: /Materiales elegidos/ }).getByRole("button", { name: /piso · Piso alternativo/ }).click();
+  await expect(detail.getByLabel("Cantidad", { exact: true })).toHaveValue("2");
+  await expect(detail.getByRole("combobox", { name: "Unidad", exact: true })).toHaveValue("m2");
+  await detail.getByRole("button", { name: "Listo" }).click();
   await page.getByRole("button", { name: "Medidas y condiciones" }).click();
   await page.getByLabel("Altura del muro del espacio en metros").fill("2,8");
   rows.project_visits[visitId].revision += 1;

@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useEffect, useState, useRef, type ReactNode } from "react";
+import { useEffect, useId, useState, useRef, type ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { categoryOptions, roomSelection } from "../../../backend/src/catalog-taxonomy";
 import { ceilingLabel, ceilingOptions, emptyFinishes, floorTypeOf, floorTypes, normalizeFinishes, projectTypeLabel, roomElements, selectionKey, wallLabel, wallOptions, type RoomElement, type RoomFinishes } from "../../../backend/src/project-scope";
@@ -11,6 +11,7 @@ import { archiveBackup, roomBackupKey, roomBackups, settled, track, writeBackup 
 import { cop, rateFor, ratePrice, ratesOf, unitShort } from "../lib/rates";
 import { FormHeading, PhotoInput, SearchField } from "./FormUI";
 import { Button } from "./Button";
+import { Dialog } from "./Dialog";
 import { DecimalInput } from "./DecimalInput";
 import { Icon, type IconName } from "./Icon";
 import base from "./BaseFinishes.module.css";
@@ -117,14 +118,23 @@ function BaseFinishRow({ element, detail, children }: {
   </li>;
 }
 
-function SelectedMaterialInfo({ client, line, product, title, quantity, lookup }: {
+function SelectedMaterialCard({ client, line, product, title, quantity, lookup, index, open, incomplete, cost, onOpen, onClose, actions, children }: {
   client: SupabaseClient;
   line: Selection;
   product?: Product;
   title: string;
   quantity: string;
   lookup: boolean;
+  index: number;
+  open: boolean;
+  incomplete: boolean;
+  cost: string;
+  onOpen: () => void;
+  onClose: () => void;
+  actions: ReactNode;
+  children: ReactNode;
 }) {
+  const titleId = useId();
   const [zoom, setZoom] = useState<Picture | null>(null);
   const [reference, setReference] = useState<CatalogItem | null>(null);
   const sku = line.sku || product?.sku;
@@ -142,16 +152,43 @@ function SelectedMaterialInfo({ client, line, product, title, quantity, lookup }
   const photo = lookup ? reference : product;
   const finish = finishName(product) || finishName(photo ?? undefined);
   const description = [title, finish].filter(Boolean).join(", ");
+  const zone = line.target || "Zona pendiente";
+  const image = { ...photo, sku: sku ?? "", name: title, finish };
+  const specs = [
+    ["Acabado", finish],
+    ["Material", product?.material || photo?.material],
+    ["Medidas", product?.dimensions || photo?.dimensions],
+  ].filter(([, value]) => value);
   return <>
-    <ProductPhoto product={{ ...photo, sku: sku ?? "", name: title, finish }}
-      onZoom={src => setZoom({ src, caption: description })} />
-    <div className="material-line-info">
-      <p><span>{line.target || "Zona pendiente"}</span>{quantity}</p>
-      <strong>{title}</strong>
-      {finish && <small>{finish}</small>}
-      {photo?.review_required && photo.images?.some(image => image.url) && <small>Foto de referencia</small>}
-    </div>
-    {zoom && <PhotoZoom picture={zoom} onClose={() => setZoom(null)} />}
+    <button type="button" className="material-card" id={`selection-${index}`} data-incomplete={incomplete || undefined}
+      aria-haspopup="dialog" aria-label={`${zone} · ${description} · ${quantity}${incomplete ? " · Falta completar" : ""}`} onClick={onOpen}>
+      <ProductPhoto product={image} thumbnail />
+      <span className="material-card-label">
+        <strong>{zone}</strong><Icon name="arrow" size={16} />
+      </span>
+      <span className="material-card-name">{title}</span>
+      {incomplete && <span className="material-card-warning"><Icon name="warning" size={14} />Falta completar</span>}
+    </button>
+    {open && <Dialog titleId={titleId} onClose={onClose} className="form-dialog material-detail" initialFocus="button">
+      <div className="form-editor">
+        <FormHeading id={titleId} context="Material" detail={product?.category || "Elegido"} title={title} onClose={onClose} closeLabel="Cerrar detalle" />
+        <div className="form-body material-detail-body">
+          <div className="material-detail-media">
+            <ProductPhoto product={image} onZoom={src => setZoom({ src, caption: description })} />
+            {photo?.review_required && photo.images?.some(item => item.url) && <small>Foto de referencia</small>}
+          </div>
+          <div className="material-detail-data">
+            {sku && <p className="material-sku">Ref. {sku}</p>}
+            {specs.length > 0 && <dl>{specs.map(([label, value]) =>
+              <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+            <strong className="material-detail-cost">{cost}</strong>
+          </div>
+          {children}
+        </div>
+        <footer className="material-detail-actions">{actions}</footer>
+      </div>
+    </Dialog>}
+    {open && zoom && <PhotoZoom picture={zoom} onClose={() => setZoom(null)} />}
   </>;
 }
 
@@ -270,7 +307,6 @@ export function RoomConfigurator({
   const operation = useRef(false);
   const tileHeightValid = validTileHeight(draft.finishes.tile_height);
   const repeated = (index: number) => isRepeated(draft.selection, index);
-  const incomplete = (_: Selection, index: number) => isIncomplete(draft.selection, index);
   const valid = isComplete(draft);
   // Obra gris: el precio se cierra por metraje del apartamento, así que solo se eligen
   // referencias y acabados, sin medidas ni cantidades por espacio.
@@ -290,7 +326,7 @@ export function RoomConfigurator({
   const [scope,setScope] = useState("Completo");
   const [custom,setCustom] = useState("");
   // Las líneas se identifican por su posición: el mismo producto puede estar en el piso y en la pared.
-  const [expanded,setExpanded] = useState<number|null>(null);
+  const [detailIndex, setDetailIndex] = useState<number | null>(null);
   const [editing,setEditing] = useState<number|null>(null);
   const [operationType,setOperationType] = useState<"replace"|"split">("replace");
   /** Se pidió «Añadir otro»: la siguiente elección no sustituye a la anterior. */
@@ -325,6 +361,7 @@ export function RoomConfigurator({
     showPicker();
   }
   function editLine(index:number, split:boolean) {
+    setDetailIndex(null);
     const line = draft.selection[index];
     const name = isWallTarget(line.target) ? "Pared" : isFloorTarget(line.target) ? "Piso" :
       categoryOptions([productOf(line.product_id)?.category || ""])[0] || "";
@@ -376,12 +413,12 @@ export function RoomConfigurator({
     }
     return "";
   }
-  function focusLine(index:number) {
-    setExpanded(index);
+  function focusLine(index: number, completeMissing = false) {
     requestAnimationFrame(()=>{
       const line = document.getElementById(`selection-${index}`);
       line?.focus({preventScroll:true});
       line?.scrollIntoView({block:"center"});
+      if (completeMissing && line) setDetailIndex(index);
     });
   }
   function addProduct(product:Product) {
@@ -411,7 +448,7 @@ export function RoomConfigurator({
     change({selection, ...(floor ? {finishes:{...draft.finishes, floor_type: floorTypeOf(product.material) || null}} : {})});
     setEditing(null);setAdding(false);setCompare([]);
     setNotice(`${product.name.trim()}${finishName(product) ? `, ${finishName(product)}` : ""}: ${previous>=0 || (original && operationType==="replace") ? "cambiado" : "añadido"}${target ? ` en ${target.toLowerCase()}` : ". Escribe en qué zona va"}.`);
-    focusLine(index);
+    focusLine(index, isIncomplete(selection, index));
   }
   const inArea = "Incluido en el precio por metraje";
   /** Precio de una referencia en la ciudad y fecha del proyecto: por unidad o, con cantidad, el importe. */
@@ -715,7 +752,7 @@ export function RoomConfigurator({
       const outdated = !!copy && copy.expected_revision < server.expected_revision;
       paused.current = outdated ? "ROOM_REVISION_CONFLICT" : "";
       setFailure(outdated ? { code: paused.current, text: integrationMessages.ROOM_REVISION_CONFLICT } : null);
-      setExpanded(null);
+      setDetailIndex(null);
       setEditing(null);
       setPhoto(copy && copy.photo_key !== server.photo_key ? null : result.photo_url);
     } catch (e) {
@@ -1023,34 +1060,32 @@ export function RoomConfigurator({
           <h3 id="selected-materials-title">Materiales elegidos <span>{draft.selection.length}</span></h3>
           {draft.selection.map((s, i) => {
             const product = productOf(s.product_id);
-            const zone = s.target || "Zona pendiente";
             const lookup = visible && (product
               ? hasReviewCatalog && !s.product_id.includes(":") && !product.images?.some(image => image.url)
               : !searching);
-            const open = expanded === i;
-            const editLabel = open ? "Cerrar edición" : "Editar";
-            return <Fragment key={`${s.product_id}:${i}`}>
-              <div className="product-card material-card" data-incomplete={incomplete(s,i) || undefined}
-                role="group" aria-label={`${zone} · ${lineName(s)}`}>
-                <SelectedMaterialInfo client={client} line={s} product={product} lookup={lookup}
-                  title={lineTitle(s)} quantity={covered(s) ? "Incluido por metraje" : quantityLabel(s)} />
-                <div className="material-line-actions">
-                  <button type="button" id={`selection-${i}`} aria-expanded={open} aria-controls={`material-fields-${i}`}
-                    aria-label={`${zone} · ${lineName(s)} · ${editLabel}`} onClick={() => setExpanded(open ? null : i)}>
-                    <Icon name={open ? "close" : "edit"} size={18} />{open ? "Cerrar" : "Editar"}
-                  </button>
-                  <button type="button" className="material-change" disabled={disabled} onClick={() => editLine(i, false)}>
-                    <Icon name="swap" size={18} />Cambiar referencia
-                  </button>
-                  {!fixed && s.unit === "m2" && Number(s.quantity) > 0 &&
-                    <button type="button" className="col-span-full" disabled={disabled} onClick={() => editLine(i, true)}>Dividir superficie</button>}
-                </div>
-              </div>
-            <fieldset id={`material-fields-${i}`} hidden={!open} disabled={disabled} className="material-edit">
-              <legend>
-                <Icon name="edit" size={18} />
-                <span>Editar {zone.toLowerCase()} · {lineName(s)}{s.sku && <span className="sr-only"> · {s.sku}</span>}</span>
-              </legend>
+            const close = () => setDetailIndex(null);
+            return <SelectedMaterialCard key={`${s.product_id}:${i}`} index={i}
+              client={client} line={s} product={product} lookup={lookup} title={lineTitle(s)}
+              quantity={covered(s) ? "Incluido por metraje" : quantityLabel(s)} cost={lineCost(s)}
+              incomplete={isIncomplete(draft.selection, i)} open={visible && detailIndex === i}
+              onOpen={() => setDetailIndex(i)} onClose={close}
+              actions={<>
+                <button type="button" disabled={disabled} className="material-remove" onClick={() => {
+                  close();
+                  setEditing(null);
+                  change({ selection: draft.selection.filter((_, j) => j !== i) });
+                  if (draft.selection.length > 1) focusLine(Math.min(i, draft.selection.length - 2));
+                  else showPicker();
+                }}>
+                  <Icon name="trash" size={18} />Quitar
+                </button>
+                <Button type="button" aria-label="Cambiar referencia" disabled={disabled} onClick={() => editLine(i, false)}>
+                  <Icon name="swap" size={18} /><span>Cambiar<span className="material-action-extra"> referencia</span></span>
+                </Button>
+                <Button type="button" variant="primary" onClick={close}>Listo</Button>
+              </>}>
+            <fieldset disabled={disabled} className="material-edit">
+              <legend className="sr-only">{s.sku} · {lineName(s)}</legend>
               {!fixed && s.unit === "m2" && <div className="col-span-full text-sm">
                 <p>Usa las medidas del ambiente o ajusta la cantidad para un revestimiento parcial.</p>
                 <div className="mt-2 flex flex-wrap gap-2">
@@ -1065,6 +1100,7 @@ export function RoomConfigurator({
                   })}
                 </div>
                 <p className="mt-2 text-xs text-slate-600">Piso = ancho × largo. Paredes = perímetro × altura de los cuatro muros, antes de descontar puertas y ventanas.</p>
+                {Number(s.quantity) > 0 && <Button type="button" className="mt-2" onClick={() => editLine(i, true)}>Dividir superficie</Button>}
               </div>}
               {!covered(s) && <label className="form-field">
                 Cantidad
@@ -1109,18 +1145,9 @@ export function RoomConfigurator({
                 {(!s.target.trim() || repeated(i)) && <span id={`zone-${i}`} className="form-error">
                   {repeated(i) ? "Este producto ya está en esa zona. Cambia la zona o suma la cantidad en una sola línea." : "Escribe dónde va, por ejemplo piso o mesón."}</span>}
               </label>
-              <button
-                type="button"
-                className="material-remove"
-                onClick={() => {
-                  setExpanded(null);
-                  setEditing(null);
-                  change({ selection: draft.selection.filter((_, j) => j !== i) });
-                }}
-              >
-                <Icon name="trash" size={18} />Quitar
-              </button>
-            </fieldset></Fragment>;
+              <p role="status" className="material-edit-status">{status}</p>
+            </fieldset>
+            </SelectedMaterialCard>;
           })}
         </section>}
         <section id="material-picker" tabIndex={-1} className="material-picker" aria-label="Productos para elegir">

@@ -548,7 +548,9 @@ test("advisors can use a published floor and the saved dimensions of their own v
   await expect(page.getByRole("button", {name:"Usar este piso"})).toHaveCount(0);
   await page.getByRole("button", {name:/^Otros pisos del catálogo/}).click();
   await page.getByRole("button", {name:"Usar este piso"}).click();
-  await expect(page.getByLabel("Cantidad", {exact:true})).toHaveValue("6");
+  await page.getByRole("region", { name: /Materiales elegidos/ }).getByRole("button", { name: /Piso publicado/ }).click();
+  await expect(page.getByRole("dialog").getByLabel("Cantidad", {exact:true})).toHaveValue("6");
+  await page.getByRole("button", { name: "Listo", exact: true }).click();
   await expect(page.getByRole("region", {name:"Acabados de Cocina"}).getByRole("status").filter({hasText:/^Guardado$/})).toBeVisible({timeout:10000});
 });
 
@@ -947,23 +949,31 @@ test("obra gris asks the quantity of products billed apart from the closed price
   const room = page.getByRole("region", { name: "Acabados de Cocina" });
   const summary = room.getByRole("region", { name: "Resumen de Cocina" });
   const kinds = room.getByRole("group", { name: "Categoría de materiales" });
-  const quantity = room.getByRole("textbox", { name: "Cantidad" });
+  const selected = room.getByRole("region", { name: /Materiales elegidos/ });
+  const detail = page.getByRole("dialog");
+  const quantity = detail.getByRole("textbox", { name: "Cantidad" });
   // El piso va dentro del precio por metraje: no pide cantidad.
   await kinds.getByRole("button", { name: /^Piso/ }).click();
   await room.getByRole("button", { name: /^Porcelanato/ }).click();
   await room.getByRole("button", { name: "Usar este piso" }).click();
+  await selected.getByRole("button", { name: /Piso claro/ }).click();
   await expect(quantity).toHaveCount(0);
+  await expect(detail).toContainText("Incluido en el precio por metraje");
+  await detail.getByRole("button", { name: "Listo" }).click();
   await expect(summary.getByRole("listitem").filter({ hasText: "Piso claro" })).toContainText("Incluido en el precio por metraje");
   // Una luminaria se cobra aparte, por las unidades que hagan falta.
   await kinds.getByRole("button", { name: "Iluminación" }).click();
   await room.getByRole("button", { name: "Elegir referencia" }).click();
+  await selected.getByRole("button", { name: /Panel LED/ }).click();
   await quantity.fill("6");
+  await detail.getByRole("button", { name: "Listo" }).click();
   await expect(summary.getByRole("listitem").filter({ hasText: "Panel LED" })).toContainText(/6 ud\. · \$\s?479\.400 · precio de prueba/);
   // Un mesón por m² conserva su unidad y pide el área.
   await kinds.getByRole("button", { name: /Mesón/ }).click();
   await room.getByRole("button", { name: "Elegir referencia" }).click();
   await quantity.fill("2,5");
   await expect(quantity).toHaveValue("2,5");
+  await detail.getByRole("button", { name: "Listo" }).click();
   await expect(summary.getByRole("listitem").filter({ hasText: "Mesón gris" })).toContainText(/2,5 m² · \$\s?875\.000/);
   await expect.poll(() => roomPosts.at(-1)?.selection, { timeout: 10000 }).toMatchObject([
     { product_id: id(2), unit: "unit", quantity: "1" }, { product_id: id(3), unit: "unit", quantity: "6" }, { product_id: id(4), unit: "m2", quantity: "2.5" }]);
@@ -991,9 +1001,11 @@ test("a published countertop saved without its area can be corrected after reope
   const line = room.getByRole("region", { name: "Resumen de Cocina" }).getByRole("listitem").filter({ hasText: "Mesón de cuarzo" });
   // Aunque la zona diga «Pared», un mesón se cobra aparte: pide corregir la unidad y luego el área.
   await expect(line).toContainText("Revisa la unidad: su precio está en otra");
-  await room.getByRole("button", { name: /Mesón de cuarzo.*Editar/ }).click();
-  await room.getByRole("combobox", { name: "Unidad" }).selectOption("m2");
-  await room.getByRole("textbox", { name: "Cantidad" }).fill("2");
+  await room.getByRole("region", { name: /Materiales elegidos/ }).getByRole("button", { name: /Mesón de cuarzo/ }).click();
+  const detail = page.getByRole("dialog", { name: "Mesón de cuarzo" });
+  await detail.getByRole("combobox", { name: "Unidad" }).selectOption("m2");
+  await detail.getByRole("textbox", { name: "Cantidad" }).fill("2");
+  await detail.getByRole("button", { name: "Listo" }).click();
   await expect(line).toContainText(/2 m² · \$\s?2\.580\.000 · precio de prueba/);
 });
 
@@ -1088,7 +1100,9 @@ test("walls offer smooth stucco alone or next to a tile", async ({ page }, info)
   await walls.getByRole("button", { name: "Cambiar enchape" }).click();
   await expect(picker.getByText("Sustituir · Enchape gris, Mate")).toBeVisible();
   await picker.getByRole("button", { name: "Cancelar" }).click();
-  await room.getByRole("textbox", { name: "Cantidad" }).fill("24");
+  await room.getByRole("region", { name: /Materiales elegidos/ }).getByRole("button", { name: /Enchape gris/ }).click();
+  await page.getByRole("dialog").getByRole("textbox", { name: "Cantidad" }).fill("24");
+  await page.getByRole("dialog").getByRole("button", { name: "Listo" }).click();
   await expect(walls.getByText(/ya cubre los cuatro muros/)).toBeVisible();
   await expect(stucco).toHaveAttribute("aria-pressed", "true");
   // El render y la propuesta al cliente reciben la misma elección.
@@ -1283,11 +1297,15 @@ test("changing a finish replaces it, models group their finishes and one product
   await expect(summary.getByRole("listitem")).toHaveText([/Piso · Piedra clara · 6 m²/, /Paredes · Piedra clara · 24 m²/]);
   await expect(room.getByRole("button", { name: "Cambiar piso" })).toHaveCount(1);
   // Dos veces en la misma zona no se puede: se explica y no se guarda.
-  const zone = room.getByRole("textbox", { name: "Zona de aplicación" });
+  const selected = room.getByRole("region", { name: /Materiales elegidos/ });
+  await selected.getByRole("button", { name: /Paredes · Piedra clara/ }).click();
+  const detail = page.getByRole("dialog", { name: "Piedra clara" });
+  const zone = detail.getByRole("textbox", { name: "Zona de aplicación" });
   await zone.fill("piso");
-  await expect(room.getByText("Este producto ya está en esa zona.", { exact: false }).filter({ visible: true })).toHaveCount(1);
-  await expect(room.getByRole("status").filter({ hasText: "Falta completar un dato" })).toBeVisible();
+  await expect(detail.getByText("Este producto ya está en esa zona.", { exact: false })).toBeVisible();
+  await expect(detail.getByRole("status")).toContainText("Falta completar un dato");
   await zone.fill("Paredes");
+  await detail.getByRole("button", { name: "Listo" }).click();
   // Un modelo con varios acabados es una sola tarjeta.
   await room.getByRole("group", { name: "Categoría de materiales" }).getByRole("button", { name: "Muebles" }).click();
   await expect(picker).toBeFocused();
@@ -1302,8 +1320,8 @@ test("changing a finish replaces it, models group their finishes and one product
   await expect.poll(() => roomPosts.at(-1)?.selection, { timeout: 10000 }).toMatchObject([
     { product_id: id(21), target: "Piso", quantity: "6" }, { product_id: id(21), target: "Paredes", quantity: "24" }, { product_id: id(32), target: "Muebles", quantity: "1" }]);
   // Quitar una línea no toca las demás, aunque compartan producto.
-  await room.getByRole("button", { name: /Piso · Piedra clara.*Editar/ }).click();
-  await room.getByRole("button", { name: "Quitar", exact: true }).click();
+  await selected.getByRole("button", { name: /Piso · Piedra clara/ }).click();
+  await detail.getByRole("button", { name: "Quitar", exact: true }).click();
   await expect(summary.getByRole("listitem")).toHaveText([/Paredes · Piedra clara/, /Mueble alto, Cartagena/]);
 });
 
@@ -1460,8 +1478,9 @@ test("the copy of a closed tab is used once and an outdated one is compared befo
   await page.getByRole("button", { name: /Casa del río/ }).click();
   await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
   const room = page.getByRole("region", { name: "Acabados de Cocina" });
-  await room.getByRole("button", { name: /Piso claro.*Editar/ }).click();
-  await room.getByRole("textbox", { name: "Cantidad" }).fill("4,5");
+  await room.getByRole("region", { name: /Materiales elegidos/ }).getByRole("button", { name: /Piso claro/ }).click();
+  await page.getByRole("dialog").getByRole("textbox", { name: "Cantidad" }).fill("4,5");
+  await page.getByRole("dialog").getByRole("button", { name: "Listo" }).click();
   await expect(savedNow(page)).toBeVisible({ timeout: 10000 });
   expect(server.posts.at(-1)?.selection[0]).toMatchObject({ quantity: "4.5" });
   expect(await roomCopies(page, first.visit.id)).toEqual([]);
@@ -1474,8 +1493,10 @@ test("the copy of a closed tab is used once and an outdated one is compared befo
   expect(server.posts).toHaveLength(sent);
   await room.getByRole("button", { name: "Usar lo guardado" }).click();
   await expect(savedNow(page)).toBeVisible();
-  const restored = room.getByRole("region", { name: /Materiales elegidos/ }).getByRole("group", { name: /Piso claro, Mate/ });
-  await expect(restored).toContainText("4,5 m²");
+  const restored = room.getByRole("region", { name: /Materiales elegidos/ }).getByRole("button", { name: /Piso claro, Mate/ });
+  await restored.click();
+  await expect(page.getByRole("dialog").getByLabel("Cantidad", { exact: true })).toHaveValue("4,5");
+  await page.keyboard.press("Escape");
   expect(await roomCopies(page, first.visit.id)).toEqual([]);
 });
 
@@ -1512,7 +1533,7 @@ test("rooms keep saving without space on the device and after correcting a rejec
   expect(server.record?.snapshot.finishes).toMatchObject({ ceiling: "sin_intervencion" });
 });
 
-test("chosen material cards show large photos, zoom the selected finish and keep missing photos editable", async ({ page }, info) => {
+test("compact material cards open an editable detail with the matching photo and keyboard zoom", async ({ page }, info) => {
   const batch = "90000000-0000-4000-8000-000000000001";
   const floor = { id: batch + ":1", sku: "P-01", name: "Piso Menorca beige 60 × 60 cm", category: "Piso", finish: "Beige marmolado, ultra brillo",
     images: [{ url: "/samples/missing.svg" }, { url: "/samples/floor.svg" }] };
@@ -1545,45 +1566,48 @@ test("chosen material cards show large photos, zoom the selected finish and keep
   await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
   await page.getByRole("button", { name: "Configurar Cocina" }).click();
   const chosen = page.getByRole("region", { name: /Materiales elegidos/ });
-  const tile = chosen.getByRole("button", { name: /Ampliar foto de Piso Menorca/ });
+  const cards = chosen.getByRole("button");
+  const tile = chosen.getByRole("button", { name: /Piso Menorca/ });
   await chosen.scrollIntoViewIfNeeded();
+  await expect(cards).toHaveCount(3);
   await expect(tile.locator("img")).toHaveAttribute("src", "/samples/floor.svg");
-  await expect(chosen.getByRole("button", { name: /Ampliar foto de .*Roble natural/ }).locator("img")).toHaveAttribute("src", "/samples/wood.svg");
+  await expect(chosen.getByRole("button", { name: /Roble natural/ }).locator("img")).toHaveAttribute("src", "/samples/wood.svg");
   await expect(chosen.getByText("Sin foto")).toHaveCount(1);
-  await tile.click();
-  const zoom = page.getByRole("dialog", { name: /Piso Menorca/ });
+  await expect(chosen.getByText("Cambiar referencia")).toHaveCount(0);
+  const detail = page.getByRole("dialog", { name: floor.name, exact: true });
+  for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [320, 640]]) {
+    await page.setViewportSize({ width, height });
+    await chosen.evaluate(el => el.scrollIntoView({ block: "center" }));
+    const frames = await cards.evaluateAll(items => items.map(item => item.getBoundingClientRect()));
+    expect(frames.filter(frame => frame.top === frames[0].top)).toHaveLength(width < 500 ? 2 : 3);
+    expect(Math.max(...frames.map(frame => frame.width))).toBeLessThan(245);
+    expect(await chosen.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await chosen.screenshot({ path: info.outputPath(`mini-${width}.png`) });
+    await tile.click();
+    await expect(detail).toBeVisible();
+    await expect(detail).toContainText("Beige marmolado, ultra brillo");
+    await expect(detail).toContainText("Incluido en el precio por metraje");
+    await expect(detail.getByRole("textbox", { name: "Zona de aplicación" })).toHaveValue("Piso");
+    await expect(detail.getByRole("button", { name: "Cerrar detalle" })).toBeFocused();
+    expect(await detail.locator(".form-body").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await detail.screenshot({ path: info.outputPath(`detalle-${width}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(tile).toBeFocused();
+  }
+  await tile.press("Enter");
+  const enlarge = detail.getByRole("button", { name: /Ampliar foto/ });
+  await enlarge.click();
+  const zoom = page.getByRole("dialog", { name: /Piso Menorca.*Beige marmolado/ });
   await expect(zoom.locator("img")).toHaveAttribute("src", "/samples/floor.svg");
   await page.keyboard.press("Escape");
-  await expect(tile).toBeFocused();
-  const cards = chosen.getByRole("group");
-  const photos = chosen.locator(".product-photo");
-  await expect(photos).toHaveCount(3);
-  for (const [width, columns] of [[1440, 3], [1024, 2], [390, 1], [320, 1]]) {
-    await page.setViewportSize({ width, height: 1800 });
-    await chosen.evaluate(el => el.scrollIntoView({ block: "center" }));
-    const frames = await photos.evaluateAll(items => items.map(item => item.getBoundingClientRect()));
-    expect(frames.filter(frame => frame.top === frames[0].top)).toHaveLength(columns);
-    expect(Math.min(...frames.map(frame => frame.height))).toBeGreaterThanOrEqual(180);
-    const cardWidth = await cards.first().evaluate(el => el.getBoundingClientRect().width);
-    expect(frames[0].width).toBeGreaterThanOrEqual(cardWidth - 2);
-    await chosen.screenshot({ path: info.outputPath(`tarjetas-${width}.png`) });
-    expect(await chosen.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-  }
-  await page.setViewportSize({ width: 1440, height: 1200 });
-  await chosen.getByRole("button", { name: /Piso Menorca.*Editar/ }).click();
-  const tops = await photos.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
-  expect(new Set(tops).size).toBe(1);
-  await expect(chosen.getByRole("textbox", { name: "Zona de aplicación" })).toHaveValue("Piso");
-  await chosen.getByRole("button", { name: /Iluminación.*Editar/ }).click();
-  const quantity = chosen.getByRole("textbox", { name: "Cantidad" });
+  await expect(enlarge).toBeFocused();
+  await detail.getByRole("button", { name: "Listo" }).click();
+  await cards.filter({ hasText: "Iluminación" }).click();
+  const lighting = page.getByRole("dialog", { name: light.name });
+  const quantity = lighting.getByRole("textbox", { name: "Cantidad" });
   await expect(quantity).toHaveValue("6");
-  for (const width of [1440, 1024, 390, 320]) {
-    await page.setViewportSize({ width, height: 2100 });
-    await chosen.evaluate(el => el.scrollIntoView({ block: "center" }));
-    await chosen.screenshot({ path: info.outputPath(`materiales-${width}.png`) });
-    expect(await chosen.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-  }
   await quantity.fill("4");
+  await lighting.getByRole("button", { name: "Listo" }).click();
   await expect.poll(() => server.record?.snapshot.selection).toMatchObject([{}, {}, { quantity: "4" }]);
   expect(JSON.stringify(server.record)).not.toContain("/samples/");
   // «Render con IA» repasa lo mismo en tarjetas pequeñas, con la foto de cada producto.

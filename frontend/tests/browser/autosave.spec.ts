@@ -214,8 +214,10 @@ test("newest backup, autosave while typing, CAS pause, room configuration and im
     .getByRole("button", { name: "Buscar referencias", exact: true })
     .click();
   await room.getByRole("button", { name: "Añadir al ambiente" }).click();
-  await room.getByLabel("Zona de aplicación", { exact: true }).fill("piso");
-  await room.getByLabel("Cantidad", { exact: true }).fill("3");
+  const detail = page.getByRole("dialog", { name: "Piso", exact: true });
+  await detail.getByLabel("Zona de aplicación", { exact: true }).fill("piso");
+  await detail.getByLabel("Cantidad", { exact: true }).fill("3");
+  await detail.getByRole("button", { name: "Listo" }).click();
   await expect
     .poll(() => roomRecord?.snapshot.selection[0]?.quantity)
     .toBe("3");
@@ -231,7 +233,9 @@ test("newest backup, autosave while typing, CAS pause, room configuration and im
   await page.getByRole("button",{name:"Medidas y condiciones",exact:true}).click();
   await expect(width).toHaveValue("7");
   await page.getByRole("button",{name:"Foto y materiales",exact:true}).click();
-  await expect(room.getByLabel("Cantidad", { exact: true })).toHaveValue("3");
+  await room.getByRole("region", { name: /Materiales elegidos/ }).getByRole("button", { name: /Piso/ }).click();
+  await expect(detail.getByLabel("Cantidad", { exact: true })).toHaveValue("3");
+  await detail.getByRole("button", { name: "Listo" }).click();
   await page.getByRole("button",{name:"Render con IA",exact:true}).click();
   await expect(
     page.getByLabel("Indicaciones para la IA", { exact: true }),

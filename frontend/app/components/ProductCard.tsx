@@ -83,23 +83,25 @@ export function ModelCard<T extends ProductCardData>({ options, stateOf, childre
   </div>;
 }
 
-export function ProductPhoto({ product, onPreview, onZoom }: Pick<Props, "product" | "onPreview"> & {
+export function ProductPhoto({ product, onPreview, onZoom, thumbnail }: Pick<Props, "product" | "onPreview"> & {
   onZoom?: (src: string) => void;
+  thumbnail?: boolean;
 }) {
   const [failed, setFailed] = useState<readonly string[]>([]);
   const images = [...new Set(product.images?.map(image => image.url).filter((url): url is string => Boolean(url)))];
   const src = images.find(url => !failed.includes(url));
   const tile = isTile(product);
   const photoClass = tile && src ? "product-photo product-photo--tile" : "product-photo";
-  const alt = onPreview || onZoom ? "" : product.name;
+  const alt = onPreview || onZoom || thumbnail ? "" : product.name;
   const onError = () => src && setFailed(previous => [...previous, src]);
   const content = <>
     {src ? (tile ? <TilePhoto key={src} src={src} alt={alt} onError={onError} /> :
       <img src={src} alt={alt} loading="lazy" onError={onError} />) :
-      <span className="product-no-photo"><Icon name="image" size={30} weight="duotone" />{onZoom ? "Sin foto" : "Sin fotografía disponible"}</span>}
+      <span className="product-no-photo"><Icon name="image" size={30} weight="duotone" />{onZoom || thumbnail ? "Sin foto" : "Sin fotografía disponible"}</span>}
     {onZoom && src && <span className="proposal-zoom-mark"><Icon name="zoom" size={16} /></span>}
-    {!onZoom && images.length > 1 && src && <span className="product-photo-count"><Icon name="image" size={14} />{images.length} imágenes</span>}
+    {!thumbnail && !onZoom && images.length > 1 && src && <span className="product-photo-count"><Icon name="image" size={14} />{images.length} imágenes</span>}
   </>;
+  if (thumbnail) return <span className={photoClass}>{content}</span>;
   if (onZoom && src) return <button type="button" className={photoClass} onClick={() => onZoom(src)}
     aria-label={`Ampliar foto de ${[product.name, finishName(product)].filter(Boolean).join(", ")}`}>{content}</button>;
   return onPreview
