@@ -97,11 +97,17 @@ export type RoomState = {
   pending: boolean;
 };
 
-const finishIcons: Record<string, IconName> = { piso: "floor", muros: "wall", cielo_raso: "ceiling" };
+const finishIcons: Record<string, IconName> = {
+  piso: "floor", muros: "wall", paredes: "wall", baldosa: "wall", altura_enchape: "height", cielo_raso: "ceiling", techo: "ceiling",
+  iluminacion: "light", centro_entretenimiento: "screen", puerta: "door", mueble: "furniture",
+};
 
-function BaseFinishRow({ element, detail, children }: {
+/** Fila de Acabados base: la misma en Remodelación y en Obra gris. */
+function BaseFinishRow({ element, detail, field, children }: {
   element: RoomElement;
   detail?: ReactNode;
+  /** Campo que nombra la fila, cuando no lleva botones. */
+  field?: string;
   children: ReactNode;
 }) {
   return <li>
@@ -109,7 +115,7 @@ function BaseFinishRow({ element, detail, children }: {
       <div className={base.title}>
         <span className={base.icon}><Icon name={finishIcons[element.id] ?? "box"} weight="duotone" size={24} /></span>
         <div>
-          <strong>{element.label}</strong>
+          <strong>{field ? <label htmlFor={field}>{element.label}</label> : element.label}</strong>
           {detail && <div className={base.detail}>{detail}</div>}
         </div>
       </div>
@@ -960,96 +966,66 @@ export function RoomConfigurator({
               : "Se muestran las referencias de este ambiente. El precio depende de la ciudad y la fecha de ejecución."}
           </p>
         </div>}
-        <section className={fixed ? base.panel : "room-elements"} aria-labelledby="room-elements-heading">
-          {fixed ? <div className={base.header}>
+        <section className={base.panel} aria-labelledby="room-elements-heading">
+          <div className={base.header}>
             <h3 id="room-elements-heading">Acabados base <small>{projectTypeLabel(project.projectType)}</small></h3>
-            <p><Icon name="ruler" size={18} />Precio por metraje del apartamento</p>
-          </div> : <h3 id="room-elements-heading" className="font-bold">
-            Elementos de {space || "este espacio"}
-            {project.projectType && <small> · {projectTypeLabel(project.projectType)}</small>}
-          </h3>}
+            <p><Icon name="ruler" size={18} />{fixed ? "Precio por metraje del apartamento" : "Precio por m² o por unidad"}</p>
+          </div>
           <ul>
             {elements.map(element => {
               if (element.kind==="ceiling") {
-                const options = ceilingOptions.map(option => {
-                  const selected = draft.finishes.ceiling === option.id;
-                  return <button type="button" key={option.id} disabled={disabled} aria-pressed={selected}
-                    onClick={() => changeFinishes({ ceiling: selected ? null : option.id })}>
-                    {selected && <Icon name="check" size={16} />}{option.label}
-                  </button>;
-                });
-                if (fixed) return <BaseFinishRow key={element.id} element={element}>{options}</BaseFinishRow>;
-                return <li key={element.id}>
-                  <fieldset disabled={disabled} className="measure-options">
-                    <legend className="form-caption">{element.label}</legend>
-                    <div>{options}</div>
-                    <small className="form-help">El cielo raso se cobra por m² de piso{areas.Piso>0 ? ` · ${areas.Piso.toLocaleString("es-CO")} m²` : ". Faltan las medidas del ambiente"}.</small>
-                  </fieldset></li>;
+                return <BaseFinishRow key={element.id} element={element} detail={!fixed &&
+                  <span>Se cobra por m² de piso{areas.Piso>0 ? ` ·\u00a0${areas.Piso.toLocaleString("es-CO")}\u00a0m²` : ". Faltan las medidas del ambiente"}.</span>}>
+                  {ceilingOptions.map(option => {
+                    const selected = draft.finishes.ceiling === option.id;
+                    return <button type="button" key={option.id} disabled={disabled} aria-pressed={selected}
+                      onClick={() => changeFinishes({ ceiling: selected ? null : option.id })}>
+                      {selected && <Icon name="check" size={16} />}{option.label}
+                    </button>;
+                  })}
+                </BaseFinishRow>;
               }
               if (element.kind==="tileHeight") {
-                return <li key={element.id}><label className="form-field">{element.label}
-                  <span className="form-affix"><DecimalInput disabled={disabled}
+                return <BaseFinishRow key={element.id} element={element} field="tile-height" detail={!tileHeightValid
+                  ? <span id="tile-height-error" className="form-error">Usa una altura mayor que cero con hasta 3 decimales.</span>
+                  : <span id="tile-height-help">{tileArea ? `Cuatro muros hasta esa altura · ${Number(tileArea).toLocaleString("es-CO")} m² brutos, sin descontar vanos.` : "Con ancho y largo del ambiente se calcula el área bruta a enchapar."}</span>}>
+                  <div className={`form-field ${base.field}`}><span className="form-affix"><DecimalInput id="tile-height" disabled={disabled}
                     aria-invalid={!tileHeightValid} aria-describedby={!tileHeightValid ? "tile-height-error" : "tile-height-help"} value={draft.finishes.tile_height ?? ""}
-                    onChange={value=>changeFinishes({tile_height: value || null})}/><span aria-hidden>m</span></span>
-                  {!tileHeightValid ? <span id="tile-height-error" className="form-error">Usa una altura mayor que cero con hasta 3 decimales.</span> :
-                    <small id="tile-height-help" className="form-help">{tileArea ? `Cuatro muros hasta esa altura · ${Number(tileArea).toLocaleString("es-CO")} m² brutos, sin descontar vanos.` : "Con ancho y largo del ambiente se calcula el área bruta a enchapar."}</small>}
-                </label></li>;
+                    onChange={value=>changeFinishes({tile_height: value || null})}/><span aria-hidden>m</span></span></div>
+                </BaseFinishRow>;
               }
               const isWall = element.kind === "wall";
               const lines = isWall ? (element.category ? tileLines : []) : elementLines(element);
               const available = !!element.category && items.some(p =>
                 categoryOptions([p.category || ""]).includes(element.category!) && (!isWall || !/pintura/i.test(p.name)));
-              const name = isWall ? "enchape" : element.label.toLowerCase();
-              const addLabel = isWall ? "Añadir otro enchape" : `Añadir otro elemento de ${name}`;
+              // «Baldosa de enchape» se acorta en los botones: con el nombre entero apretaría el producto elegido.
+              const name = isWall ? "enchape" : element.label.toLowerCase().replace(/ de .*/, "");
               const choose = available && <button type="button" disabled={disabled} onClick={() => openPicker(element)}
-                className={fixed && !lines.length ? "brand-primary" : undefined}
-                aria-label={lines.length ? addLabel : undefined}>
-                {fixed && !!lines.length && <Icon name="plus" size={18} />}
-                {lines.length ? (isWall && !fixed ? addLabel : "Añadir otro") : `Elegir ${name}`}
-                {fixed && !lines.length && <Icon name="arrow" size={18} />}
+                className={lines.length ? undefined : "brand-primary"}
+                aria-label={!lines.length ? undefined : isWall ? "Añadir otro enchape" : `Añadir otro elemento de ${name}`}>
+                {lines.length ? <><Icon name="plus" size={18} />Añadir otro</> : <>Elegir {name}<Icon name="arrow" size={18} /></>}
               </button>;
               const changeButton = (index: number) => <button type="button" disabled={disabled}
                 aria-label={lines.length > 1 ? `Cambiar ${name}: ${lineName(draft.selection[index])}` : undefined}
                 onClick={() => editLine(index, false)}>
-                {fixed && <Icon name="swap" size={18} className={base.swap} />}Cambiar{lines.length === 1 ? ` ${name}` : ""}
+                <Icon name="swap" size={18} className={base.swap} />Cambiar{lines.length === 1 ? ` ${name}` : ""}
               </button>;
-              const actions = <>
+              const tileNames = isWall && lines.map(({ line }) => lineName(line)).join("; ");
+              const detail = isWall ? <>
+                {tileNames && <span>Enchape: {tileNames}</span>}
+                {wallHelp && <span>{wallHelp}{fixed ? "" : stucco===null ? ` Su valor queda ${wallMissing}.` : stucco>0 ? " Se suma por m² al cotizar." : ""}</span>}
+              </> : lines.length ? lines.map(({line, index}) => <span key={index} className={base.reference}>
+                {lineName(line)}{lines.length > 1 && changeButton(index)}
+              </span>) : !available && (element.category && searching ? "Consultando catálogo…" : "Sin referencias para este ambiente");
+              return <BaseFinishRow key={element.id} element={element} detail={detail}>
                 {isWall && wallButtons()}
                 {lines.length === 1 && changeButton(lines[0].index)}
                 {choose}
-              </>;
-              if (isWall) {
-                const tileNames = lines.map(({ line }) => lineName(line)).join("; ");
-                if (fixed) return <BaseFinishRow key={element.id} element={element} detail={<>
-                  {tileNames && <span>Enchape: {tileNames}</span>}
-                  {wallHelp && <span>{wallHelp}</span>}
-                </>}>{actions}</BaseFinishRow>;
-                return <li key={element.id}>
-                  <fieldset disabled={disabled} className="measure-options">
-                    <legend className="form-caption">{element.label}</legend>
-                    <div>{actions}</div>
-                    <small className="form-help">{tileNames && <>Enchape: {tileNames}. </>}{wallHelp}{wall &&
-                      (stucco===null ? ` Su valor queda ${wallMissing}.` : stucco>0 ? " Se suma por m² al cotizar." : "")}</small>
-                  </fieldset></li>;
-              }
-              const references = lines.map(({line, index}) => <span key={index} className={fixed ? base.reference : "room-element-line"}>
-                {lineName(line)}{(!fixed || lines.length > 1) && changeButton(index)}
-              </span>);
-              if (fixed) return <BaseFinishRow key={element.id} element={element}
-                detail={lines.length ? references : !available && (searching ? "Consultando catálogo…" : "Sin referencias para este ambiente")}>
-                {actions}
               </BaseFinishRow>;
-              return <li key={element.id} className="room-element">
-                <span><strong>{element.label}</strong>
-                  {!lines.length && <small>{!element.category ? "No hay referencias en el catálogo" :
-                    available ? "Sin elegir" : searching ? "Consultando catálogo…" : "No hay referencias en el catálogo para este ambiente"}</small>}
-                  {references}</span>
-                {choose}
-              </li>;
             })}
           </ul>
           {space && !["Sala","Zona de Labores"].includes(space) && !fixed &&
-            <p className="text-sm text-slate-600">Los demás elementos de {space.toLowerCase()} se eligen por categoría del catálogo.</p>}
+            <p className={base.note}>Los demás elementos de {space.toLowerCase()} se eligen por categoría del catálogo.</p>}
         </section>
         <div role="group" className="material-types" aria-label="Categoría de materiales">
           {categories.length>0 && <button type="button" aria-pressed={browse && !category} onClick={()=>{chooseCategory("");showPicker();}}>Todos</button>}

@@ -25,6 +25,11 @@ import { LampPendantIcon } from "@phosphor-icons/react/dist/csr/LampPendant";
 import { MagnifyingGlassPlusIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlassPlus";
 import { FilePdfIcon } from "@phosphor-icons/react/dist/csr/FilePdf";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
+import { ArrowsVerticalIcon } from "@phosphor-icons/react/dist/csr/ArrowsVertical";
+import { LightbulbIcon } from "@phosphor-icons/react/dist/csr/Lightbulb";
+import { TelevisionIcon } from "@phosphor-icons/react/dist/csr/Television";
+import { DoorIcon } from "@phosphor-icons/react/dist/csr/Door";
+import { DresserIcon } from "@phosphor-icons/react/dist/csr/Dresser";
 
 const icons = {
   home: HouseLineIcon,
@@ -54,6 +59,11 @@ const icons = {
   zoom: MagnifyingGlassPlusIcon,
   pdf: FilePdfIcon,
   warning: WarningIcon,
+  height: ArrowsVerticalIcon,
+  light: LightbulbIcon,
+  screen: TelevisionIcon,
+  door: DoorIcon,
+  furniture: DresserIcon,
 } as const;
 
 export type IconName = keyof typeof icons;

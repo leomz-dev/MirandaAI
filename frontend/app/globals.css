@@ -455,18 +455,6 @@ section.studio-sync[data-quiet=true] p[role=status] {font-size:.78rem;color:#415
 
 .material-search {margin:14px 0;}
 .material-types,.material-context {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:14px 0;}
-.room-elements {margin-top:16px;padding:14px;border:1px solid #d8e0e6;border-radius:10px;background:white;}
-.room-elements h3 small {font-weight:500;color:#506274;}
-.room-elements ul {display:grid;gap:10px;margin-top:10px;}
-.room-element {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;}
-.room-element>span {display:grid;}
-.room-element small {color:#506274;}
-.room-elements .form-caption {color:inherit;font-size:1rem;font-weight:700;}
-.room-element>span {flex:1 1 14rem;min-width:0;}
-.room-element-line {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;color:#506274;font-size:.86rem;overflow-wrap:anywhere;}
-.room-element-line button {flex:none;}
-.room-element button {min-height:44px;padding:8px 14px;border:1px solid #bfccd3;border-radius:8px;font-size:.86rem;font-weight:600;background:white;}
-.room-element button:disabled {opacity:.55;}
 .room-summary dl {display:grid;gap:4px;margin:8px 0;}
 .room-summary dl>div {display:flex;gap:8px;flex-wrap:wrap;}
 .room-summary dt {font-weight:700;}

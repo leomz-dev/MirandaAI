@@ -560,7 +560,7 @@ test("each room saves ceiling and floor type on its own and leads to the quotati
   await page.getByRole("button", {name:/Casa del río/}).click();
   await page.getByRole("button", {name:"Foto y materiales",exact:true}).click();
   const room = page.getByRole("region", {name:"Acabados de Cocina"});
-  await expect(room.getByRole("heading", {name:"Elementos de Cocina"})).toBeVisible();
+  await expect(room.getByRole("heading", {name:"Acabados base Remodelación"})).toBeVisible();
   const ceiling = room.getByRole("group", {name:"Cielo raso"});
   await expect(ceiling.getByRole("button")).toHaveText(["Estuco","Drywall liso","Drywall perimetral","Sin intervención"]);
   await ceiling.getByRole("button", {name:"Drywall perimetral"}).click();
@@ -1090,7 +1090,8 @@ test("walls offer smooth stucco alone or next to a tile", async ({ page }, info)
   await picker.getByLabel(/^Cobertura/).selectOption("Parte");
   await picker.getByLabel(/^Área a revestir/).fill("10");
   await picker.getByRole("button", { name: "Usar este enchape" }).first().click();
-  await expect(walls.getByText(/Enchape: Enchape gris, Mate\. Se aplica a los muros sin enchape · 14 m² brutos/)).toBeVisible();
+  await expect(walls.getByText("Enchape: Enchape gris, Mate", { exact: true })).toBeVisible();
+  await expect(walls.getByText(/^Se aplica a los muros sin enchape · 14 m² brutos.*Se suma por m² al cotizar\.$/)).toBeVisible();
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
@@ -1708,6 +1709,64 @@ test("obra gris keeps paint in the catalog and out of base finishes on desktop a
     selection: [{ product_id: items[2].id }], finishes: { wall: "estucado_liso", ceiling: "sin_intervencion" },
   });
 });
+
+const remodelRooms = {
+  Cocina: ["Paredes", "Cielo raso"],
+  Sala: ["Centro de entretenimiento", "Iluminación", "Piso", "Paredes", "Techo (cielo raso)"],
+  "Zona de Labores": ["Puerta", "Mueble", "Baldosa de enchape", "Altura del enchape", "Paredes", "Cielo raso"],
+};
+for (const [space, rows] of Object.entries(remodelRooms)) {
+  test(`remodelación shows base finishes with the obra gris design in ${space}`, async ({ page }, info) => {
+    const items = [["Piso roble", "Piso", "m2"], ["Enchape blanco", "Pared", "m2"], ["Puerta corrediza", "Puertas", "unit"], ["Mueble alto", "Mueble Alto / Bajo", "unit"]]
+      .map(([name, category, unit], index) => ({ id: `90000000-0000-4000-8000-000000000001:${index + 1}`, sku: `BASE-${index}`,
+        name, category, unit, finish: "Mate", material: "Porcelanato", images: [], prices: [] }));
+    await page.route("**/rest/v1/project_visits*", route => route.fulfill({ json: [{ ...first.visit, space }] }));
+    await page.route("**/api/v1/catalog/products?*", route => route.fulfill({ json: { mode: "staging_review", next_offset: null, total: items.length, items } }));
+    await page.goto("/?view=Proyectos");
+    await login(page, first);
+    await page.getByRole("button", { name: /Casa del río/ }).click();
+    await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
+    const room = page.getByRole("region", { name: `Acabados de ${space}` });
+    const base = room.getByRole("region", { name: "Acabados base Remodelación" });
+    await expect(base.getByText("Precio por m² o por unidad")).toBeVisible();
+    await expect(base.getByRole("listitem").locator("strong")).toHaveText(rows);
+    const ceiling = base.getByRole("group", { name: /cielo raso/i });
+    const tile = base.getByRole("button", { name: "Elegir enchape" });
+    if (space !== "Zona de Labores") await expect(tile).toHaveClass(/brand-primary/);
+    const height = base.getByRole("textbox", { name: "Altura del enchape" });
+    if (space === "Sala") {
+      await expect(base.getByRole("group", { name: "Centro de entretenimiento" })).toContainText("Sin referencias para este ambiente");
+      await base.getByRole("button", { name: "Elegir piso" }).click();
+      await room.getByRole("button", { name: /^Porcelanato/ }).click();
+      await room.getByRole("button", { name: "Usar este piso" }).click();
+      await expect(base.getByRole("group", { name: "Piso" })).toContainText("Piso roble, Mate");
+    }
+    if (space === "Zona de Labores") {
+      await height.fill("0");
+      await expect(height).toHaveAccessibleDescription(/Usa una altura mayor que cero/);
+      await height.fill("1,2");
+      await expect(height).toHaveAccessibleDescription(/^Cuatro muros hasta esa altura · [\d.,]+ m² brutos/);
+      await base.getByRole("button", { name: "Elegir baldosa" }).click();
+      await room.getByRole("button", { name: "Usar este enchape" }).click();
+      await expect(base.getByRole("button", { name: "Cambiar baldosa" })).toBeVisible();
+    }
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1440, 1024, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await base.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      const boxes = await base.getByRole("button").evaluateAll(buttons => buttons.map(b => ({ height: b.getBoundingClientRect().height, cut: b.scrollWidth - b.clientWidth })));
+      expect(Math.min(...boxes.map(b => b.height))).toBeGreaterThanOrEqual(44);
+      expect(Math.max(...boxes.map(b => b.cut))).toBeLessThanOrEqual(0);
+      // Los botones no aprietan el nombre del producto elegido.
+      const names = await base.locator("strong").evaluateAll(labels => labels.map(l => l.parentElement!.getBoundingClientRect().width));
+      expect(Math.min(...names)).toBeGreaterThanOrEqual(120);
+      const tops = await ceiling.getByRole("button").evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().top));
+      expect(new Set(tops).size).toBe(width === 1440 ? 1 : 2);
+      await base.screenshot({ path: info.outputPath(`remodelacion-${width}.png`) });
+    }
+  });
+}
 
 test("obra gris changes the floor instead of charging for two, unless another one is asked for", async ({ page }) => {
   const id = (row: number) => `90000000-0000-4000-8000-000000000001:${row}`;
