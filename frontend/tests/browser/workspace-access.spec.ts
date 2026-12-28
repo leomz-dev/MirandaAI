@@ -1414,7 +1414,8 @@ test("the copy of a closed tab is used once and an outdated one is compared befo
   expect(server.posts).toHaveLength(sent);
   await room.getByRole("button", { name: "Usar lo guardado" }).click();
   await expect(savedNow(page)).toBeVisible();
-  await expect(room.getByRole("button", { name: /Piso claro · Mate|Piso claro, Mate/ }).first()).toContainText("4,5");
+  const restored = room.getByRole("region", { name: /Materiales elegidos/ }).getByRole("group", { name: /Piso claro, Mate/ });
+  await expect(restored).toContainText("4,5 m²");
   expect(await roomCopies(page, first.visit.id)).toEqual([]);
 });
 
@@ -1449,6 +1450,62 @@ test("rooms keep saving without space on the device and after correcting a rejec
   await ceiling.getByRole("button", { name: "Sin intervención" }).click();
   await expect(savedNow(page)).toBeVisible({ timeout: 10000 });
   expect(server.record?.snapshot.finishes).toMatchObject({ ceiling: "sin_intervencion" });
+});
+
+test("chosen materials show the selected finish, zoom the working photo and keep missing photos editable", async ({ page }, info) => {
+  const batch = "90000000-0000-4000-8000-000000000001";
+  const floor = { id: batch + ":1", sku: "P-01", name: "Piso Menorca beige 60 × 60 cm", category: "Piso", finish: "Beige marmolado, ultra brillo",
+    images: [{ url: "/samples/missing.svg" }, { url: "/samples/floor.svg" }] };
+  const cabinet = { id: batch, sku: "M-02", name: "Mueble superior e inferior de cocina en U", category: "Muebles", unit: "unit", images: [] };
+  const light = { id: batch + ":3", sku: "L-03", name: "Ojo de buey cálido 6 W", category: "Iluminación", unit: "unit", images: [] };
+  const items = [floor, light,
+    { ...cabinet, id: batch + ":4", sku: "M-01", finish: "Blanco", images: [{ url: "/samples/white.svg" }] },
+    { ...cabinet, id: batch + ":5", finish: "Roble natural", images: [{ url: "/samples/wood.svg" }] },
+  ];
+  await page.route("**/samples/*.svg", route => {
+    const url = route.request().url();
+    if (url.endsWith("missing.svg")) return route.fulfill({ status: 404 });
+    const sample = url.endsWith("wood.svg")
+      ? '<rect width="200" height="160" fill="#f6f4ed"/><path fill="#b18860" d="M10 8h180v55H10zM10 100h180v55H10z"/><path stroke="#573923" d="M70 8v55M130 8v55M70 100v55M130 100v55M10 100h180"/>'
+      : '<rect width="200" height="160" fill="#e2ceb4"/><path stroke="#fdfaf4" stroke-width="2" d="M0 80H200M100 0V160"/>';
+    return route.fulfill({ contentType: "image/svg+xml", body: `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="160">${sample}</svg>` });
+  });
+  await page.route("**/api/v1/catalog/products?*", route => route.fulfill({ json:
+    new URL(route.request().url()).searchParams.get("source") === "published"
+      ? { mode: "published", items: [cabinet], next_offset: null }
+      : { mode: "staging_review", items, total: items.length, next_offset: null },
+  }));
+  const selection = [floor, cabinet, light].map(p => ({
+    product_id: p.id, name: p.name, sku: p.sku, target: p.category, unit: "unit", quantity: p === light ? "6" : "1",
+  }));
+  const server = await roomServer(page, third.visit.id, 1, { selection, finishes: {}, photo_key: null });
+  await page.goto("/?view=Proyectos");
+  await login(page, third);
+  await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
+  await page.getByRole("button", { name: "Configurar Cocina" }).click();
+  const chosen = page.getByRole("region", { name: /Materiales elegidos/ });
+  const tile = chosen.getByRole("button", { name: /Ampliar foto de Piso Menorca/ });
+  await chosen.scrollIntoViewIfNeeded();
+  await expect(tile.locator("img")).toHaveAttribute("src", "/samples/floor.svg");
+  await expect(chosen.getByRole("button", { name: /Ampliar foto de .*Roble natural/ }).locator("img")).toHaveAttribute("src", "/samples/wood.svg");
+  await expect(chosen.getByText("Sin foto")).toHaveCount(1);
+  await tile.click();
+  const zoom = page.getByRole("dialog", { name: /Piso Menorca/ });
+  await expect(zoom.locator("img")).toHaveAttribute("src", "/samples/floor.svg");
+  await page.keyboard.press("Escape");
+  await expect(tile).toBeFocused();
+  await chosen.getByRole("button", { name: /Iluminación.*Editar/ }).click();
+  const quantity = chosen.getByRole("textbox", { name: "Cantidad" });
+  await expect(quantity).toHaveValue("6");
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 1500 });
+    await chosen.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await chosen.screenshot({ path: info.outputPath(`materiales-${width}.png`) });
+    expect(await chosen.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await quantity.fill("4");
+  await expect.poll(() => server.record?.snapshot.selection).toMatchObject([{}, {}, { quantity: "4" }]);
+  expect(JSON.stringify(server.record)).not.toContain("/samples/");
 });
 
 test("obra gris keeps paint in the catalog and out of base finishes on desktop and mobile", async ({ page }, info) => {

@@ -49,13 +49,13 @@ type Configuration = {
   render_url?: string;
   render_outdated?: boolean;
 };
-type CatalogItem = { id: string; sku: string; category?: string; material?: string; finish?: string; dimensions?: string; review_required?: boolean; images?: { url: string | null; ambiguous?: boolean }[] };
+export type CatalogItem = { id: string; sku: string; category?: string; material?: string; finish?: string; dimensions?: string; review_required?: boolean; images?: { url: string | null; ambiguous?: boolean }[] };
 
 const none: string[] = [];
 // Las fotos firmadas del catálogo duran 10 minutos: se reutilizan menos tiempo y se piden de nuevo al reabrir.
 const PHOTO_MS = 5 * 60 * 1000;
 const products = new Map<string, { at: number; item: Promise<CatalogItem | null> }>();
-function productFor(client: SupabaseClient, line: Selection) {
+export function productFor(client: SupabaseClient, line: Pick<Selection, "product_id" | "sku">) {
   const key = line.product_id;
   if (Date.now() - (products.get(key)?.at ?? 0) > PHOTO_MS) {
     // Sin `source: "published"`: esa lista solo trae tarifas, sin fotos y sin buscar por código.

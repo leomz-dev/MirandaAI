@@ -477,20 +477,13 @@ section.studio-sync[data-quiet=true] p[role=status] {font-size:.78rem;color:#415
 .material-types [aria-pressed=true],.material-choice>[aria-pressed=true]{background:#112a3a;color:white;}
 .material-choice>button:disabled{opacity:.5;}
 .material-context,.material-compare {background:#f2f5f6;padding:14px;border-radius:10px;}
-.material-line {border:1px solid #ccd7de;border-radius:8px;padding:8px 12px;}
-.material-line[data-incomplete] {border-color:var(--form-error);}
 .product-finishes {display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;}
 .product-finishes legend {float:left;width:100%;margin-bottom:6px;font-size:.78rem;font-weight:650;color:#4c5e6b;}
 .product-finishes button {display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:6px 12px;border:1px solid #bfccd3;border-radius:8px;background:white;font-size:.82rem;font-weight:600;}
 .product-finishes button[aria-pressed=true] {border-color:#ab7a1d;background:#fff6df;}
-.material-line summary,.material-photo summary {cursor:pointer;min-height:44px;align-content:center;}
-.material-line summary span {float:right;text-decoration:underline;}.material-photo summary{display:flex;align-items:center;gap:8px;width:fit-content;font-size:.85rem;}
+.material-photo summary {cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px;width:fit-content;font-size:.85rem;}
 .material-choice{min-width:0;display:flex;flex-direction:column;gap:6px;}.material-choice .product-card{flex:1;}
 .material-compare{margin-block:16px;}.material-compare h3{font-weight:700;}.material-compare>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}.material-compare article>*{display:block;margin-top:8px;}.material-compare img{height:100px;width:100%;object-fit:contain;background:white;}
-.material-line-head {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;}
-.material-line-head>button {text-align:left;min-height:44px;}
-.material-line-head>button span {margin-left:8px;text-decoration:underline;font-size:.8rem;}
-.material-line-head .material-types {margin:0;}
 
 .home-workspace {max-width:86rem;margin:auto;padding:clamp(1rem,2.6vw,2.5rem);display:grid;gap:1.1rem;}
 .home-start {

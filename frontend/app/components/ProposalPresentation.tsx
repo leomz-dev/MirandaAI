@@ -7,7 +7,7 @@ import { finishCount, roomSubtotals, type ProposalItem, type ProposalRoom } from
 import { decimalLabel, exclusionNote, ivaNote, showSubtotal, validityNote } from "../../../backend/src/quotation-format";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
-import { Button } from "./Button";
+import { PhotoZoom, type Picture } from "./PhotoZoom";
 import { TilePhoto } from "./TilePhoto";
 import { formatMinor, TEST_PRICES_NOTICE, type QuotationSnapshot } from "./QuotationDocument";
 
@@ -20,7 +20,6 @@ type Props = {
   area?: string;
   onClose: () => void;
 };
-type Picture = { src: string; caption: string };
 type FinishLine = { key: string; target: string; name: string; detail: string; covered: boolean; item?: ProposalItem; icon?: "wall" | "ceiling" };
 
 function Photo({ src, tile = false, product = false, className, label, onZoom }: {
@@ -235,10 +234,6 @@ export function ProposalPresentation({ project, rooms, snapshot, area, onClose }
         </nav>
       </div>
     </Dialog>
-    {zoom && <Dialog titleId="proposal-zoom-title" onClose={() => setZoom(null)} className="proposal-zoom">
-      <Button className="proposal-zoom-close" onClick={() => setZoom(null)}><Icon name="close" size={18} />Cerrar la foto</Button>
-      <img src={zoom.src} alt="" onClick={() => setZoom(null)} />
-      <h2 id="proposal-zoom-title">{zoom.caption}</h2>
-    </Dialog>}
+    {zoom && <PhotoZoom picture={zoom} onClose={() => setZoom(null)} />}
   </>;
 }

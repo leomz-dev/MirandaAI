@@ -19,6 +19,8 @@ import { BlueprintIcon } from "@phosphor-icons/react/dist/csr/Blueprint";
 import { WallIcon } from "@phosphor-icons/react/dist/csr/Wall";
 import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
 import { ArrowsLeftRightIcon } from "@phosphor-icons/react/dist/csr/ArrowsLeftRight";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { LampPendantIcon } from "@phosphor-icons/react/dist/csr/LampPendant";
 import { MagnifyingGlassPlusIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlassPlus";
 import { FilePdfIcon } from "@phosphor-icons/react/dist/csr/FilePdf";
@@ -46,6 +48,8 @@ const icons = {
   wall: WallIcon,
   floor: StackIcon,
   swap: ArrowsLeftRightIcon,
+  edit: PencilSimpleIcon,
+  trash: TrashIcon,
   ceiling: LampPendantIcon,
   zoom: MagnifyingGlassPlusIcon,
   pdf: FilePdfIcon,
