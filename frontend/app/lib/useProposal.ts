@@ -29,6 +29,8 @@ export type ProposalRoom = {
   photo: string | null;
   /** Render elegido para el cliente. Nulo si no hay o si los acabados cambiaron después. */
   render: string | null;
+  /** El render parte de una vista del plano, no de una foto del espacio. */
+  fromPlan: boolean;
   /** Se eligió un render, pero los acabados cambiaron después: ya no se muestra. */
   outdated: boolean;
   choices: RoomChoices;
@@ -48,6 +50,7 @@ type Configuration = {
   photo_url: string | null;
   render_url?: string;
   render_outdated?: boolean;
+  render_from_plan?: boolean;
 };
 export type CatalogItem = { id: string; sku: string; category?: string; material?: string; finish?: string; dimensions?: string; review_required?: boolean; images?: { url: string | null; ambiguous?: boolean }[] };
 
@@ -107,7 +110,7 @@ export function useProposalRooms(client: SupabaseClient, project: Project, visib
         }));
         return {
           id: visit.id, name: titles.get(visit.id)!, space: visit.space, photo: config.photo_url,
-          render: config.render_url ?? null, outdated: !!config.render_outdated, choices: roomChoices(config.record?.snapshot),
+          render: config.render_url ?? null, fromPlan: !!config.render_from_plan, outdated: !!config.render_outdated, choices: roomChoices(config.record?.snapshot),
           wall: wallLabel(config.record?.snapshot.finishes?.wall),
           ceiling: ceilingLabel(config.record?.snapshot.finishes?.ceiling),
           finishes: chosenFinishes(config.record?.snapshot.finishes).map(f => f.key), items,

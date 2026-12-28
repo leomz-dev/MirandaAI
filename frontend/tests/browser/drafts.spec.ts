@@ -275,7 +275,7 @@ test("Auth, create, partial retry, refresh, conflict resolution and logout (mock
     page.getByLabel("Altura del muro del espacio en metros"),
   ).toHaveValue("2,4");
   await page.getByRole("button", { name: "Foto y materiales", exact: true }).click();
-  await expect(configurator.getByRole("button",{name:/Piso alternativo · 2 m²/})).toBeVisible();
+  await expect(configurator.getByRole("group",{name:"piso · Piso alternativo",exact:true})).toContainText("2 m²");
   await page.getByRole("button", { name: "Medidas y condiciones" }).click();
   await page.getByLabel("Altura del muro del espacio en metros").fill("2,8");
   rows.project_visits[visitId].revision += 1;

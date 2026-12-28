@@ -13,11 +13,14 @@ const photo = `${owner}/${room}/94000000-0000-4000-8000-000000000001.jpg`;
 const key = '93000000-0000-4000-8000-000000000001';
 const renderId = '95000000-0000-4000-8000-000000000001';
 const picture = (width, height) => sharp({ create: { width, height, channels: 3, background: '#aaaaaa' } }).jpeg().toBuffer();
+const unitId = '97000000-0000-4000-8000-000000000001';
+const viewId = '98000000-0000-4000-8000-000000000001';
+const viewKey = `${unitId}/${viewId}.jpg`;
 const input = { photo_key: photo, configuration_revision: 3, instructions: 'Luz cálida' };
 
 /** Supabase simulado: registra cada escritura y permite cambiar respuestas puntuales. */
-async function setup(t, { provider, selection, finishes, reserve = { status: 'reserved', id: renderId }, uploadFailures = 0, downloadFailures = 0, rows = [], images, spent = 0 } = {}) {
-  const calls = { finish: [], upload: [], reserve: [], tasks: [], provider: [] };
+async function setup(t, { provider, selection, finishes, view = {}, unit = {}, corrupt = false, reserve = { status: 'reserved', id: renderId }, uploadFailures = 0, downloadFailures = 0, rows = [], images, spent = 0 } = {}) {
+  const calls = { finish: [], upload: [], reserve: [], tasks: [], provider: [], download: [] };
   const bytes = await picture(1200, 900);
   const lines = selection ?? [
     { product_id: `${batch}:1`, name: 'Grifo negro', target: 'Lavamanos', unit: 'unit', quantity: '2' },
@@ -26,7 +29,10 @@ async function setup(t, { provider, selection, finishes, reserve = { status: 're
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const u = decodeURIComponent(String(url)).replaceAll('+', ' ');
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
-    if (u.includes('/project_visits?')) return Response.json([{ name: 'Baño social', space: 'Baño', width: '2', length: '3', wall_height: '2.4' }]);
+    if (u.includes('/project_visits?')) return Response.json([{ name: 'Baño social', space: 'Baño', width: '2', length: '3', wall_height: '2.4', project_id: '96000000-0000-4000-8000-000000000001' }]);
+    if (u.includes('/projects?')) return Response.json([{ builder_unit_id: unitId }]);
+    if (u.includes('/builder_plan_views?')) return Response.json(view ? [{ unit_id: unitId, zone_label: ' baño social', plan_path: 'plan.webp', storage_key: viewKey, ...view }] : []);
+    if (u.includes('/builder_project_units?')) return Response.json([{ plan_path: 'plan.webp', ...unit }]);
     if (u.includes('/room_configuration_drafts?')) return Response.json([{ revision: 3, snapshot: { selection: lines, finishes } }]);
     if (u.includes('/catalog_import_staging?')) return Response.json(lines.map((l, i) => ({ batch_id: batch, source_row: i + 1,
       product_data: { Nombre_Comercial: l.name, Material: 'M' + i, Archivo_Foto: `p${i + 1}.jpg`, Accion_IA: l.target === 'Piso' ? 'Reemplazar_Superficie' : 'Sustituir_Objeto' } })));
@@ -39,7 +45,7 @@ async function setup(t, { provider, selection, finishes, reserve = { status: 're
     if (u.includes('/room_renders?')) return Response.json(rows);
     if (u.includes('/object/sign/')) return Response.json(body.paths.map(path => ({ path, signedURL: '/signed/' + path })));
     if (u.includes('/object/authenticated/room-draft') && downloadFailures-- > 0) throw new TypeError('fetch failed');
-    if (u.includes('/object/authenticated/')) return new Response(bytes);
+    if (u.includes('/object/authenticated/')) { calls.download.push(u); return new Response(corrupt && calls.download.length === 1 ? bytes.subarray(0, 300) : bytes); }
     if (u.includes('/object/room-renders/')) {
       calls.upload.push(u);
       return calls.upload.length <= uploadFailures ? new Response('', { status: 500 }) : Response.json({});
@@ -71,6 +77,52 @@ test('a render sends the room first, then product photos by priority, and record
   assert.match(sent.prompt, /Luz cálida/);
   assert.deepEqual(calls.finish.map(f => [f.p_storage_key, f.p_error_code, f.p_cost_micros]),
     [[`${owner}/${room}/${renderId}.jpg`, null, 100 * 5 + 1000 * 8 + 158 * 30]]);
+});
+
+test('a render can start from a bare view built from the floor plan', async t => {
+  const { service, calls, run } = await setup(t);
+  await service.start(owner, room, { view_id: viewId, configuration_revision: 3, instructions: '' }, key);
+  const request = calls.reserve[0].p_request;
+  assert.deepEqual([request.view_id, request.view_key, request.photo_key], [viewId, viewKey, undefined]);
+  assert.equal(request.room.project_id, undefined);
+  await run();
+  assert.equal(calls.download[0], `${origin}/storage/v1/object/authenticated/builder-views/${viewKey}`);
+  const { prompt } = calls.provider[0];
+  assert.match(prompt, /computer-generated view of an unfinished apartment room/);
+  assert.match(prompt, /not listed stay as raw concrete/);
+  assert.doesNotMatch(prompt, /real photograph of a room that is going|keep their model, color and place/);
+  assert.match(prompt, /Keep the camera position/);
+  assert.equal(calls.finish[0].p_error_code, null);
+});
+
+test('an unreadable start image is explained by its kind and costs nothing', async t => {
+  for (const [name, body, code] of [
+    ['view', { view_id: viewId, configuration_revision: 3, instructions: '' }, 'PLAN_VIEW_UNREADABLE'],
+    ['photo', input, 'INVALID_ROOM_PHOTO'],
+  ]) await t.test(name, async t => {
+    const { service, calls, run } = await setup(t, { corrupt: true });
+    await service.start(owner, room, body, key);
+    await run();
+    assert.equal(calls.provider.length, 0);
+    assert.deepEqual([calls.finish[0].p_error_code, calls.finish[0].p_cost_micros], [code, 0]);
+  });
+});
+
+test('a plan view only works for its own zone, unit and current plan', async t => {
+  const body = { view_id: viewId, configuration_revision: 3, instructions: '' };
+  for (const [name, options, sent, code] of [
+    ['unknown view', { view: null }, body, 'INVALID_PLAN_VIEW'],
+    ['another unit', { view: { unit_id: viewId } }, body, 'INVALID_PLAN_VIEW'],
+    ['another zone', { view: { zone_label: 'Cocina' } }, body, 'INVALID_PLAN_VIEW'],
+    ['replaced plan', { unit: { plan_path: 'new.webp' } }, body, 'INVALID_PLAN_VIEW'],
+    ['photo and view', {}, { ...body, photo_key: photo }, 'INVALID_RENDER_REQUEST'],
+    ['bad id', {}, { ...body, view_id: 'x' }, 'INVALID_RENDER_REQUEST'],
+    ['neither', {}, { configuration_revision: 3, instructions: '' }, 'INVALID_RENDER_REQUEST'],
+  ]) await t.test(name, async t => {
+    const { service, calls } = await setup(t, options);
+    await assert.rejects(service.start(owner, room, sent, key), e => e.code === code);
+    assert.equal(calls.reserve.length, 0);
+  });
 });
 
 test('only the most relevant product photos are sent and doubtful ones stay as text', async t => {
@@ -169,11 +221,13 @@ test('the list closes abandoned attempts and shows spending only to administrato
   const { service } = await setup(t, { spent: 8_900_000, rows: [
     { id: '1', status: 'processing', request, created_at: new Date(Date.now() - 7 * 60000).toISOString() },
     { id: '2', status: 'succeeded', storage_key: 'k.jpg', request, created_at: new Date().toISOString() },
+    { id: '3', status: 'succeeded', storage_key: 'v.jpg', request: { ...request, photo_key: undefined, view_key: viewKey }, created_at: new Date().toISOString() },
   ] });
   const mine = await service.list(owner, room, false);
   assert.equal(mine.budget, undefined);
   assert.equal(mine.budget_available, false);
-  assert.deepEqual(mine.items.map(i => [i.status, i.error ?? null, i.url]), [['failed', 'RENDER_TIMEOUT', null], ['succeeded', null, `${origin}/storage/v1/signed/k.jpg`]]);
+  assert.deepEqual(mine.items.map(i => [i.status, i.error ?? null, i.url]), [['failed', 'RENDER_TIMEOUT', null], ['succeeded', null, `${origin}/storage/v1/signed/k.jpg`], ['succeeded', null, `${origin}/storage/v1/signed/v.jpg`]]);
+  assert.deepEqual(mine.items.map(i => [i.from_plan, i.photo_url]), [[false, `${origin}/storage/v1/signed/${photo}`], [false, `${origin}/storage/v1/signed/${photo}`], [true, `${origin}/storage/v1/signed/${viewKey}`]]);
   assert.deepEqual((await service.list(owner, room, true)).budget, { spent_usd: 8.9, limit_usd: 9 });
 });
 

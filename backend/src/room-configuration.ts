@@ -121,7 +121,7 @@ export function roomService(origin: string, secret: string, allowedOrigin?: stri
       if (!render) return {};
       if (!renderMatches(render.request, snapshot)) return { render_outdated: true };
       const signed = await api(`/storage/v1/object/sign/room-renders/${render.storage_key}`, { expiresIn: 3600 });
-      return signed.signedURL ? { render_url: `${origin}/storage/v1${signed.signedURL}` } : {};
+      return signed.signedURL ? { render_url: `${origin}/storage/v1${signed.signedURL}`, ...(render.request?.view_key ? { render_from_plan: true } : {}) } : {};
     } catch { return {}; }
   }
   return {

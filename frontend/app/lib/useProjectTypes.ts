@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import type { PlanView } from "./plan-views";
 import { getSupabase } from "./supabase";
 
 export type Builder = { id: string; name: string };
@@ -122,6 +123,54 @@ export function usePlanZones(unitId: string | null | undefined) {
   }, [unitId, version]);
   const current = unitId && state?.unitId === unitId ? state : null;
   return { zones: current?.zones ?? null, failed: !!current?.failed, reload: () => setVersion(v => v + 1) };
+}
+
+type ZoneView = PlanView & { zone_label: string };
+const planViews = new Map<string, { at: number; request: Promise<ZoneView[] | null> }>();
+/** Los enlaces caducan a la hora: se vuelven a pedir pasados 50 minutos, aunque el equipo haya estado suspendido. */
+const VIEWS_MS = 50 * 60 * 1000;
+/** Vistas en obra gris de un ambiente, sacadas del plano de su metraje. Nulo mientras cargan; vacío si no hay. */
+export function usePlanViews(unitId: string | null | undefined, label: string, enabled: boolean) {
+  const [state, setState] = useState<{ unitId: string; views: ZoneView[] | null } | null>(null);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    if (!unitId || !enabled) return;
+    let active = true;
+    let entry = planViews.get(unitId);
+    if (!entry || Date.now() - entry.at > VIEWS_MS) {
+      entry = { at: Date.now(), request: loadPlanViews(unitId).catch(() => null) };
+      planViews.set(unitId, entry);
+    }
+    void entry.request.then(views => {
+      if (!views) planViews.delete(unitId);
+      if (active) setState({ unitId, views });
+    });
+    return () => { active = false; };
+  }, [unitId, enabled, version]);
+  const current = unitId && state?.unitId === unitId ? state : null;
+  const same = (value: string) => value.trim().toLocaleLowerCase("es");
+  return {
+    views: !unitId ? [] : current?.views?.filter(v => same(v.zone_label) === same(label)) ?? null,
+    failed: !!current && !current.views,
+    retry: () => { setState(null); setVersion(v => v + 1); },
+  };
+}
+async function loadPlanViews(unitId: string): Promise<ZoneView[] | null> {
+  const client = getSupabase();
+  if (!client) return null;
+  const [units, rows] = await Promise.all([
+    client.from("builder_project_units").select("id,plan_path").eq("id", unitId),
+    client.from("builder_plan_views").select("id,zone_label,plan_path,storage_key,shows").eq("unit_id", unitId).order("sort"),
+  ]);
+  if (units.error || rows.error) return null;
+  // Las vistas de un plano que ya se cambió no corresponden al apartamento.
+  const plan = units.data.find(u => u.id === unitId)?.plan_path;
+  const views = (rows.data as (ZoneView & { plan_path: string })[]).filter(v => v.plan_path === plan);
+  if (!views.length) return [];
+  const signed = await client.storage.from("builder-views").createSignedUrls(views.map(v => v.storage_key), 3600);
+  if (signed.error) return null;
+  const urls = new Map(signed.data.map(s => [s.path, s.signedUrl]));
+  return views.map(v => ({ ...v, url: urls.get(v.storage_key) || null }));
 }
 
 /** Reemplaza todas las zonas del metraje. Solo lo admite la base para administradores. */

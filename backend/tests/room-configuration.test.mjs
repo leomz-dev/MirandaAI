@@ -52,7 +52,7 @@ test('saving keeps the wall finish that an outdated tab does not know',async t=>
 test('the render chosen for the client is checked, kept by old tabs and dropped when the finishes change',async t=>{
  const render='89000000-0000-4000-8000-000000000001',other='89000000-0000-4000-8000-000000000002';
  const chosen={name:'Gres',target:'Piso'};
- let stored={selection:[{...selection,...chosen}],finishes:{wall:'estucado_liso'},render_id:render}, saved;
+ let stored={selection:[{...selection,...chosen}],finishes:{wall:'estucado_liso'},render_id:render}, saved, source={};
  t.mock.method(globalThis,'fetch',async(url,init)=>{
   const path=String(url);
   if(path.includes('/project_visits?'))return Response.json([{project_id:owner}]);
@@ -60,7 +60,7 @@ test('the render chosen for the client is checked, kept by old tabs and dropped 
   if(path.includes('/room_configuration_drafts?'))return Response.json([{snapshot:stored}]);
   if(path.includes('/room_renders?')){
    assert.match(path,new RegExp(`room_id=eq\\.${room}&owner_id=eq\\.${owner}&status=eq\\.succeeded`));
-   return Response.json(path.includes(render)?[{id:render,storage_key:`${owner}/${room}/${render}.jpg`,request:{products:[chosen],finishes:{wall:'estucado_liso'}}}]:[]);
+   return Response.json(path.includes(render)?[{id:render,storage_key:`${owner}/${room}/${render}.jpg`,request:{products:[chosen],finishes:{wall:'estucado_liso'},...source}}]:[]);
   }
   if(path.includes('/object/sign/room-renders/'))return Response.json({signedURL:'/signed.jpg'});
   saved=JSON.parse(init.body).p_snapshot;
@@ -73,6 +73,10 @@ test('the render chosen for the client is checked, kept by old tabs and dropped 
  assert.equal(await save({render_id:null}),undefined);
  await assert.rejects(save({render_id:other}),/INVALID_ROOM_CONFIGURATION/);
  assert.match((await service.get(owner,room)).render_url,/signed\.jpg$/);
+ // El cliente ve que la imagen salió del plano y no de una foto.
+ assert.equal((await service.get(owner,room)).render_from_plan,undefined);
+ source={view_key:'plano.jpg'};
+ assert.equal((await service.get(owner,room)).render_from_plan,true);
  stored={...stored,finishes:{}};
  const outdated=await service.get(owner,room);
  assert.equal(outdated.render_url,undefined);

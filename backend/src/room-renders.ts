@@ -9,7 +9,8 @@ import {
   type EditImage, type ImageUsage, type RenderProvider,
 } from './openai-images.ts';
 
-export type RenderRequest = { photo_key: string; configuration_revision: number; instructions: string };
+/** Parte de una foto del espacio o de una vista en obra gris levantada del plano: una de las dos. */
+export type RenderRequest = { photo_key?: string; view_id?: string; configuration_revision: number; instructions: string };
 type SavedSelection = RoomSelection & { sku?: string; name?: string };
 export type RenderProduct = {
   /** Referencia exacta: dos acabados del mismo modelo se llaman igual. */
@@ -30,6 +31,7 @@ export type RenderProduct = {
 export type RenderRoom = { name: string; space?: string | null; width?: string | null; length?: string | null; wall_height?: string | null };
 
 const PHOTOS = 'room-draft-photos';
+const VIEWS = 'builder-views';
 const RENDERS = 'room-renders';
 const CATALOG = 'catalog-reference-staging';
 /** Cada foto de producto se cobra como entrada (unos 0,008 USD): alcanza para un baño completo; el resto va descrito. */
@@ -42,7 +44,8 @@ export const isRoomPhoto = (key: unknown, owner: string, room: string): key is s
 export function validRenderRequest(value: unknown): value is RenderRequest {
   if (!value || typeof value !== 'object') return false;
   const v = value as RenderRequest;
-  return typeof v.photo_key === 'string' && Number.isSafeInteger(v.configuration_revision) &&
+  return (v.view_id === undefined ? typeof v.photo_key === 'string' : uuid(v.view_id) && v.photo_key === undefined) &&
+    Number.isSafeInteger(v.configuration_revision) &&
     v.configuration_revision > 0 && typeof v.instructions === 'string' && v.instructions.length <= 2000;
 }
 
@@ -52,7 +55,8 @@ const ceilings: Record<Exclude<CeilingOption, 'sin_intervencion'>, string> = {
   drywall_perimetral: 'drywall ceiling with a dropped perimeter band around the room, painted matte white',
 };
 
-export function renderPrompt(room: RenderRoom, products: RenderProduct[], finishes: RoomFinishes, instructions: string) {
+/** `fromPlan`: la imagen de partida es una vista en obra gris hecha con el plano, no una foto. */
+export function renderPrompt(room: RenderRoom, products: RenderProduct[], finishes: RoomFinishes, instructions: string, fromPlan = false) {
   const positive = (v?: string | null) => (Number(v) > 0 ? Number(v) : null);
   const size = [['wide', room.width], ['long', room.length], ['high', room.wall_height]]
     .flatMap(([label, v]) => (positive(v) ? [`${positive(v)} m ${label}`] : [])).join(', ');
@@ -77,7 +81,9 @@ export function renderPrompt(room: RenderRoom, products: RenderProduct[], finish
     items.push(`- Paredes (walls): smooth, flat stucco without texture or joints, ${products.some(painted) ? 'in the color of the listed paint' : 'painted matte white'}, on every wall area not covered by a listed tile`);
   }
   return [
-    'Image 1 is a real photograph of a room that is going to be renovated. Edit it into a photorealistic picture of the same room with the renovation finished.',
+    fromPlan
+      ? 'Image 1 is a plain computer-generated view of an unfinished apartment room, built to scale from its floor plan, with bare concrete surfaces and simple stand-in fixtures. Turn it into a photorealistic photograph of the same room with the work in the list finished.'
+      : 'Image 1 is a real photograph of a room that is going to be renovated. Edit it into a photorealistic picture of the same room with the renovation finished.',
     `Room: ${[room.space, room.name].filter(Boolean).join(' - ')}${size ? ` (${size})` : ''}.`,
     'Apply every item in this list, each one only where it belongs. Names are in Spanish:',
     ...items,
@@ -87,7 +93,9 @@ export function renderPrompt(room: RenderRoom, products: RenderProduct[], finish
     '- Match the shape, color, lightness, texture, pattern and finish of the product reference images, unless the item says otherwise. A dark material must stay as dark as in its reference and a light one as light, even under bright daylight. Use only the product from them, never their background or other objects.',
     '- Lay tiles and planks at their real size in proportion to the room, with straight joints that follow the perspective.',
     '- Replace an existing fixture with the listed one in the same place. If the room has none, put it where it would normally be installed.',
-    '- Leave everything that is not listed as it is in image 1. Showers, taps, valves, drains, mirrors, appliances, lamps, switches and sockets that are not listed keep their model, color and place, even if they do not match the new products. Do not add furniture, decoration, people, text, logos or watermarks.',
+    ...(fromPlan ? [
+      '- Surfaces that are not listed stay as raw concrete, with the texture and light of a real photograph. Windows, doors, railings, counter, sink, laundry tub, toilet, washbasin and shower that are not listed become plain, standard, realistic ones with the same place and size. Through the windows show only sky and soft daylight. Do not add furniture, decoration, people, text, logos or watermarks.',
+    ] : ['- Leave everything that is not listed as it is in image 1. Showers, taps, valves, drains, mirrors, appliances, lamps, switches and sockets that are not listed keep their model, color and place, even if they do not match the new products. Do not add furniture, decoration, people, text, logos or watermarks.']),
     ...(instructions.trim() ? ['Additional indications from the advisor, in Spanish. They can adjust the result but not the camera or the room shape:', instructions.trim()] : []),
   ].join('\n');
 }
@@ -189,6 +197,22 @@ export function roomRenderService(options: RoomRenderOptions) {
     });
   }
 
+  /** La vista tiene que ser de esta misma zona, en el metraje del proyecto y con su plano vigente. */
+  async function planView(owner: string, project: string, zone: string, id: string): Promise<string> {
+    const [projects, views] = await Promise.all([
+      api(`/rest/v1/projects?id=eq.${project}&owner_id=eq.${owner}&select=builder_unit_id&limit=1`),
+      api(`/rest/v1/builder_plan_views?id=eq.${id}&select=unit_id,zone_label,plan_path,storage_key&limit=1`),
+    ]);
+    const view = views[0];
+    const same = (v: unknown) => String(v ?? '').trim().toLocaleLowerCase('es');
+    if (!view || view.unit_id !== projects[0]?.builder_unit_id || same(view.zone_label) !== same(zone)) {
+      throw new RoomError(400, 'INVALID_PLAN_VIEW');
+    }
+    const units = await api(`/rest/v1/builder_project_units?id=eq.${view.unit_id}&select=plan_path&limit=1`);
+    if (units[0]?.plan_path !== view.plan_path) throw new RoomError(400, 'INVALID_PLAN_VIEW');
+    return view.storage_key;
+  }
+
   async function generate(id: string, owner: string, room: string, request: any) {
     let cost = 0;
     let usage: ImageUsage | null = null;
@@ -197,7 +221,7 @@ export function roomRenderService(options: RoomRenderOptions) {
         p_id: id, p_storage_key: key, p_error_code: error, p_usage: usage, p_cost_micros: cost,
       }));
     try {
-      const original = await download(PHOTOS, request.photo_key).catch(() => {
+      const original = await download(request.view_key ? VIEWS : PHOTOS, request.view_key ?? request.photo_key).catch(() => {
         throw new RenderProviderError('RENDER_STORAGE_UNAVAILABLE', false);
       });
       let base: Buffer;
@@ -205,7 +229,7 @@ export function roomRenderService(options: RoomRenderOptions) {
         // Se reduce y se le quitan los metadatos (ubicación, equipo) antes de enviarla.
         base = await sharp(await sanitizeImage(original, 'image/jpeg'))
           .resize(1536, 1536, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
-      } catch { throw new RenderProviderError('INVALID_ROOM_PHOTO', false); }
+      } catch { throw new RenderProviderError(request.view_key ? 'PLAN_VIEW_UNREADABLE' : 'INVALID_ROOM_PHOTO', false); }
       const { width, height } = await sharp(base).metadata();
       const chosen = [...(request.products as RenderProduct[]).keys()]
         .filter((i) => request.products[i].photo)
@@ -226,7 +250,7 @@ export function roomRenderService(options: RoomRenderOptions) {
       cost = options.reserveMicros;
       const result = await provider!({
         images, ownerId: owner, size: renderSize(width!, height!),
-        prompt: renderPrompt(request.room, products, normalizeFinishes(request.finishes), request.instructions),
+        prompt: renderPrompt(request.room, products, normalizeFinishes(request.finishes), request.instructions, !!request.view_key),
       });
       usage = result.usage;
       cost = usageCostMicros(usage) ?? options.reserveMicros;
@@ -258,9 +282,10 @@ export function roomRenderService(options: RoomRenderOptions) {
         api(`/rest/v1/room_renders?room_id=eq.${room}&owner_id=eq.${owner}&select=id,status,error_code,storage_key,request,created_at&order=created_at.desc&limit=12`),
         api('/rest/v1/rpc/room_render_spend', {}),
       ]);
-      const [renders, photos] = await Promise.all([
+      const [renders, photos, views] = await Promise.all([
         signAll(RENDERS, rows.map((r: any) => r.storage_key).filter(Boolean)),
         signAll(PHOTOS, rows.map((r: any) => r.request.photo_key).filter((k: unknown) => isRoomPhoto(k, owner, room))),
+        signAll(VIEWS, rows.map((r: any) => r.request.view_key).filter(Boolean)),
       ]);
       return {
         enabled: !!provider,
@@ -274,7 +299,8 @@ export function roomRenderService(options: RoomRenderOptions) {
             error: stale ? 'RENDER_TIMEOUT' : r.error_code,
             created_at: r.created_at,
             url: renders.get(r.storage_key) ?? null,
-            photo_url: photos.get(r.request.photo_key) ?? null,
+            photo_url: photos.get(r.request.photo_key) ?? views.get(r.request.view_key) ?? null,
+            from_plan: !!r.request.view_key,
             products: (r.request.products ?? []).map((p: any) => `${p.target}: ${p.name}`),
             // Nulo en los primeros renders, que no guardaban la referencia de cada producto.
             work: (r.request.products ?? []).every((p: any) => p.product_id) ? shownWork(r.request.products ?? [], r.request.finishes) : null,
@@ -291,13 +317,17 @@ export function roomRenderService(options: RoomRenderOptions) {
       if (!uuid(owner) || !uuid(room) || !uuid(idempotencyKey) || !validRenderRequest(input)) {
         throw new RoomError(400, 'INVALID_RENDER_REQUEST');
       }
-      if (!isRoomPhoto(input.photo_key, owner, room)) throw new RoomError(400, 'INVALID_ROOM_PHOTO');
+      if (!input.view_id && !isRoomPhoto(input.photo_key, owner, room)) throw new RoomError(400, 'INVALID_ROOM_PHOTO');
       const [visits, configurations] = await Promise.all([
-        api(`/rest/v1/project_visits?id=eq.${room}&owner_id=eq.${owner}&select=name,space,width,length,wall_height&limit=1`),
+        api(`/rest/v1/project_visits?id=eq.${room}&owner_id=eq.${owner}&select=name,space,width,length,wall_height,project_id&limit=1`),
         api(`/rest/v1/room_configuration_drafts?room_id=eq.${room}&owner_id=eq.${owner}&select=revision,snapshot&limit=1`),
       ]);
       if (!visits[0]) throw new RoomError(404, 'NOT_FOUND');
       if (configurations[0]?.revision !== input.configuration_revision) throw new RoomError(409, 'ROOM_REVISION_CONFLICT');
+      const { project_id, ...visit } = visits[0];
+      const base = input.view_id
+        ? { view_id: input.view_id, view_key: await planView(owner, project_id, visit.name, input.view_id) }
+        : { photo_key: input.photo_key };
       const snapshot = configurations[0].snapshot;
       const finishes = normalizeFinishes(snapshot.finishes);
       const selection: SavedSelection[] = snapshot.selection ?? [];
@@ -305,11 +335,11 @@ export function roomRenderService(options: RoomRenderOptions) {
         throw new RoomError(422, 'RENDER_NO_SELECTION');
       }
       const request = {
-        photo_key: input.photo_key,
+        ...base,
         instructions: input.instructions,
         configuration_revision: input.configuration_revision,
         model: options.model,
-        room: visits[0],
+        room: visit,
         finishes,
         products: await loadProducts(selection),
       };

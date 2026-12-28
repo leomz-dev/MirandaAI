@@ -105,6 +105,8 @@ test.beforeEach(async ({ page }) => {
         { id: "19000000-0000-4000-8000-000000000002", space: "Sala", label: "Sala", points: [[0.5, 0], [1, 0], [1, 1], [0.5, 1]] },
       ] });
     }
+    // Sin vistas del plano, salvo en la prueba que las usa.
+    if (pathname === "/rest/v1/builder_plan_views") return route.fulfill({ json: [] });
     expect(searchParams.get("owner_id")).toBe("eq." + user.id);
     if (pathname === "/rest/v1/projects") {
       const id = searchParams.get("id");
@@ -1184,6 +1186,64 @@ test("the advisor turns a photo of the space into a render with the chosen produ
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await studio.screenshot({ path: info.outputPath(`render-${width}.png`) });
   }
+});
+
+test("an obra gris room gets its render from a view of the floor plan, without a photo", async ({ page }, info) => {
+  const room = third.visit.id;
+  const unit = "18000000-0000-4000-8000-000000000001";
+  const view = (n: number, zone_label: string, shows: string[]) =>
+    ({ id: `98000000-0000-4000-8000-00000000000${n}`, zone_label, plan_path: `${unit}.webp`, storage_key: `${unit}/98000000-0000-4000-8000-00000000000${n}.jpg`, shows });
+  const posts: Record<string, unknown>[] = [];
+  const items: Record<string, unknown>[] = [];
+  let failing = true;
+  await page.route("**/rest/v1/builder_plan_views*", route => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("unit_id")).toBe("eq." + unit);
+    return failing ? route.abort() : route.fulfill({ json: [view(1, "Cocina", ["ventana"]), view(2, "Cocina", ["meson", "ventana"]), view(3, "Sala", ["ventana"]),
+      // De un plano anterior: no se ofrece.
+      { ...view(4, "Cocina", ["meson"]), plan_path: "18000000-0000-4000-8000-000000000009.webp" }] });
+  });
+  await page.route("**/storage/v1/object/sign/builder-views", route => route.fulfill({ json:
+    (route.request().postDataJSON().paths as string[]).map(path => ({ path, error: null, signedURL: `/object/sign/builder-views/${path}?token=local` })) }));
+  await page.route("**/storage/v1/object/sign/builder-views/**", route => route.fulfill({ contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024"><rect width="1536" height="1024" fill="#b9b6ae"/><rect y="700" width="1536" height="324" fill="#98958e"/></svg>' }));
+  await page.route(`**/api/v1/rooms/${room}/configuration`, route => route.fulfill({ json: { photo_url: null,
+    record: { revision: 4, source_revision: 1, snapshot: { photo_key: null,
+      selection: [{ product_id: "90000000-0000-4000-8000-000000000001:9", name: "Mueble bajo roble", target: "Muebles", unit: "unit", quantity: "2" }] } } } }));
+  await page.route(`**/api/v1/rooms/${room}/renders`, route => {
+    if (route.request().method() === "POST") {
+      posts.push(route.request().postDataJSON());
+      items.unshift({ id: "r1", status: "processing", error: null, url: null, from_plan: true, photo_url: "/studio/hero.webp?token=1",
+        products: ["Muebles: Mueble bajo roble"], ceiling: null, instructions: "", created_at: "2026-12-27T10:00:00Z" });
+      return route.fulfill({ status: 202, json: { id: "r1", status: "processing" } });
+    }
+    return route.fulfill({ json: { enabled: true, budget_available: true, items } });
+  });
+  await page.goto("/?view=Proyectos");
+  await login(page, third);
+  await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
+  await page.getByRole("button", { name: "Render con IA", exact: true }).click();
+  const studio = page.getByRole("region", { name: "Render con IA" });
+  await expect(studio.getByText("No se pudieron cargar las vistas del plano.")).toBeVisible({ timeout: 15000 });
+  await expect(studio.getByText("Sube una foto del espacio para empezar.")).toBeVisible();
+  failing = false;
+  await studio.getByRole("button", { name: "Reintentar" }).click();
+  // Solo las vistas de este ambiente, y propuesta la que muestra lo elegido.
+  const views = studio.getByRole("radiogroup", { name: "Punto de vista del plano" }).getByRole("radio");
+  await expect(views).toHaveCount(2);
+  await expect(studio.getByRole("radio", { name: "Usar Vista 2: mesón y ventana" })).toBeChecked();
+  await expect(studio.getByText(/La vista del plano y las imágenes de los productos se envían a OpenAI/)).toBeVisible();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await studio.screenshot({ path: info.outputPath(`vistas-${width}.png`) });
+  }
+  await studio.getByRole("radio", { name: "Usar Vista 1: ventana" }).check();
+  await studio.getByRole("button", { name: "Generar render" }).click();
+  await expect(studio.getByText(/Suele tardar uno o dos minutos/)).toBeVisible();
+  expect(posts).toEqual([{ view_id: view(1, "", []).id, configuration_revision: 4, instructions: "" }]);
+  await expect(studio.getByRole("img", { name: "Vista del plano en obra gris" })).toBeVisible();
+  await expect(studio.getByText("Obra gris, según el plano", { exact: true })).toBeVisible();
 });
 
 test("changing a finish replaces it, models group their finishes and one product can go on floor and walls", async ({ page }, info) => {

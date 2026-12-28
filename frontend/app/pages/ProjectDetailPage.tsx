@@ -387,6 +387,7 @@ function RoomWorkspace({
           visit={visit}
           room={room}
           visible={tool === "visual"}
+          unitId={fixed ? project.builderUnitId : undefined}
           onMaterials={() => setTool("materials")}
         />
       </div>

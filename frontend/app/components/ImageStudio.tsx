@@ -9,6 +9,8 @@ import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { errorCode, errorText, integrationMessages, integrationRequest } from "../lib/integration";
 import type { RoomState } from "./RoomConfigurator";
+import { bestView, viewName } from "../lib/plan-views";
+import { usePlanViews } from "../lib/useProjectTypes";
 
 type Reference = {
   name: string;
@@ -24,6 +26,8 @@ type Render = {
   created_at: string;
   url: string | null;
   photo_url: string | null;
+  /** Parte de una vista del plano en obra gris, no de una foto. */
+  from_plan?: boolean;
   products: string[];
   /** Lo que muestra, por referencia. Nulo en los primeros renders. */
   work?: string | null;
@@ -53,6 +57,7 @@ export function ImageStudio({
   visit,
   room,
   visible,
+  unitId,
   onMaterials,
 }: {
   client: SupabaseClient;
@@ -60,6 +65,8 @@ export function ImageStudio({
   visit: Visit;
   room: RoomState | null;
   visible: boolean;
+  /** Metraje de Obra gris: ofrece las vistas de este ambiente sacadas de su plano. */
+  unitId?: string | null;
   onMaterials: () => void;
 }) {
   const cloud = useCloudDraft(
@@ -87,6 +94,8 @@ export function ImageStudio({
   const [listError, setListError] = useState("");
   const [starting, setStarting] = useState(false);
   const [picked, setPicked] = useState("");
+  /** Vistas cuya imagen no cargó: se avisa en lugar de dejar un cuadro vacío. */
+  const [broken, setBroken] = useState<string[]>([]);
   const attempt = useRef<{ body: string; key: string } | null>(null);
   const links = useRef(new Map<string, { url: string | null; photo_url: string | null; at: number }>());
   const fetchedAt = useRef(0);
@@ -140,11 +149,16 @@ export function ImageStudio({
       .filter((r) => r.photo_key !== room?.photo_key)
       .map((r) => ({ key: r.photo_key, name: r.name, url: previews[r.photo_key] || cloud.assets[r.photo_key] || null })),
   ];
-  const photo = photos.find((p) => p.key === picked) ?? photos[0];
   const applied = [
     ...(room?.selection.map((s) => ({ key: selectionKey(s), target: s.target, name: [(s.name || "Producto elegido").trim(), s.finish].filter(Boolean).join(", ") })) ?? []),
     ...chosenFinishes(room),
   ];
+  const plan = usePlanViews(unitId, visit.name, visible);
+  const views = (plan.views ?? []).map((v, i) => ({ ...v, key: `vista:${v.id}`, name: viewName(v, i) }));
+  const suggested = bestView(views, applied);
+  // Una foto real del espacio manda sobre la vista del plano mientras el asesor no elija otra cosa.
+  const view = views.find((v) => v.key === picked) ?? (photos.length ? undefined : suggested);
+  const photo = view ? undefined : photos.find((p) => p.key === picked) ?? photos[0];
   const names = [
     ...(room?.selection.map((s) => `${s.target}: ${s.name ?? ""}`) ?? []),
     ...chosenFinishes(room).map((f) => `${f.target}: ${f.name}`),
@@ -155,7 +169,7 @@ export function ImageStudio({
     : !renders.enabled ? integrationMessages.RENDER_NOT_CONFIGURED
     : !renders.budget_available ? integrationMessages.RENDER_BUDGET_EXHAUSTED
     : processing ? "Generando el render. Suele tardar uno o dos minutos; puedes seguir trabajando en el proyecto."
-    : !photo ? "Sube una foto del espacio para empezar."
+    : !photo && !view ? !plan.views && !plan.failed ? "Buscando las vistas del plano…" : "Sube una foto del espacio para empezar."
     : !applied.length && !room?.pending ? "Elige con el cliente al menos un producto o acabado."
     : room?.pending !== false ? "Hay productos sin guardar. Se guardan solos en unos segundos; si no avanza, revísalos en la pestaña anterior."
     : "";
@@ -230,10 +244,10 @@ export function ImageStudio({
   }
 
   async function generate() {
-    if (blocked || starting || !photo || !room) return;
+    if (blocked || starting || !(view || photo) || !room) return;
     setStarting(true);
     setMessage("");
-    const input = { photo_key: photo.key, configuration_revision: room.revision, instructions };
+    const input = { ...(view ? { view_id: view.id } : { photo_key: photo!.key }), configuration_revision: room.revision, instructions };
     const body = JSON.stringify(input);
     // Si la respuesta se pierde, repetir la misma solicitud no cobra dos veces.
     if (attempt.current?.body !== body) attempt.current = { body, key: crypto.randomUUID() };
@@ -265,7 +279,29 @@ export function ImageStudio({
       <div className="form-block">
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="min-w-0">
-            <h3 className="form-subtitle"><Icon name="camera" /> Foto del espacio</h3>
+            {views.length > 0 && <>
+              <h3 className="form-subtitle"><Icon name="room" /> Punto de vista</h3>
+              <p className="form-help mb-3">Así es este ambiente en obra gris, según el plano. Elige desde dónde se verá el render.</p>
+              <div role="radiogroup" aria-label="Punto de vista del plano" className="render-photos render-views">
+                {views.map((v) => (
+                  <figure key={v.key}>
+                    <label>
+                      <input type="radio" name={`photo-${visit.id}`} checked={view?.key === v.key}
+                        onChange={() => setPicked(v.key)} aria-label={`Usar ${v.name}`} />
+                      {v.url && !broken.includes(v.url) ? <img src={v.url} alt="" onError={() => setBroken((b) => [...b, v.url!])} /> : <span>Vista no disponible</span>}
+                    </label>
+                    <figcaption><span>{v.name}</span></figcaption>
+                  </figure>
+                ))}
+              </div>
+            </>}
+            {plan.failed && (
+              <div className="status-note mb-3 flex flex-wrap items-center justify-between gap-2">
+                <p role="status">No se pudieron cargar las vistas del plano.</p>
+                <Button onClick={plan.retry}>Reintentar</Button>
+              </div>
+            )}
+            <h3 className="form-subtitle"><Icon name="camera" /> {views.length ? "O usa una foto real" : "Foto del espacio"}</h3>
             {photos.length > 0 && (
               <div role="radiogroup" aria-label="Foto que se va a transformar" className="render-photos">
                 {photos.map((p) => (
@@ -289,7 +325,7 @@ export function ImageStudio({
               </div>
             )}
             <PhotoInput label={photos.length ? "Subir otra foto" : "Subir foto del espacio"}
-              hint="JPG o PNG de hasta 12 MB. Mejor de frente, con luz y sin personas."
+              hint={views.length ? "Opcional. JPG o PNG de hasta 12 MB." : "JPG o PNG de hasta 12 MB. Mejor de frente, con luz y sin personas."}
               disabled={busy || !cloud.ready || !saved}
               onChange={(e) => {
                 // Copia los archivos antes de vaciar el campo, que también vacía su lista.
@@ -342,7 +378,7 @@ export function ImageStudio({
         )}
       </div>
       <footer className="form-footer">
-        <p role="status">{blocked || "La foto y las imágenes de los productos se envían a OpenAI para crear el render."}</p>
+        <p role="status">{blocked || `${view ? "La vista del plano" : "La foto"} y las imágenes de los productos se envían a OpenAI para crear el render.`}</p>
         <div>
           <Button variant="primary" onClick={() => void generate()} disabled={!!blocked || starting || busy}>
             <Icon name="image" size={18} /> {starting ? "Enviando…" : processing ? "Generando…" : "Generar render"}
@@ -368,8 +404,9 @@ export function ImageStudio({
                 ) : (
                   <div className="render-pair">
                     <figure>
-                      {r.photo_url ? <img src={r.photo_url} alt="Foto original del espacio" loading="lazy" /> : <span>Foto original no disponible</span>}
-                      <figcaption>Antes</figcaption>
+                      {r.photo_url ? <img src={r.photo_url} alt={r.from_plan ? "Vista del plano en obra gris" : "Foto original del espacio"} loading="lazy" />
+                        : <span>{r.from_plan ? "Vista del plano no disponible" : "Foto original no disponible"}</span>}
+                      <figcaption>{r.from_plan ? "Obra gris, según el plano" : "Antes"}</figcaption>
                     </figure>
                     <figure>
                       {r.url ? <img src={r.url} alt={`Render con ${r.products.join(", ") || "los acabados elegidos"}`} loading="lazy" />

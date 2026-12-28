@@ -123,9 +123,9 @@ export function ProposalPresentation({ project, rooms, snapshot, area, onClose }
         body: <div className="proposal-room">
           <figure className="proposal-room-photo">
             <Photo key={main ?? "muestra"} src={main ?? sample?.image ?? null} tile={!main && !!sample?.tile} product={!main} className="proposal-room-main" onZoom={setZoom}
-              label={room.render ? `Así se vería: ${room.name}. Imagen de referencia creada con inteligencia artificial`
+              label={room.render ? `Así se vería: ${room.name}. Imagen de referencia creada con inteligencia artificial${room.fromPlan ? " a partir del plano" : ""}`
                 : room.photo ? `${room.name}, así está hoy` : `${sample?.name ?? "Acabado elegido"}, elegido para ${room.name}`} />
-            {main && <figcaption>{room.render ? "Así se vería · imagen de referencia" : "Así está hoy"}</figcaption>}
+            {main && <figcaption>{!room.render ? "Así está hoy" : room.fromPlan ? "Así se vería · referencia según el plano" : "Así se vería · imagen de referencia"}</figcaption>}
             {room.render && room.photo && <Photo src={room.photo} className="proposal-room-before" label={`${room.name}, así está hoy`} onZoom={setZoom} />}
           </figure>
           <div className="proposal-room-detail">

@@ -959,6 +959,11 @@ button.form-search-action:hover { background: #1c3b53; border-color: #1c3b53; }
 .render-photos figcaption { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .75rem; }
 .render-photos figcaption span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .render-photos figcaption button { flex: none; min-height: 2.75rem; white-space: nowrap; padding-inline: .25rem; text-decoration: underline; }
+.render-views { grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr)); }
+.render-views label { aspect-ratio: 3 / 2; }
+.render-views img { object-fit: contain; }
+.render-views figcaption { margin-top: .25rem; }
+.render-views figcaption span { white-space: normal; }
 .render-products { display: grid; gap: .5rem; font-size: .875rem; }
 .render-products strong { display: block; font-size: .75rem; color: var(--form-muted); }
 .render-list { display: grid; gap: 1.5rem; }
