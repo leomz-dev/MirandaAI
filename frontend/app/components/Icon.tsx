@@ -17,6 +17,9 @@ import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { CameraIcon } from "@phosphor-icons/react/dist/csr/Camera";
 import { BlueprintIcon } from "@phosphor-icons/react/dist/csr/Blueprint";
 import { WallIcon } from "@phosphor-icons/react/dist/csr/Wall";
+import { PaintRollerIcon } from "@phosphor-icons/react/dist/csr/PaintRoller";
+import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
+import { ArrowsLeftRightIcon } from "@phosphor-icons/react/dist/csr/ArrowsLeftRight";
 import { LampPendantIcon } from "@phosphor-icons/react/dist/csr/LampPendant";
 import { MagnifyingGlassPlusIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlassPlus";
 import { FilePdfIcon } from "@phosphor-icons/react/dist/csr/FilePdf";
@@ -42,6 +45,9 @@ const icons = {
   camera: CameraIcon,
   room: BlueprintIcon,
   wall: WallIcon,
+  paint: PaintRollerIcon,
+  floor: StackIcon,
+  swap: ArrowsLeftRightIcon,
   ceiling: LampPendantIcon,
   zoom: MagnifyingGlassPlusIcon,
   pdf: FilePdfIcon,

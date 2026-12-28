@@ -1452,6 +1452,54 @@ test("rooms keep saving without space on the device and after correcting a rejec
   expect(server.record?.snapshot.finishes).toMatchObject({ ceiling: "sin_intervencion" });
 });
 
+test("obra gris keeps base finishes usable on mobile and separates catalog actions from direct choices", async ({ page }) => {
+  const items = ["Piso roble", "Enchape blanco", "Pintura marfil"].map((name, index) => ({
+    id: `90000000-0000-4000-8000-000000000001:${index + 1}`, sku: `BASE-${index}`,
+    name, category: index ? "Pared" : "Piso", finish: "Mate", images: [], prices: [], unit: "m2",
+  }));
+  await page.route("**/api/v1/catalog/products?*", route => route.fulfill({ json: {
+    mode: "staging_review", next_offset: null, total: items.length, items,
+  } }));
+  const server = await roomServer(page, third.visit.id);
+  await page.goto("/?view=Proyectos");
+  await login(page, third);
+  await page.getByRole("button", { name: /Apartamento obra gris/ }).click();
+  await page.getByRole("button", { name: "Configurar Cocina" }).click();
+  const base = page.getByRole("region", { name: /Acabados base/ });
+  const ceiling = base.getByRole("group", { name: "Cielo raso" });
+  const picker = page.getByRole("region", { name: "Productos para elegir" });
+  await expect(base.getByRole("button", { name: /^Elegir / })).toHaveCount(3);
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await base.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const heights = await base.getByRole("button").evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().height));
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
+    const rows = await ceiling.getByRole("button").evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().top));
+    expect(rows).toHaveLength(4);
+    expect(new Set(rows).size).toBe(width === 1440 ? 1 : 2);
+    expect(rows[0]).toBe(rows[1]);
+    expect(rows[2]).toBe(rows[3]);
+  }
+  const stucco = base.getByRole("button", { name: "Estucado liso" });
+  await stucco.press("Space");
+  await expect(stucco).toHaveAttribute("aria-pressed", "true");
+  const drywall = ceiling.getByRole("button", { name: "Drywall perimetral" });
+  await drywall.press("Enter");
+  await expect(drywall).toHaveAttribute("aria-pressed", "true");
+  await ceiling.getByRole("button", { name: "Sin intervención" }).click();
+  await expect(drywall).toHaveAttribute("aria-pressed", "false");
+  await base.getByRole("button", { name: "Elegir pintura" }).click();
+  await expect(picker).toBeFocused();
+  await picker.getByRole("button", { name: "Usar esta pintura" }).click();
+  await expect(base.getByRole("group", { name: "Pintura" })).toContainText("Pintura marfil");
+  await expect(base.getByRole("button", { name: "Cambiar pintura" })).toBeVisible();
+  await expect(base.getByRole("button", { name: "Elegir enchape" })).toBeVisible();
+  await expect.poll(() => server.record?.snapshot).toMatchObject({
+    selection: [{ product_id: items[2].id }], finishes: { wall: "estucado_liso", ceiling: "sin_intervencion" },
+  });
+});
+
 test("obra gris changes the floor instead of charging for two, unless another one is asked for", async ({ page }) => {
   const id = (row: number) => `90000000-0000-4000-8000-000000000001:${row}`;
   const floor = (row: number, name: string) => ({ id: id(row), sku: `PIS-${row}`, name, category: "Piso", material: "Porcelanato", finish: "", images: [], prices: [], unit: "m2" });
