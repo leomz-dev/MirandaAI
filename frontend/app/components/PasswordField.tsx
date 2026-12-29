@@ -4,8 +4,10 @@ import { useId, useState } from "react";
 import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
 import { EyeSlashIcon } from "@phosphor-icons/react/dist/csr/EyeSlash";
 
-export function PasswordField({ label, confirm = false, current = false, error, onChange }: {
+export function PasswordField({ label, name, confirm = false, current = false, error, onChange }: {
   label: string;
+  /** Para pedir la actual junto a la nueva. */
+  name?: string;
   confirm?: boolean;
   current?: boolean;
   error?: string;
@@ -19,11 +21,11 @@ export function PasswordField({ label, confirm = false, current = false, error, 
     <div className="form-field">
       <label htmlFor={id}>{label}</label>
       <div className="form-password">
-        <input id={id} required name={confirm ? "confirm" : "password"} type={visible ? "text" : "password"}
+        <input id={id} required name={name ?? (confirm ? "confirm" : "password")} type={visible ? "text" : "password"}
           minLength={current ? undefined : 8} autoComplete={current ? "current-password" : "new-password"}
           aria-invalid={!!error} aria-describedby={hint ? id + "-hint" : undefined}
           onChange={onChange} />
-        <button type="button" aria-controls={id} aria-label={`${visible ? "Ocultar" : "Mostrar"} ${confirm ? "confirmación" : "contraseña"}`}
+        <button type="button" aria-controls={id} aria-label={`${visible ? "Ocultar" : "Mostrar"} ${name ? label.toLowerCase() : confirm ? "confirmación" : "contraseña"}`}
           onClick={() => setVisible(value => !value)}>
           <Eye size={20} aria-hidden />
         </button>

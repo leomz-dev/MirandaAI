@@ -118,10 +118,11 @@ export async function renderQuotationPdf(snapshot: QuotationSnapshot, folio: str
   const facts: [string, string][] = [
     ['Cliente', snapshot.project.client], ['Proyecto', snapshot.project.name],
     ['Ciudad', snapshot.project.city], ['Ejecución prevista', dateLabel(snapshot.project.execution_date)],
+    ...(snapshot.advisor ? [['Tu asesor', [snapshot.advisor.name, snapshot.advisor.phone].filter(Boolean).join('\n')] as [string, string]] : []),
   ];
   const half = (RIGHT - MARGIN) / 2;
   for (let i = 0; i < facts.length; i += 2) {
-    const cells = facts.slice(i, i + 2).map(([label, value]) => ({ label, lines: wrap(value || 'Sin registrar', bold, 11, half - 16) }));
+    const cells = facts.slice(i, i + 2).map(([label, value]) => ({ label, lines: (value || 'Sin registrar').split('\n').flatMap(part => wrap(part, bold, 11, half - 16)) }));
     cells.forEach(({ label, lines }, column) => {
       const x = MARGIN + column * half;
       text(label, x, y - 8, 8, regular, MUTED);

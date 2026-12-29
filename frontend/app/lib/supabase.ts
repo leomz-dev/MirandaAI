@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { DraftError, dataErrorStatus, type DraftApi, type Row, PROJECT_PAGE_SIZE } from './drafts';
 
 let client: SupabaseClient | undefined;
+let probe: SupabaseClient | undefined;
 const boundedFetch:typeof fetch=(input,init)=>fetch(input,{...init,signal:init?.signal?AbortSignal.any([init.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
 export function getSupabase() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -12,6 +13,17 @@ export function getSupabase() {
   if (!((parsed.protocol === 'https:' && parsed.origin === allowedOrigin) || (['localhost', '127.0.0.1'].includes(parsed.hostname) && parsed.protocol === 'http:')) || !key.startsWith('sb_publishable_')) throw new Error('Configuración de entorno inválida. Usa una clave publicable.');
   client ??= createClient(url, key,{global:{fetch:boundedFetch}});
   return client;
+}
+/** Comprueba la contraseña con una sesión aparte, que se cierra enseguida: la del usuario no se toca. Devuelve el código del error, o vacío. */
+export async function checkPassword(email: string, password: string): Promise<string> {
+  probe ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
+    global: { fetch: boundedFetch },
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'miranda-password-check' },
+  });
+  const { error } = await probe.auth.signInWithPassword({ email, password });
+  if (error) return error.code ?? 'unavailable';
+  await probe.auth.signOut({ scope: 'local' }).catch(() => {});
+  return '';
 }
 export function draftApi(authClient: SupabaseClient, userId: string): DraftApi {
   // Capture identity for every request, including checkpoints after an Auth change.

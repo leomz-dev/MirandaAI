@@ -4,6 +4,7 @@ import { ListIcon } from "@phosphor-icons/react/dist/csr/List";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import type { View } from "../lib/types";
 import type { GuideTarget, GuideTopic } from "../lib/guide";
+import { initials } from "../lib/account";
 import { BrandLogo } from "./BrandLogo";
 import { Icon, type IconName } from "./Icon";
 import { Dialog } from "./Dialog";
@@ -24,6 +25,7 @@ export function AppShell({
   children,
   email = "",
   guide,
+  name = "",
 }: {
   view: View;
   canManageSettings: boolean;
@@ -39,6 +41,7 @@ export function AppShell({
     project: "none" | "measured" | "planned";
     go: (target: GuideTarget) => void;
   };
+  name?: string;
 }) {
   const [panel, setPanel] = useState<"menu" | null>(null);
   const [topic, setTopic] = useState<GuideTopic | null>(null);
@@ -89,7 +92,7 @@ export function AppShell({
     setPanel(null);
     onNavigate(target);
   }
-  const initials = (email.split("@")[0] || "M").slice(0, 2).toUpperCase();
+  const monogram = initials(name, email) || "M";
   return (
     <div className="studio-shell min-h-dvh bg-miranda-canvas text-slate-900 lg:flex">
       <a
@@ -139,12 +142,12 @@ export function AppShell({
             className="aria-[current=page]:text-amber-300 mt-5 flex w-full items-center gap-3 border-t border-white/25 pt-5 text-left"
           >
             <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-amber-100 text-[#081827] text-sm font-semibold">
-              {initials}
+              {monogram}
             </span>
             <span className="min-w-0">
               <strong className="block text-sm">Mi cuenta</strong>
               <span className="block truncate text-xs text-slate-200">
-                {email}
+                {name || email}
               </span>
             </span>
           </button>
@@ -189,8 +192,8 @@ export function AppShell({
           <nav aria-label="Cuenta y ayuda" className="studio-menu-links">
             <button type="button" aria-current={view === "Usuarios" ? "page" : undefined}
               onClick={() => selectPage("Usuarios")}>
-              <span className="studio-avatar" aria-hidden="true">{initials}</span>
-              <span>Mi cuenta<small>{email}</small></span>
+              <span className="studio-avatar" aria-hidden="true">{monogram}</span>
+              <span>Mi cuenta<small>{name || email}</small></span>
               <CaretRightIcon size={18} aria-hidden="true" />
             </button>
             {canManageSettings && <button type="button" aria-current={view === "Ajustes" ? "page" : undefined}

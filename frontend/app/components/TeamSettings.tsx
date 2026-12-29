@@ -6,6 +6,7 @@ import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { EnvelopeSimpleIcon } from "@phosphor-icons/react/dist/csr/EnvelopeSimple";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
+import { initials } from "../lib/account";
 import { integrationRequest, outcomeText } from "../lib/integration";
 import type { WorkspaceRole as Role } from "../../../backend/src/access";
 import { Dialog } from "./Dialog";
@@ -33,10 +34,8 @@ const permissions = {
 };
 
 export function Avatar({ member }: { member: Member }) {
-  const [first, last] = (member.email || "").split("@")[0].split(/[._-]+/);
-  const initials = last ? first.slice(0,1) + last.slice(0,1) : first.slice(0,2);
   return <span className={styles.avatar} data-role={member.role} aria-hidden="true">
-    {initials ? initials.toLocaleUpperCase("es") : <Icon name="users"/>}
+    {initials(null, member.email) || <Icon name="users"/>}
   </span>;
 }
 

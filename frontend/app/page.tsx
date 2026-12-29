@@ -11,6 +11,7 @@ import { CatalogPage } from "./pages/CatalogPage";
 import { QuotesPage } from "./pages/QuotesPage";
 import { AccountPage } from "./pages/AccountPage";
 import { ProjectDetailPage, type RoomTask } from "./pages/ProjectDetailPage";
+import { advisorName } from "../../backend/src/advisor";
 import { readVisitPosition } from "./lib/visit-position";
 import { useTeamDirectory } from "./lib/teamDirectory";
 import { TeamProjectPage } from "./pages/TeamProjectPage";
@@ -356,6 +357,7 @@ function WorkspaceContent({ client, user, access }: {
     go: (target: GuideTarget) => {
       if (target === "catalog") return navigate("Catálogo");
       if (target === "settings") return navigate("Ajustes");
+      if (target === "account") return navigate("Usuarios");
       const quote = target === "quote";
       if (project && (quote || target === "measures" || target === "materials" || target === "visual")) {
         if (quote !== (entryTarget === "quote")) showSection(quote);
@@ -388,8 +390,7 @@ function WorkspaceContent({ client, user, access }: {
     setTeamOpen(open);
   }
   const pageTitle = shared?.name ?? project?.name ?? activeView;
-  const openTeamQuote = (id: string) => {
-    if (!access.canReadTeam) return;
+  const openQuote = (id: string) => {
     setActiveProject(null);
     setActiveVisit(null);
     setEntryTarget(null);
@@ -512,6 +513,7 @@ function WorkspaceContent({ client, user, access }: {
       onNavigate={navigate}
       email={user.email}
       guide={guide}
+      name={advisorName(user.user_metadata?.full_name)}
     >
       {!project && !shared && ["Inicio", "Proyectos", "Cotizaciones"].includes(activeView) && (
         team.failed ? <p role="alert" className="mx-5 mt-4 rounded-lg bg-amber-50 px-4 py-3 text-sm">
@@ -529,7 +531,7 @@ function WorkspaceContent({ client, user, access }: {
           <TeamProjectPage key={shared.id} project={shared} client={client}
             ownerLabel={shared.ownerLabel ?? "Equipo"}
             onBack={() => navigate(fromQuotes ? "Cotizaciones" : "Proyectos")}
-            onQuote={openTeamQuote} />
+            onQuote={openQuote} />
         ) : project && activeProject ? (
           <ProjectDetailPage
             key={project.id}
@@ -607,6 +609,8 @@ function WorkspaceContent({ client, user, access }: {
           />
         ) : (
           <AccountPage
+            client={client}
+            onOpenQuote={openQuote}
             access={access}
             user={user}
             onSignOut={async () => {

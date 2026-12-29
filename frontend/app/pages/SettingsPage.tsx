@@ -12,7 +12,7 @@ import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwis
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { Avatar, InviteDialog, TeamSettings, type Member } from "../components/TeamSettings";
-import { errorText, integrationRequest } from "../lib/integration";
+import { useRemoteData } from "../lib/useRemoteData";
 import styles from "./settings.module.css";
 
 type Props = {
@@ -24,38 +24,9 @@ type Props = {
   onNavigate: (view: "Catálogo" | "Cotizaciones" | "Usuarios") => void;
 };
 
-// Each panel can retry independently. Cancel its request on navigation or refresh.
-function useSettingsData<T>(client: SupabaseClient, path: "admin/users" | "capabilities", timeout: number) {
-  const [data, setData] = useState<T | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const request = new AbortController();
-    void integrationRequest<T>(client, path, undefined,
-      AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]))
-      .then(value => { if (!request.signal.aborted) setData(value); })
-      .catch(e => {
-        if (request.signal.aborted) return;
-        setError(errorText(e, "No se pudo completar la consulta."));
-      })
-      .finally(() => { if (!request.signal.aborted) setBusy(false); });
-    return () => request.abort();
-  }, [client, path, timeout, attempt]);
-
-  function refresh() {
-    setBusy(true);
-    setError("");
-    setAttempt(n => n + 1);
-  }
-
-  return { data, busy, error, refresh, attempt };
-}
-
 export default function SettingsPage({ client, userId, teamOpen, onTeam, onRoleChange, onNavigate }: Props) {
   const { data: members, busy: loading, error, refresh: refreshTeam } =
-    useSettingsData<Member[]>(client, "admin/users", 50000);
+    useRemoteData<Member[]>(client, "admin/users", 50000);
   const [invite, setInvite] = useState<Member | "new" | null>(null);
   const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -151,7 +122,7 @@ export default function SettingsPage({ client, userId, teamOpen, onTeam, onRoleC
               </button>
               <button onClick={() => onNavigate("Usuarios")}>
                 <span className={styles.tile}><ShieldCheckIcon size={24} weight="duotone" aria-hidden="true" /></span>
-                <span><strong>Mi cuenta y permisos</strong><small>Consulta tu rol y tus permisos o cierra sesión.</small></span>
+                <span><strong>Mi cuenta y permisos</strong><small>Cambia tus datos o tu contraseña y consulta tus permisos.</small></span>
                 <CaretRightIcon size={18} aria-hidden="true" />
               </button>
             </nav>
@@ -182,7 +153,7 @@ function ServiceRow({ name, enabled }: { name: string; enabled?: boolean }) {
 }
 
 function Services({ client }: {client: SupabaseClient}) {
-  const { data, busy, error, refresh, attempt } = useSettingsData<Capabilities>(client, "capabilities", 12000);
+  const { data, busy, error, refresh, attempt } = useRemoteData<Capabilities>(client, "capabilities", 12000);
   const capabilities = error ? null : data;
   const aiPending = capabilities?.visual_search === false || capabilities?.render_jobs === false;
   return (

@@ -37,6 +37,7 @@ export function QuotationDocument({ snapshot, folio, issuedAt }: {
           <div><dt>Proyecto</dt><dd>{project.name}</dd></div>
           <div><dt>Ciudad</dt><dd>{project.city}</dd></div>
           <div><dt>Ejecución prevista</dt><dd>{dateLabel(project.execution_date)}</dd></div>
+          {snapshot.advisor && <div><dt>Tu asesor</dt><dd>{snapshot.advisor.name}</dd>{snapshot.advisor.phone && <dd>{snapshot.advisor.phone}</dd>}</div>}
         </dl>
 
         {groupLines(snapshot.lines).map(group => (

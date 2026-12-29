@@ -164,6 +164,8 @@ test.beforeEach(async ({ page }) => {
       }
       return route.fulfill({ json: { record: null, photo_url: null } });
     }
+    if (pathname === "/api/v1/quotations/summary") return route.fulfill({ json: { projects: 1, issued: 1, issued_this_month: 0,
+      latest: { id: quote.id, folio: quote.folio, issued_at: quote.issued_at, client: project.client, project_name: project.name } } });
     if (pathname === "/api/v1/quotations") {
       expect(searchParams.get("project_id")).toBe(project.id);
       return route.fulfill({ json: [quote] });

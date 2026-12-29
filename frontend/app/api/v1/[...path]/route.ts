@@ -142,8 +142,9 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
           : undefined,
       quotations: quotations
         ? {
-            preview: (owner, input) => quotations.preview(owner, input as never),
-            issue: (owner, input, key) => quotations.issue(owner, input as never, key),
+            preview: (owner, input, advisor) => quotations.preview(owner, input as never, advisor),
+            issue: (owner, input, key, advisor) => quotations.issue(owner, input as never, key, advisor),
+            summary: (owner) => quotations.summary(owner),
             get: (owner, id) => quotations.get(owner, id),
             list: (owner, projectId, offset) => quotations.list(owner, projectId, offset),
           }

@@ -1,4 +1,5 @@
 import { workspaceAccess } from "./access.ts";
+import { advisorOf, type Advisor } from "./advisor.ts";
 import { categorySources, roomSources } from "./catalog-taxonomy.ts";
 import { resolvePrice, uuid, validateRender, renderFingerprint, type PriceVersion, type RenderQueue } from './domain.ts';
 import { isAllowedSupabaseOrigin, type CatalogMode } from './config.ts';
@@ -41,8 +42,9 @@ export type ApiDependencies = {
     start: (owner: string, room: string, input: unknown, idempotencyKey: string) => Promise<unknown>;
   };
   quotations?: {
-    preview: (owner: string, input: unknown) => Promise<unknown>;
-    issue: (owner: string, input: unknown, idempotencyKey: string) => Promise<unknown>;
+    preview: (owner: string, input: unknown, advisor?: Advisor) => Promise<unknown>;
+    issue: (owner: string, input: unknown, idempotencyKey: string, advisor?: Advisor) => Promise<unknown>;
+    summary?: (owner: string) => Promise<unknown>;
     get: (owner: string, id: string) => Promise<unknown>;
     list: (owner: string, projectId: string, offset: number) => Promise<unknown>;
   };
@@ -490,13 +492,17 @@ export async function handleApi(
       try {
         if (request.method === 'POST' && path.length === 2 && ['preview', 'issue'].includes(path[1])) {
           const input = await readBody(request);
-          if (path[1] === 'preview') return reply(await deps.quotations.preview(user.id, input), 200, requestId);
+          const advisor = advisorOf(user.user_metadata);
+          if (path[1] === 'preview') return reply(await deps.quotations.preview(user.id, input, advisor), 200, requestId);
           const key = request.headers.get('idempotency-key');
           if (!uuid(key)) throw new ApiError(400, 'IDEMPOTENCY_KEY_REQUIRED');
-          return reply(await deps.quotations.issue(user.id, input, key), 201, requestId);
+          return reply(await deps.quotations.issue(user.id, input, key, advisor), 201, requestId);
         }
         if (request.method === 'GET' && path.length === 1) {
           return reply(await deps.quotations.list(user.id, search.get('project_id') ?? '', Number(search.get('offset') ?? 0)), 200, requestId);
+        }
+        if (request.method === 'GET' && name === 'quotations/summary' && deps.quotations.summary) {
+          return reply(await deps.quotations.summary(user.id), 200, requestId);
         }
         if (request.method === 'GET' && path.length === 2) {
           return reply(await deps.quotations.get(user.id, path[1]), 200, requestId);

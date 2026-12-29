@@ -4,6 +4,7 @@ import { isAllowedSupabaseOrigin } from './config.ts';
 import { renderQuotationPdf } from './pdf.ts';
 import { normalizeFinishes, roomTitles } from './project-scope.ts';
 import { dayBefore } from './quotation-format.ts';
+import type { Advisor } from './advisor.ts';
 import { areaFinish, ceilingFinish, generalLabel, grossAreas, lineAmount, roundDiv, scaled, stuccoArea, surfaceOf, wallFinish, type GeneralFinish } from './general-prices.ts';
 
 export class QuotationError extends Error {
@@ -71,6 +72,13 @@ export type QuotationSnapshot = {
   test_prices?: boolean;
   pending?: PendingFinish[];
   totals: { subtotal_minor: string; discount_minor: string; taxable_minor: string; iva_minor: string; total_minor: string };
+  /** Quien prepara la propuesta, como lo escribió en Mi cuenta. Las emitidas antes de existir ese dato no lo tienen. */
+  advisor?: Advisor;
+};
+/** Lo que muestra Mi cuenta: solo el trabajo propio, también para un administrador. */
+export type WorkSummary = {
+  projects: number; issued: number; issued_this_month: number;
+  latest: { id: string; folio: string; issued_at: string; client: string; project_name: string } | null;
 };
 
 /** Cada precio es a todo costo: al total no se le suma transporte ni ningún otro cargo. */
@@ -169,7 +177,14 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
     }
     return { pdf_status: status, pdf_url: pdfUrl };
   }
-  async function buildSnapshot(owner: string, request: QuotationRequest): Promise<QuotationSnapshot> {
+  /** Cuenta filas sin traerlas: el total viene al final de Content-Range, por ejemplo «0-0/12». */
+  async function count(path: string): Promise<number> {
+    const r = await fetch(`${origin}${path}&select=id&limit=1`, { headers: { apikey: secret, Prefer: 'count=exact' }, cache: 'no-store', signal: AbortSignal.timeout(15000) });
+    const total = /\/(\d+)$/.exec(r.headers.get('content-range') ?? '')?.[1];
+    if (!r.ok || !total) throw new QuotationError(503, 'QUOTATION_NOT_CONFIGURED');
+    return Number(total);
+  }
+  async function buildSnapshot(owner: string, request: QuotationRequest, advisor?: Advisor): Promise<QuotationSnapshot> {
     if (!uuid(owner) || !validQuotationRequest(request)) throw new QuotationError(400, 'INVALID_QUOTATION');
     const project = (await api(`/rest/v1/projects?id=eq.${request.project_id}&owner_id=eq.${owner}&select=id,name,client,city,execution_date,project_type,builder_unit_id&limit=1`))[0];
     if (!project) throw new QuotationError(404, 'NOT_FOUND');
@@ -341,7 +356,7 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
     if (!lines.length) throw new QuotationError(422, 'NO_SELECTION');
 
     const end = used.flatMap(rate => rate.valid_until ?? []).sort()[0];
-    return computeQuotation({
+    const snapshot = computeQuotation({
       project: { id: project.id, name: project.name, client: project.client, city, execution_date: date },
       lines,
       validity: {
@@ -353,17 +368,18 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
       discount: request.discount ?? null,
       iva: request.iva ?? null,
     });
+    return advisor ? { ...snapshot, advisor } : snapshot;
   }
   const fingerprint = (s: QuotationSnapshot) => createHash('sha256').update(JSON.stringify(
-    [s.project, s.lines, s.discount, s.iva?.enabled ? s.iva : null, s.validity, s.test_prices, s.pending, s.totals])).digest('hex');
+    [s.project, s.lines, s.discount, s.iva?.enabled ? s.iva : null, s.validity, s.test_prices, s.pending, s.totals, s.advisor])).digest('hex');
   return {
-    async preview(owner: string, request: QuotationRequest) {
-      const snapshot = await buildSnapshot(owner, request);
+    async preview(owner: string, request: QuotationRequest, advisor?: Advisor) {
+      const snapshot = await buildSnapshot(owner, request, advisor);
       return { ...snapshot, check: fingerprint(snapshot) };
     },
-    async issue(owner: string, request: QuotationRequest, idempotencyKey: string) {
+    async issue(owner: string, request: QuotationRequest, idempotencyKey: string, advisor?: Advisor) {
       if (!uuid(idempotencyKey)) throw new QuotationError(400, 'IDEMPOTENCY_KEY_REQUIRED');
-      const snapshot = await buildSnapshot(owner, request);
+      const snapshot = await buildSnapshot(owner, request, advisor);
       // Lo emitido no se puede corregir: solo sale lo que se vio al confirmar.
       if (request.check !== undefined && request.check !== fingerprint(snapshot)) throw new QuotationError(409, 'QUOTATION_CHANGED');
       const result = await api('/rest/v1/rpc/issue_quotation', { p_owner_id: owner, p_project_id: request.project_id, p_idempotency_key: idempotencyKey, p_snapshot: snapshot });
@@ -377,6 +393,19 @@ export function quotationService(origin: string, secret: string, allowedOrigin?:
       const row = (await api(`/rest/v1/quotations?id=eq.${id}&owner_id=eq.${owner}&select=id,folio,snapshot,created_at&limit=1`))[0];
       if (!row) throw new QuotationError(404, 'NOT_FOUND');
       return { ...row.snapshot, id: row.id, folio: row.folio, issued_at: row.created_at, ...(await documentState(owner, row, readOnly)) };
+    },
+    async summary(owner: string): Promise<WorkSummary> {
+      if (!uuid(owner)) throw new QuotationError(400, 'INVALID_QUOTATION');
+      const own = `/rest/v1/quotations?owner_id=eq.${owner}`;
+      // El mes empieza a medianoche en Colombia, no en UTC.
+      const month = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }).slice(0, 7);
+      const [projects, issued, issuedThisMonth, [latest]] = await Promise.all([
+        count(`/rest/v1/projects?owner_id=eq.${owner}`),
+        count(own),
+        count(`${own}&created_at=gte.${enc(`${month}-01T00:00:00-05:00`)}`),
+        api(`${own}&select=id,folio,issued_at:created_at,client:snapshot->project->>client,project_name:snapshot->project->>name&order=created_at.desc,id.desc&limit=1`),
+      ]);
+      return { projects, issued, issued_this_month: issuedThisMonth, latest: latest ?? null };
     },
     async list(owner: string, projectId: string, offset = 0) {
       if (!uuid(owner) || !uuid(projectId) || !Number.isSafeInteger(offset) || offset < 0) throw new QuotationError(400, 'INVALID_QUOTATION');

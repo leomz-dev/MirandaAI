@@ -6,9 +6,9 @@ import { guideSizes } from "./guide-sizes.ts";
 // `tests/guide.test.mjs` falla si alguno deja de existir: al cambiar un nombre, se cambia también aquí.
 
 export type GuideTopic = "inicio" | "proyecto" | "ambientes" | "acabados" | "render" | "precios" | "presentar" | "emitir"
-  | "guardado" | "avisos" | "glosario" | "limites" | "administrar";
+  | "guardado" | "cuenta" | "avisos" | "glosario" | "limites" | "administrar";
 /** Pantalla a la que lleva el botón del capítulo. */
-export type GuideTarget = "projects" | "measures" | "materials" | "visual" | "quote" | "issued" | "catalog" | "settings";
+export type GuideTarget = "projects" | "measures" | "materials" | "visual" | "quote" | "issued" | "catalog" | "settings" | "account";
 export type GuideImage = { src: string; alt: string; width: number; height: number };
 export type GuideRow = { term: string; text: string; see?: GuideTopic };
 export type GuideSection = {
@@ -403,6 +403,41 @@ const chapters: GuideChapter[] = [
     ],
   },
   {
+    id: "cuenta", group: "consulta", title: "Mi cuenta", go: ["account"],
+    summary: "Tus datos, tu contraseña y un resumen de tu trabajo.",
+    sections: [
+      {
+        id: "datos", title: "Tu nombre y teléfono en las cotizaciones",
+        words: "asesor perfil celular contacto datos cliente pdf",
+        text: "Con tu nombre guardado, las cotizaciones que emitas y su PDF dirán «Tu asesor» con tus datos.",
+        steps: [
+          "En Mi cuenta, completa tu nombre y, si quieres, tu teléfono.",
+          "Revisa en «Así te verá tu cliente» cómo saldrán.",
+          "Pulsa «Guardar datos».",
+        ],
+        note: "Las cotizaciones ya emitidas no cambian. Si no guardas tu nombre, esa línea no sale.",
+      },
+      {
+        id: "contrasena", title: "Cambiar tu contraseña",
+        words: "clave seguridad acceso",
+        steps: [
+          "En Mi cuenta, pulsa «Cambiar contraseña».",
+          "Escribe la actual y después la nueva dos veces.",
+          "Pulsa «Guardar contraseña».",
+        ],
+        points: [
+          "Si no recuerdas la actual, cierra sesión y pulsa «¿Olvidaste tu contraseña?» en la pantalla de entrada.",
+          "El correo con el que entras no se cambia desde aquí.",
+        ],
+      },
+      {
+        id: "trabajo", title: "Lo que has hecho y lo que puedes hacer",
+        words: "resumen permisos rol estadísticas",
+        text: "«Tu trabajo» cuenta tus proyectos y las cotizaciones que has emitido, en total y este mes, y abre la última. «Qué puedes hacer» muestra lo que permite tu rol.",
+      },
+    ],
+  },
+  {
     id: "avisos", group: "consulta", title: "Si algo no sale",
     summary: "Los avisos más comunes, qué significan y cómo resolverlos.",
     sections: [
@@ -619,6 +654,7 @@ export function goLabel(target: GuideTarget, project: "none" | "measured" | "pla
     case "issued": return "Ver las emitidas";
     case "catalog": return "Ir al Catálogo";
     case "settings": return "Ir a Ajustes";
+    case "account": return "Ir a Mi cuenta";
     default: return "Ir a Proyectos";
   }
 }
@@ -641,5 +677,5 @@ export function chapterFor({ view, project, task, quote, issued }: GuideScreen, 
   if (view === "Cotizaciones") return issued ? "emitir" : "precios";
   if (view === "Catálogo") return admin ? "administrar" : "acabados";
   if (view === "Ajustes") return admin ? "administrar" : "inicio";
-  return view === "Usuarios" ? "guardado" : "inicio";
+  return view === "Usuarios" ? "cuenta" : "inicio";
 }

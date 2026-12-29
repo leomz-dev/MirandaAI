@@ -76,6 +76,8 @@ test('search ignores accents, case and order, and says nothing when nothing matc
   assert.deepEqual(found('PDF emisión'), found('emision pdf'));
   assert.equal(found('emision pdf')[0], 'emitir/pasos');
   assert.ok(found('clave').includes('avisos/cuenta'));
+  assert.ok(found('cambiar clave').includes('cuenta/contrasena'));
+  assert.ok(found('mi telefono').includes('cuenta/datos'));
   assert.ok(found('baldosas').includes('acabados/elegir'));
   assert.ok(found('borrar cotizacion').includes('emitir/cambios'));
   assert.ok(found('cotizaciones').includes('emitir/cambios'));
@@ -108,7 +110,7 @@ test('the guide opens on the chapter of the current screen', () => {
   assert.equal(at({ view: 'Catálogo' }), 'acabados');
   assert.equal(at({ view: 'Catálogo' }, true), 'administrar');
   assert.equal(at({ view: 'Ajustes' }, true), 'administrar');
-  assert.equal(at({ view: 'Usuarios' }), 'guardado');
+  assert.equal(at({ view: 'Usuarios' }), 'cuenta');
 });
 
 test('the button of each chapter says where it leads', () => {
@@ -117,4 +119,5 @@ test('the button of each chapter says where it leads', () => {
   for (const target of ['measures', 'materials', 'visual', 'projects']) assert.equal(goLabel(target, 'none'), 'Ir a Proyectos');
   assert.equal(goLabel('quote', 'measured'), 'Ir a la cotización');
   assert.equal(goLabel('quote', 'none'), 'Ir a Cotizaciones');
+  assert.equal(goLabel('account', 'measured'), 'Ir a Mi cuenta');
 });

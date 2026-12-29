@@ -35,6 +35,7 @@ async function start(page: Page, path = "/", role = "asesor") {
     if (pathname.endsWith("/renders")) return route.fulfill({ json: { enabled: false, budget_available: true, items: [] } });
     if (pathname.endsWith("/configuration") || pathname.includes("/drafts/")) return route.fulfill({ json: { record: null, photo_url: null } });
     if (pathname.includes("/admin/workspace/")) return route.fulfill({ json: { items: [], next_offset: null } });
+    if (pathname.endsWith("/quotations/summary")) return route.fulfill({ json: { projects: 2, issued: 0, issued_this_month: 0, latest: null } });
     if (pathname.endsWith("/quotations") || pathname.endsWith("/admin/users")) return route.fulfill({ json: [] });
     return route.fulfill({ json: {} });
   });
@@ -73,6 +74,12 @@ test("the guide opens on the chapter of each screen and closing it changes nothi
     await expect(chapter(page, title)).toBeVisible();
     await closeGuide(page);
   }
+  await page.getByRole("button", { name: "Mi cuenta" }).click();
+  await openGuide(page);
+  await expect(chapter(page, "Mi cuenta")).toBeVisible();
+  await guide(page).getByRole("button", { name: "Ir a Mi cuenta" }).click();
+  await expect(guide(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Mi cuenta" })).toBeVisible();
   // Dentro de un proyecto depende de la pestaña abierta, y al cerrar todo sigue igual.
   await page.goto(`/?view=Proyectos&project=${home.id}&room=${visit.id}`);
   const width = page.getByLabel("Ancho del espacio en metros");
@@ -227,7 +234,7 @@ for (const [name, width, height] of [["phone", 360, 740], ["tablet", 820, 1180],
         await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth), { message: title }).toBeGreaterThan(0);
       }
       const next = article.getByRole("button", { name: /^Siguiente/ });
-      if (!await next.count()) { expect(n).toBe(13); break; }
+      if (!await next.count()) { expect(n).toBe(14); break; }
       await next.click();
       await expect(article.getByRole("heading", { level: 3 })).toBeFocused();
       await expect(article.getByRole("heading", { level: 3 })).toBeInViewport();
