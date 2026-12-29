@@ -70,6 +70,17 @@ Configura las variables de `frontend/.env.example` en el entorno de producción 
 
 Después de publicar, comprueba que aparezca el inicio de sesión, que `/api/v1/health` devuelva `healthy` y que `/api/v1/admin/users` rechace las solicitudes sin sesión. Consulta `/api/v1/capabilities` para verificar qué módulos están disponibles.
 
+## Correos de acceso
+
+Los diseños de los correos están en `backend/supabase/templates`. Vercel no los envía a Supabase. Después de cambiarlos, copia el contenido en **Authentication > Emails** del proyecto de Supabase:
+
+| Correo en Supabase | Archivo | Asunto |
+|---|---|---|
+| Invite user | `invite.html` | Activa tu cuenta de Miranda Innovación |
+| Reset password | `recovery.html` | Cambia tu contraseña de Miranda Innovación |
+
+En el plan gratuito, Supabase solo permite editarlos si el proyecto tiene un servidor SMTP propio. El logo se carga desde la aplicación publicada.
+
 ## Comprobaciones
 
 ```sh

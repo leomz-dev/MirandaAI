@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { readFileSync } from "node:fs";
 
 test("admin creates an invitation and the recipient sets a password with isolated Auth", async ({page}) => {
   const user = {id:"00000000-0000-4000-8000-000000000001", email:"admin@example.test", role:"authenticated", app_metadata:{},user_metadata:{}};
@@ -58,5 +59,34 @@ test("admin creates an invitation and the recipient sets a password with isolate
   await expect(confirm).toHaveAttribute("aria-invalid", "false");
   await page.getByRole("button",{name:"Activar cuenta"}).click();
   await expect(page.getByText("Cuenta activada")).toBeVisible();
+  expect(changed).toBe(true);
+});
+
+test("the invitation email opens the activation page without consuming the link", async ({page, baseURL}) => {
+  const user = {id:"00000000-0000-4000-8000-000000000002",email:"invite@example.test",role:"authenticated",app_metadata:{},user_metadata:{}};
+  let verified = 0;
+  let changed = false;
+  await page.route("http://127.0.0.1:54321/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/verify")) {
+      verified++;
+      expect(route.request().postDataJSON()).toMatchObject({type:"invite",token_hash:"example-token"});
+      return route.fulfill({json:{access_token:"activation-session",refresh_token:"test-refresh",expires_in:3600,token_type:"bearer",user}});
+    }
+    if (path.endsWith("/user") && route.request().method() === "PUT") changed = true;
+    return route.fulfill({json:user});
+  });
+  const email = readFileSync(new URL("../../../backend/supabase/templates/invite.html", import.meta.url), "utf8")
+    .replaceAll("{{ .RedirectTo }}", baseURL!).replaceAll("{{ .TokenHash }}", "example-token");
+  await page.setContent(email);
+  await page.getByRole("link",{name:"Activar cuenta"}).click();
+  await expect(page.getByRole("heading",{name:"Activa tu cuenta"})).toBeVisible();
+  await expect(page.getByLabel("Nueva contraseña")).toBeVisible();
+  expect(verified).toBe(0);
+  await page.getByLabel("Nueva contraseña").fill("example-password");
+  await page.getByLabel("Confirma la contraseña").fill("example-password");
+  await page.getByRole("button",{name:"Activar cuenta"}).click();
+  await expect(page.getByText("Cuenta activada")).toBeVisible();
+  expect(verified).toBe(1);
   expect(changed).toBe(true);
 });
