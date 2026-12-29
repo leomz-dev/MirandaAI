@@ -1,5 +1,5 @@
 import { categoryOptions } from './catalog-taxonomy.ts';
-import { ceilingLabel, floorTypeOf, wallLabel, type RoomFinishes } from './project-scope.ts';
+import { ceilingLabel, ceilingOptions, floorTypeOf, floorTypes, wallLabel, wallOptions, type ProjectType, type RoomFinishes } from './project-scope.ts';
 
 // Trabajos generales: no son un producto del catálogo o, en Obra gris, se cobran por el metraje
 // del apartamento y no por la referencia. Lo usan el cotizador y la pantalla del ambiente.
@@ -52,6 +52,22 @@ export function generalLabel({ item, finish }: GeneralFinish): string {
   if (item === 'pintura') return 'Pintura de muros';
   if (item === 'cielo_raso') return `Cielo raso en ${ceilingLabel(finish).toLowerCase() || finish}`;
   return finish.startsWith('enchape_') ? `Enchape${typeLabels[finish.slice(8)] ?? ''}` : `Muros con ${wallLabel(finish).toLowerCase() || finish}`;
+}
+
+/** Acabados base que se cobran sin referencia: todo lo que puede pedir el cotizador tiene aquí dónde ponerle precio. */
+export function baseFinishes(type: ProjectType): (GeneralFinish & { heading: string; label: string })[] {
+  const walls = wallOptions.map(o => ({ heading: 'Paredes', label: o.label as string, item: 'muros' as const, finish: o.id as string }));
+  const ceilings = ceilingOptions.flatMap(o => {
+    const finish = ceilingFinish({ ceiling: o.id });
+    return finish ? [{ heading: 'Cielo raso', label: o.label, ...finish }] : [];
+  });
+  if (type !== 'obra_gris') return [...walls, ...ceilings];
+  const materials = [...floorTypes, { id: 'otros', label: 'Otro material' }];
+  return [
+    ...materials.map(({ id, label }) => ({ heading: 'Piso', label, item: 'piso' as const, finish: id })),
+    ...materials.map(({ id, label }) => ({ heading: 'Enchape', label, item: 'muros' as const, finish: `enchape_${id}` })),
+    ...walls, { heading: 'Paredes', label: 'Pintura', ...areaFinish('pintura') }, ...ceilings,
+  ];
 }
 
 /** Acabados fuera del total y sus ambientes: «el estucado de paredes (Baño) ni el cielo raso (Baño, Sala)». */

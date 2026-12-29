@@ -70,6 +70,8 @@ export type ApiDependencies = {
     publishCatalogDraft: (actor: string, owner: string, productId: string, revision: number) => Promise<unknown>;
     referencePrices: (actor: string, id: string) => Promise<unknown>;
     publishReferencePrices: (actor: string, id: string, version: unknown, prices: unknown) => Promise<unknown>;
+    baseFinishPrices: (actor: string, city: unknown, area: unknown) => Promise<unknown>;
+    publishBaseFinishPrices: (actor: string, city: unknown, area: unknown, version: unknown, prices: unknown) => Promise<unknown>;
   };
 };
 
@@ -343,6 +345,24 @@ export async function handleApi(
       } catch (e) {
         const error = e as { status?: number; code?: string };
         if (error.status && [400, 403, 404, 409, 503].includes(error.status)) {
+          throw new ApiError(error.status, error.code ?? 'ADMIN_BACKEND_UNAVAILABLE');
+        }
+        throw e;
+      }
+    }
+
+    if (name === 'admin/catalog/base-finishes' && ['GET', 'POST'].includes(request.method)) {
+      if (!deps.admin) throw new ApiError(503, 'ADMIN_NOT_CONFIGURED');
+      try {
+        if (request.method === 'GET') {
+          const area = search.get('area');
+          return reply(await deps.admin.baseFinishPrices(user.id, search.get('city'), area === null ? null : Number(area)), 200, requestId);
+        }
+        const input = await readBody(request);
+        return reply(await deps.admin.publishBaseFinishPrices(user.id, input?.city, input?.area_m2, input?.expected_version, input?.prices), 200, requestId);
+      } catch (e) {
+        const error = e as { status?: number; code?: string };
+        if (!(e instanceof ApiError) && error.status && [400, 403, 404, 409, 503].includes(error.status)) {
           throw new ApiError(error.status, error.code ?? 'ADMIN_BACKEND_UNAVAILABLE');
         }
         throw e;

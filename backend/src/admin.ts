@@ -1,8 +1,9 @@
 import { uuid } from './domain.ts';
 import { isAllowedSupabaseOrigin } from './config.ts';
-import { publishablePrices, type CatalogPriceDraft } from './catalog-editor.ts';
+import { publishableBasePrices, publishablePrices, type BaseFinishPrice, type CatalogPriceDraft } from './catalog-editor.ts';
 
 export type ReferencePrices = { version: string; prices: CatalogPriceDraft[] };
+export type BaseFinishPrices = { version: string; prices: BaseFinishPrice[] };
 
 export class AdminError extends Error {
   status: number;
@@ -53,8 +54,35 @@ export function adminService(origin: string, secret: string, allowedOrigin?: str
     if (['price_overlap', 'invalid_price'].includes(status)) throw new AdminError(400, 'INVALID_CATALOG_EDIT');
     throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
   }
+  /** Precios de los acabados base en una ciudad: por m², o de un metraje. */
+  async function baseFinishCall(action: string, actor: string, city: unknown, area: unknown, extra: object = {}): Promise<BaseFinishPrices> {
+    if (!uuid(actor) || typeof city !== 'string' || !city.trim() || city.length > 80 ||
+        (area !== null && !(typeof area === 'number' && area > 0 && area < 1000)))
+      throw new AdminError(400, 'INVALID_BASE_FINISH_PRICES');
+    const response = await fetch(`${origin}/rest/v1/rpc/${action}_base_finish_prices`, {
+      method: 'POST',
+      headers: { apikey: secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_actor_id: actor, p_city: city, p_area_m2: area, ...extra }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+    const { status, version, prices } = await response.json();
+    if (status === 'ok') return { version, prices };
+    if (status === 'forbidden') throw new AdminError(403, 'ADMIN_REQUIRED');
+    if (status === 'not_found') throw new AdminError(404, 'AREA_NOT_FOUND');
+    if (status === 'version_conflict') throw new AdminError(409, 'CATALOG_PRICES_CONFLICT');
+    if (['price_overlap', 'invalid_price'].includes(status)) throw new AdminError(400, 'INVALID_BASE_FINISH_PRICES');
+    throw new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE');
+  }
   return {
     listUsers,
+    baseFinishPrices: (actor: string, city: unknown, area: unknown) => baseFinishCall('get', actor, city, area),
+    /** Desde aquí los usa la cotización. `version` son los precios que tenía delante quien los cambió. */
+    async publishBaseFinishPrices(actor: string, city: unknown, area: unknown, version: unknown, prices: unknown) {
+      if (typeof version !== 'string' || !publishableBasePrices(prices, area !== null)) throw new AdminError(400, 'INVALID_BASE_FINISH_PRICES');
+      return baseFinishCall('publish', actor, city, area, { p_expected_version: version, p_prices: prices });
+    },
     referencePrices: (actor: string, id: string) => referencePriceCall('get', actor, id),
     /** Desde aquí los usa la cotización. `version` son las tarifas que tenía delante quien las cambió. */
     async publishReferencePrices(actor: string, id: string, version: unknown, prices: unknown) {

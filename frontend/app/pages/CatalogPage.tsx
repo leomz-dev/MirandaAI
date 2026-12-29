@@ -8,6 +8,7 @@ import {
   type EditableProduct,
 } from "../components/CatalogEditor";
 import { ReferenceEditor } from "../components/ReferenceEditor";
+import { BaseFinishPrices } from "../components/BaseFinishPrices";
 import { SearchField } from "../components/FormUI";
 import { Icon } from "../components/Icon";
 import { Button } from "../components/Button";
@@ -63,6 +64,7 @@ export function CatalogPage({
 }) {
   const [editing, setEditing] = useState<Product | null>(null);
   const [creating, setCreating] = useState(false);
+  const [pricing, setPricing] = useState(false);
   /** Lista de eliminadas, desde donde se recuperan. */
   const [archived, setArchived] = useState(false);
   /** Hasta cuándo pedir el catálogo sin la copia en memoria del servidor: acaba de cambiar. */
@@ -278,15 +280,16 @@ export function CatalogPage({
             ? "Catálogo oficial publicado. Los precios vigentes dependen de la ciudad y la fecha prevista de ejecución del proyecto."
             : "Catálogo en revisión. El precio de cada referencia depende de la ciudad y la fecha de ejecución. Los precios de prueba no tienen validez comercial."}
       </p>
-      {managing && <div className="mt-4 flex flex-wrap items-center gap-2">
+      {isAdmin && mode === "manage" && <div className="mt-4 flex flex-wrap items-center gap-2">
         {archived ? <>
           <h2 className="mr-auto text-xl font-bold">Referencias eliminadas</h2>
           <Button onClick={() => show(false)}>Volver al catálogo</Button>
         </> : <>
-          <Button variant="primary" onClick={() => { if (!failed) setMessage(""); setCreating(true); }}>
+          {managing && <Button variant="primary" onClick={() => { if (!failed) setMessage(""); setCreating(true); }}>
             <Icon name="plus" size={18} /> Nueva referencia
-          </Button>
-          <Button onClick={() => show(true)}>Ver eliminadas</Button>
+          </Button>}
+          <Button onClick={() => setPricing(true)}>Precios de acabados base</Button>
+          {managing && <Button onClick={() => show(true)}>Ver eliminadas</Button>}
         </>}
       </div>}
       {mode === "manage" && isAdmin && (catalogMode === "published" || candidates.length > 0) && (
@@ -490,6 +493,7 @@ export function CatalogPage({
           </p>
         </Dialog>
       )}
+      {isAdmin && pricing && <BaseFinishPrices client={client} onClose={() => setPricing(false)} />}
       {isAdmin && (creating || editing?.created) && (
         <ReferenceEditor
           key={editing?.id ?? "new"}

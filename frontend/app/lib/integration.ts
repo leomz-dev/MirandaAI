@@ -60,6 +60,8 @@ export const integrationMessages: Record<string,string> = {
  ROOM_REVISION_CONFLICT:'Este ambiente se cambió desde otra pestaña o dispositivo. Compara las dos versiones antes de seguir.',
  INVALID_CATALOG_EDIT:'Revisa la ficha y las tarifas: importe en pesos enteros, ciudad, fechas válidas y vigencias sin solaparse para la misma ciudad.',
  CATALOG_PRICES_CONFLICT:'Otra persona cambió estos precios mientras los editabas. Revisa los de abajo y vuelve a guardar.',
+ INVALID_BASE_FINISH_PRICES:'Revisa los precios: pesos enteros, fechas válidas y sin repetir fechas para un mismo acabado.',
+ AREA_NOT_FOUND:'Ese metraje ya no está disponible. Elige otro.',
  REFERENCE_NOT_FOUND:'Esta referencia ya no está en el catálogo. Vuelve a buscarla.',
  REFERENCE_CONFLICT:'Otra persona cambió esta referencia mientras la editabas. Elige con cuál versión seguir.',
  REFERENCE_CODE_CONFLICT:'Ese código ya existe en el catálogo o en las eliminadas. Usa otro.',

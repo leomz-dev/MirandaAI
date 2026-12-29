@@ -105,6 +105,30 @@ export function ErrorSummary({ form, issues }: { form: CatalogForm; issues: Reco
   );
 }
 
+/** Precio en pesos. Al editarlo se ve sin puntos y seleccionado: lo escrito reemplaza lo anterior. */
+export function MoneyInput({ attrs, value, placeholder, onChange }: {
+  attrs: ReturnType<CatalogForm["field"]>["attrs"];
+  value: string;
+  placeholder: string;
+  onChange: (value: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <div className={styles.money}>
+      <span aria-hidden="true">$</span>
+      <input {...attrs} inputMode="numeric" maxLength={24} placeholder={placeholder}
+        value={editing ? value : formatCOP(value)}
+        onFocus={(e) => {
+          // Al quitar los puntos se pierde la selección y lo escrito se sumaría al precio anterior.
+          flushSync(() => setEditing(true));
+          e.target.select();
+        }}
+        onBlur={() => { setEditing(false); attrs.onBlur(); }}
+        onChange={(e) => onChange(parseCOP(e.target.value))} />
+    </div>
+  );
+}
+
 /** Tarifas por ciudad y fecha de ejecución. */
 export function PriceFields({ prices, form, edit, disabled, help, children }: {
   prices: Price[];
@@ -115,7 +139,6 @@ export function PriceFields({ prices, form, edit, disabled, help, children }: {
   children?: ReactNode;
 }) {
   const { field, focus } = form;
-  const [editingAmount, setEditingAmount] = useState<number | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
   const full = prices.length >= 30;
 
@@ -184,18 +207,8 @@ export function PriceFields({ prices, form, edit, disabled, help, children }: {
             </div>
             <div className="form-field">
               {amount.label}
-              <div className={styles.money}>
-                <span aria-hidden="true">$</span>
-                <input {...amount.attrs} inputMode="numeric" maxLength={24} placeholder="85.000"
-                  value={editingAmount === index ? price.amount_cop : formatCOP(price.amount_cop)}
-                  onFocus={(e) => {
-                    // Al quitar los puntos se pierde la selección y lo escrito se sumaría al precio anterior.
-                    flushSync(() => setEditingAmount(index));
-                    e.target.select();
-                  }}
-                  onBlur={() => { setEditingAmount(null); amount.attrs.onBlur(); }}
-                  onChange={(e) => patchPrice(index, { amount_cop: parseCOP(e.target.value), test: undefined })} />
-              </div>
+              <MoneyInput attrs={amount.attrs} placeholder="85.000" value={price.amount_cop}
+                onChange={(amount_cop) => patchPrice(index, { amount_cop, test: undefined })} />
               {amount.hint}
             </div>
             <div className="form-field">

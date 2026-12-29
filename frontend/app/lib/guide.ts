@@ -561,9 +561,23 @@ const chapters: GuideChapter[] = [
         points: [
           "Un precio de prueba deja de serlo al cambiar su valor. Si el valor ya es correcto, pulsa «Es el precio real» y guarda.",
           "Dos vigencias de la misma ciudad no pueden coincidir en fechas.",
-          "El estucado, el cielo raso y los precios de Obra gris por metraje no se cambian desde aquí: pídelos a quien da soporte al cotizador.",
         ],
         note: "Si cierras sin guardar, el precio queda en tu borrador y nadie lo usa. Las cotizaciones emitidas no cambian.",
+      },
+      {
+        id: "acabados-base", title: "Poner precio a los acabados base",
+        words: "estucado pintura cielo raso drywall metraje obra gris m2 tarifa",
+        steps: [
+          "En Catálogo, pulsa «Revisar y editar» y después «Precios de acabados base».",
+          "Elige «Remodelación» u «Obra gris», la ciudad y, en Obra gris, el metraje.",
+          "Escribe el precio de cada acabado y pulsa «Guardar». Las cotizaciones de todo el equipo los usan desde ese momento.",
+        ],
+        points: [
+          "En Remodelación, el estucado y el cielo raso se cobran por m². El piso y el enchape llevan el precio de su referencia.",
+          "En Obra gris, cada precio es por todo el apartamento y vale para todos los proyectos de ese metraje.",
+          "Un acabado sin precio no se puede cotizar en esas fechas.",
+        ],
+        note: "Estos precios no quedan en borrador: si cierras sin guardar, se pierden los cambios.",
       },
       {
         id: "referencias", title: "Crear, eliminar y recuperar referencias",

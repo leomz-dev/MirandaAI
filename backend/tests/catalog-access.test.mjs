@@ -50,6 +50,9 @@ for (const [method, route, body, expectedArgs] of [
   ['POST', 'admin/catalog/publish', publication, [actor, actor, product, 1]],
   ['GET', 'admin/catalog/prices?id=' + reference, undefined, [actor, reference]],
   ['POST', 'admin/catalog/prices', priceChange, [actor, reference, 'v1', []]],
+  ['GET', 'admin/catalog/base-finishes?city=Cali', undefined, [actor, 'Cali', null]],
+  ['GET', 'admin/catalog/base-finishes?city=Cali&area=55.5', undefined, [actor, 'Cali', 55.5]],
+  ['POST', 'admin/catalog/base-finishes', { city: 'Cali', area_m2: 55, expected_version: 'v1', prices: [] }, [actor, 'Cali', 55, 'v1', []]],
   ['GET', 'admin/catalog/references', undefined, []],
   ['GET', 'admin/catalog/references?id=' + reference, undefined, [actor, reference]],
   ['POST', 'admin/catalog/references', { request_id: product }, [actor, { request_id: product }]],
@@ -62,7 +65,8 @@ for (const [method, route, body, expectedArgs] of [
       catalogSave: invoke,
       privateDrafts: { get: invoke, save: invoke },
       references: { form: invoke, get: invoke, save: invoke, setArchived: invoke, upload: invoke },
-      admin: { listCatalogDrafts: invoke, publishCatalogDraft: invoke, referencePrices: invoke, publishReferencePrices: invoke },
+      admin: { listCatalogDrafts: invoke, publishCatalogDraft: invoke, referencePrices: invoke, publishReferencePrices: invoke,
+        baseFinishPrices: invoke, publishBaseFinishPrices: invoke },
     };
 
     const denied = await request('asesor', method, route, body, services);
