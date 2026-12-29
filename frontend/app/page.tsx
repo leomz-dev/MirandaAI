@@ -10,7 +10,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { CatalogPage } from "./pages/CatalogPage";
 import { QuotesPage } from "./pages/QuotesPage";
 import { AccountPage } from "./pages/AccountPage";
-import { ProjectDetailPage } from "./pages/ProjectDetailPage";
+import { ProjectDetailPage, type RoomTask } from "./pages/ProjectDetailPage";
 import { readVisitPosition } from "./lib/visit-position";
 import { useTeamDirectory } from "./lib/teamDirectory";
 import { TeamProjectPage } from "./pages/TeamProjectPage";
@@ -25,7 +25,8 @@ import {
 import { AuthGate } from "./components/AuthGate";
 import { useWorkspaceAccess, type WorkspaceAccess } from "./lib/useWorkspaceAccess";
 import { SAVED, useDrafts } from "./lib/useDrafts";
-import { projectProgress } from "./lib/project-progress";
+import { byArea, projectProgress } from "./lib/project-progress";
+import { chapterFor, type GuideTarget } from "./lib/guide";
 import { useRoomProgress } from "./lib/useRoomProgress";
 import { ConflictPanel } from "./components/ConflictPanel";
 import { Button } from "./components/Button";
@@ -80,6 +81,9 @@ function WorkspaceContent({ client, user, access }: {
     null,
   );
   const [fromQuotes, setFromQuotes] = useState(false);
+  /** Pestaña del ambiente y lista de cotizaciones pedidas desde la guía. */
+  const [task, setTask] = useState<RoomTask>();
+  const [quotesTurn, setQuotesTurn] = useState(0);
   const [showCreate, setShowCreate] = useState(false);
   const [query, setQuery] = useState("");
   const saved = !projects.some(
@@ -330,6 +334,43 @@ function WorkspaceContent({ client, user, access }: {
     location(view);
     window.scrollTo({ top: 0 });
   };
+  const showSection = (quote: boolean) => {
+    if (!project) return;
+    setEntryTarget(quote ? "quote" : "overview");
+    location("Proyectos", project.id, visit?.id ?? null, quote ? "quote" : null, fromQuotes);
+  };
+  const planned = !!project && byArea(project);
+  const guide = {
+    project: !project ? "none" as const : planned ? "planned" as const : "measured" as const,
+    topic: () => {
+      if (shared) return "administrar" as const;
+      const params = new URLSearchParams(window.location.search);
+      const last = project && visit && readVisitPosition(`visit-task:${user.id}:${project.id}:${visit.id}`);
+      return chapterFor({
+        view: activeView, project: !!project, quote: entryTarget === "quote",
+        // En Obra gris no hay pestaña de medidas: el ambiente se abre en sus acabados.
+        task: planned && visit && last !== "visual" ? "materials" : last,
+        issued: params.get("quotesTab") === "issued" || params.has("folio"),
+      }, access.canManageSettings);
+    },
+    go: (target: GuideTarget) => {
+      if (target === "catalog") return navigate("Catálogo");
+      if (target === "settings") return navigate("Ajustes");
+      const quote = target === "quote";
+      if (project && (quote || target === "measures" || target === "materials" || target === "visual")) {
+        if (quote !== (entryTarget === "quote")) showSection(quote);
+        if (!quote) setTask({ tool: target });
+        return;
+      }
+      if (!quote && target !== "issued") return navigate("Proyectos");
+      navigate("Cotizaciones");
+      const url = new URL(window.location.href);
+      if (quote) url.searchParams.delete("quotesTab");
+      else url.searchParams.set("quotesTab", "issued");
+      window.history.replaceState(window.history.state, "", url);
+      setQuotesTurn(turn => turn + 1);
+    },
+  };
   function showTeam(open: boolean) {
     if (!access.canManageSettings) return;
     if (!open && window.history.state?.fromSettings) {
@@ -470,6 +511,7 @@ function WorkspaceContent({ client, user, access }: {
       projectCount={team.directory.length}
       onNavigate={navigate}
       email={user.email}
+      guide={guide}
     >
       {!project && !shared && ["Inicio", "Proyectos", "Cotizaciones"].includes(activeView) && (
         team.failed ? <p role="alert" className="mx-5 mt-4 rounded-lg bg-amber-50 px-4 py-3 text-sm">
@@ -496,16 +538,8 @@ function WorkspaceContent({ client, user, access }: {
             client={client}
             userId={user.id}
             quoteOpen={entryTarget === "quote"}
-            onSectionChange={(quote) => {
-              setEntryTarget(quote ? "quote" : "overview");
-              location(
-                "Proyectos",
-                project.id,
-                visit?.id ?? null,
-                quote ? "quote" : null,
-                fromQuotes,
-              );
-            }}
+            task={task}
+            onSectionChange={showSection}
             backLabel={
               fromQuotes ? "Volver a cotizaciones" : "Volver a proyectos"
             }
@@ -554,7 +588,7 @@ function WorkspaceContent({ client, user, access }: {
           <CatalogPage key={String(access.canEditCatalog)} client={client} userId={user.id} isAdmin={access.canEditCatalog} />
         ) : activeView === "Cotizaciones" ? (
           <QuotesPage
-            key={String(access.canReadTeam)}
+            key={`${access.canReadTeam}:${quotesTurn}`}
             client={client}
             projects={team.directory}
             team={access.canReadTeam}

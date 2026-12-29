@@ -1,11 +1,13 @@
 "use client";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ListIcon } from "@phosphor-icons/react/dist/csr/List";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import type { View } from "../lib/types";
+import type { GuideTarget, GuideTopic } from "../lib/guide";
 import { BrandLogo } from "./BrandLogo";
 import { Icon, type IconName } from "./Icon";
 import { Dialog } from "./Dialog";
+import { UsageGuide } from "./UsageGuide";
 const nav: [View, IconName, string][] = [
   ["Inicio", "home", "Inicio"],
   ["Proyectos", "grid", "Proyectos"],
@@ -21,6 +23,7 @@ export function AppShell({
   onNavigate,
   children,
   email = "",
+  guide,
 }: {
   view: View;
   canManageSettings: boolean;
@@ -30,8 +33,20 @@ export function AppShell({
   onNavigate: (view: View) => void;
   children: ReactNode;
   email?: string;
+  guide: {
+    /** Capítulo de la pantalla que se está viendo. */
+    topic: () => GuideTopic;
+    project: "none" | "measured" | "planned";
+    go: (target: GuideTarget) => void;
+  };
 }) {
-  const [panel, setPanel] = useState<"menu" | "help" | null>(null);
+  const [panel, setPanel] = useState<"menu" | null>(null);
+  const [topic, setTopic] = useState<GuideTopic | null>(null);
+  /** Cierre de la guía en curso y pantalla a la que va después. */
+  const leaving = useRef(false);
+  const goingTo = useRef<GuideTarget | null>(null);
+  const goTo = useRef(guide.go);
+  useEffect(() => { goTo.current = guide.go; });
   const activeTitle = title === "Usuarios" ? "Mi cuenta" : title;
   useEffect(() => {
     if (panel !== "menu") return;
@@ -44,6 +59,31 @@ export function AppShell({
       window.removeEventListener("popstate", close);
     };
   }, [panel]);
+
+  // La guía ocupa un paso del historial: el botón Atrás del teléfono la cierra sin salir de la pantalla.
+  function openGuide() {
+    leaving.current = false;
+    goingTo.current = null;
+    window.history.pushState({ ...window.history.state, guide: true }, "", window.location.href);
+    setPanel(null);
+    setTopic(guide.topic());
+  }
+  function closeGuide(target: GuideTarget | null = null) {
+    if (leaving.current) return;
+    leaving.current = true;
+    goingTo.current = target;
+    window.history.back();
+  }
+  const reading = topic !== null;
+  useEffect(() => {
+    if (!reading) return;
+    const close = () => {
+      setTopic(null);
+      if (goingTo.current) goTo.current(goingTo.current);
+    };
+    window.addEventListener("popstate", close);
+    return () => window.removeEventListener("popstate", close);
+  }, [reading]);
 
   function selectPage(target: View) {
     setPanel(null);
@@ -87,11 +127,11 @@ export function AppShell({
         </nav>
         <div className="mt-auto hidden pt-8 lg:block">
           <button
-            onClick={() => setPanel("help")}
+            onClick={openGuide}
             className="flex w-full items-center gap-3 rounded-lg border border-white/25 px-3 py-2 text-sm font-semibold"
           >
             <Icon name="guide" size={20} />
-            Guía del cotizador
+            Guía de uso
           </button>
           <button
             aria-current={view === "Usuarios" ? "page" : undefined}
@@ -159,35 +199,16 @@ export function AppShell({
               Ajustes
               <CaretRightIcon size={18} aria-hidden="true" />
             </button>}
-            <button type="button" onClick={() => setPanel("help")}>
+            <button type="button" onClick={openGuide}>
               <Icon name="guide" size={24} weight="duotone" />
-              Guía del cotizador
+              Guía de uso
               <CaretRightIcon size={18} aria-hidden="true" />
             </button>
           </nav>
         </Dialog>
       )}
-      {panel === "help" && (
-        <Dialog titleId="help-title" onClose={() => setPanel(null)}>
-          <h2 id="help-title" className="text-2xl font-bold">
-            Guía del cotizador
-          </h2>
-          <ol className="my-5 list-decimal space-y-4 pl-5 text-sm leading-6">
-            <li>En Proyectos, registra el nombre del proyecto, el cliente y la ciudad.</li>
-            <li>Añade cada ambiente y anota su ancho, largo y altura.</li>
-            <li>En Foto y materiales, elige los acabados de cada ambiente. Si es Obra gris, empieza tocando un área del plano.</li>
-            <li>Con una foto del espacio puedes crear un render y elegirlo para la presentación.</li>
-            <li>En Cotización, indica la fecha de ejecución y presenta la propuesta al cliente. Los precios dependen de esa fecha y de la ciudad.</li>
-            <li>Cuando el cliente esté de acuerdo, emite la cotización: los precios quedan fijos y se crea el PDF. Después la encuentras en Cotizaciones.</li>
-          </ol>
-          <button
-            className="w-full rounded-lg bg-slate-900 p-3 text-white"
-            onClick={() => setPanel(null)}
-          >
-            Cerrar guía
-          </button>
-        </Dialog>
-      )}
+      {topic && <UsageGuide admin={canManageSettings} topic={topic} project={guide.project}
+        onGo={closeGuide} onClose={() => closeGuide()} />}
     </div>
   );
 }

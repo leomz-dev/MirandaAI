@@ -17,6 +17,12 @@ La interfaz está construida con Next.js y TypeScript. El backend utiliza servic
 
 La foto de un ambiente es privada. Adjunta únicamente imágenes que puedas utilizar con autorización del cliente. La búsqueda visual y la generación de imágenes dependen de servicios configurados por separado. El panel de Ajustes muestra la disponibilidad que informa el servidor.
 
+## Guía de uso
+
+La guía se abre desde la barra lateral, o desde **Menú** en celular y tableta, en el capítulo de la pantalla actual. Sus textos están en `frontend/app/lib/guide.ts`. Lo que va entre «» es el nombre exacto de un botón o de un aviso: si cambia en la aplicación, `npm test --prefix frontend` avisa para corregirlo también en la guía.
+
+Las imágenes salen de un proyecto ficticio. Cuando cambie una pantalla, regenéralas con `npm run guide:images --prefix frontend`, con el puerto local 3100 libre.
+
 ## Desarrollo local
 
 Usa la versión de Node.js indicada en `frontend/.nvmrc`. Ejecuta estos comandos desde la raíz.

@@ -22,6 +22,19 @@ import { projectTypeLabel } from "../../../backend/src/project-scope";
 import { areaLabel, useBuilders, usePlanZones } from "../lib/useProjectTypes";
 import { PlanCanvas, PlanZoneEditor, zonePresets } from "../components/PlanZones";
 
+type Tool = "measures" | "materials" | "visual";
+/** Petición de abrir una pestaña del ambiente. Cada petición es un objeto nuevo. */
+export type RoomTask = { tool: Tool };
+/** Atiende cada petición una vez. La que ya estaba al montar pertenece a otro ambiente u otro proyecto. */
+function useTask(task: RoomTask | undefined, run: (tool: Tool) => void) {
+  const seen = useRef(task);
+  useEffect(() => {
+    if (!task || seen.current === task) return;
+    seen.current = task;
+    run(task.tool);
+  });
+}
+
 type Props = {
   client: SupabaseClient;
   userId: string;
@@ -29,6 +42,7 @@ type Props = {
   visit: Visit | null;
   backLabel: string;
   quoteOpen: boolean;
+  task?: RoomTask;
   onBack: () => void;
   onSectionChange: (quote: boolean) => void;
   onAddVisit: () => void;
@@ -55,6 +69,7 @@ export function ProjectDetailPage({
   userId,
   backLabel,
   quoteOpen,
+  task,
   onSectionChange,
   onBack,
   onAddVisit,
@@ -102,6 +117,8 @@ export function ProjectDetailPage({
     });
     return () => cancelAnimationFrame(frame);
   }, [target]);
+  useTask(task, tool => reveal(!planned ? visit ? "room-workspace" : "project-rooms"
+    : visit && tool !== "measures" ? "room-workspace" : "project-plan"));
   const openRoom = (id: string) => { onSelectVisit(id); reveal("room-workspace"); };
   const openZone = (zone: { label: string; space: string }) => { onOpenZone(zone); reveal("room-workspace"); };
   /** El ambiente sin terminar que sigue al actual, en el orden del plano o de la lista. */
@@ -218,6 +235,7 @@ export function ProjectDetailPage({
             onSaved={() => setSaves(n => n + 1)}
             fixed={planned}
             shown={!quoteOpen}
+            task={task}
           />
         ) : (
           <p className="mt-4 text-sm">
@@ -250,7 +268,8 @@ function RoomWorkspace({
   onSpread,
   fixed,
   shown,
-}: Pick<Props, "client" | "userId" | "project" | "onUpdateVisit" | "onProgress"> & {
+  task,
+}: Pick<Props, "client" | "userId" | "project" | "onUpdateVisit" | "onProgress" | "task"> & {
   visit: Visit;
   next?: { label: string; go: () => void };
   onQuote: () => void;
@@ -261,7 +280,6 @@ function RoomWorkspace({
   /** La cotización no la está tapando. */
   shown: boolean;
 }) {
-  type Tool = "measures" | "materials" | "visual";
   const positionKey = `visit-task:${userId}:${project.id}:${visit.id}`;
   const [selected, selectTool] = useState<Tool>(() => {
     const last = readVisitPosition(positionKey);
@@ -271,6 +289,7 @@ function RoomWorkspace({
     rememberVisitPosition(positionKey,next);
     selectTool(next);
   }
+  useTask(task, tool => { if (!fixed || tool !== "measures") setTool(tool); });
   const [room, setRoom] = useState<RoomState | null>(null);
   const report = useRef((choices: RoomChoices) => onProgress(visit.id, choices)).current;
   const areas = roomAreas(visit);

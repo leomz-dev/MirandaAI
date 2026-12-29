@@ -185,7 +185,7 @@ test("mobile account menu supports keyboard, guide, administrator settings and r
   await page.keyboard.press("Escape");
   await expect(menu).toBeFocused();
   await menu.click();
-  await dialog.getByRole("button",{name:"Guía del cotizador"}).click();
+  await dialog.getByRole("button",{name:"Guía de uso"}).click();
   await page.getByRole("button",{name:"Cerrar guía"}).click();
   await expect(menu).toBeFocused();
   await menu.click();
