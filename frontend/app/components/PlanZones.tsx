@@ -23,8 +23,11 @@ const spaceOptions = ["Cocina", "Sala", "Comedor", "Zona de Labores", "Baño", "
 
 const toPoints = (points: [number, number][]) => points.map(([x, y]) => `${x},${y}`).join(" ");
 
+/** Lo que hace falta de un metraje para mostrar su plano. */
+type PlanUnit = Pick<BuilderUnit, "id" | "area_m2" | "plan_path" | "plan_label">;
+
 function PlanImage({ unit, title, children, labels = [], onPoint }: {
-  unit: BuilderUnit; title: string; children?: ReactNode; labels?: PlanZone[];
+  unit: PlanUnit; title: string; children?: ReactNode; labels?: PlanZone[];
   onPoint?: (point: [number, number]) => void;
 }) {
   const { url, failed } = usePlanUrl(unit.plan_path);
@@ -102,9 +105,21 @@ export function PlanCanvas({ unit, projectName, zones, failed, active, progressO
   );
 }
 
+/** Plano con sus zonas, solo para verlo. */
+export function PlanPreview({ unit, projectName, zones }: { unit: PlanUnit; projectName: string; zones: PlanZone[] }) {
+  const title = `Plano ${projectName} · ${areaLabel(unit.area_m2)}`;
+  return (
+    <figure className="builder-plan" aria-label={title}>
+      <PlanImage unit={unit} title={title} labels={zones}>
+        {zones.map(zone => <g key={zone.label} className="plan-zone"><polygon points={toPoints(zone.points)} vectorEffect="non-scaling-stroke" style={{ cursor: "default" }} /></g>)}
+      </PlanImage>
+    </figure>
+  );
+}
+
 /** Editor de administrador: se marcan las zonas una sola vez y quedan para todos los proyectos de ese metraje. */
 export function PlanZoneEditor({ unit, projectName, zones, onSaved, onCancel }: {
-  unit: BuilderUnit;
+  unit: PlanUnit;
   projectName?: string;
   zones: PlanZone[];
   onSaved: () => void;
@@ -135,10 +150,11 @@ export function PlanZoneEditor({ unit, projectName, zones, onSaved, onCancel }: 
   async function save() {
     setBusy(true);
     setMessage("");
-    const status = await savePlanZones(unit.id, draft);
+    const status = await savePlanZones(unit, draft);
     setBusy(false);
     if (status === "saved") { onSaved(); return; }
     setMessage(status === "forbidden" ? "Solo un administrador puede marcar las zonas del plano." :
+      status === "plan_changed" ? "Otra persona cambió el plano mientras marcabas estas zonas. Recarga la página para marcarlas sobre el plano nuevo." :
       status === "duplicate_label" ? "Hay dos zonas con el mismo nombre." :
       status === "validation_error" ? "Revisa las zonas: cada una necesita nombre, espacio y al menos 3 puntos." :
       "No se pudieron guardar las zonas. Inténtalo de nuevo.");

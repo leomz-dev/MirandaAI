@@ -6,7 +6,9 @@ import { getSupabase } from "./supabase";
 export type Builder = { id: string; name: string };
 export type BuilderProject = { id: string; builder_id: string; name: string; city: string | null; plan_group: number | null };
 /** Metraje disponible de un proyecto de constructora, con su plano oficial si existe. */
-export type BuilderUnit = { id: string; builder_project_id: string; area_m2: number; plan_path: string | null; plan_label: string | null };
+export type BuilderUnit = { id: string; builder_project_id: string; area_m2: number; plan_path: string | null; plan_label: string | null;
+  /** En falso: retirado, o en revisión para un administrador. No se ofrece al crear un proyecto. */
+  active?: boolean };
 export type BuilderCatalog = { builders: Builder[]; projects: BuilderProject[]; units: BuilderUnit[] };
 
 let probe: Promise<boolean> | undefined;
@@ -41,14 +43,16 @@ export function useProjectTypes(known: boolean) {
   return known || supported;
 }
 
-let catalog: Promise<BuilderCatalog | null> | undefined;
+let catalog: { at: number; request: Promise<BuilderCatalog | null> } | undefined;
+/** Un administrador puede publicar mientras el resto del equipo trabaja: la lista se vuelve a leer a los pocos minutos. */
+const CATALOG_MS = 5 * 60 * 1000;
 async function loadBuilders(): Promise<BuilderCatalog | null> {
   const client = getSupabase();
   if (!client) return null;
   const [builders, projects, units] = await Promise.all([
     client.from("builders").select("id,name").order("name"),
     client.from("builder_projects").select("id,builder_id,name,city,plan_group").order("name"),
-    client.from("builder_project_units").select("id,builder_project_id,area_m2,plan_path,plan_label").order("area_m2"),
+    client.from("builder_project_units").select("id,builder_project_id,area_m2,plan_path,plan_label,active").order("area_m2"),
   ]);
   if (builders.error || projects.error || units.error) return null;
   return {
@@ -87,16 +91,17 @@ export function usePlanUrl(path: string | null | undefined) {
   return { url: current?.url ?? null, failed: !!current && !current.url };
 }
 
-/** Constructoras, proyectos y metrajes activos; null mientras carga o si no se pudieron leer. */
+/** Constructoras, proyectos y metrajes que puede leer la persona; null mientras carga o si no se pudieron leer. */
 export function useBuilders(enabled: boolean) {
   const [value, setValue] = useState<BuilderCatalog | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    catalog ??= loadBuilders().catch(() => null);
-    void catalog.then(result => {
-      if (!result) catalog = undefined;
+    if (!catalog || Date.now() - catalog.at > CATALOG_MS) catalog = { at: Date.now(), request: loadBuilders().catch(() => null) };
+    const entry = catalog;
+    void entry.request.then(result => {
+      if (!result && catalog === entry) catalog = undefined;
       if (active) { setValue(result); setFailed(!result); }
     });
     return () => { active = false; };
@@ -174,13 +179,21 @@ async function loadPlanViews(unitId: string): Promise<ZoneView[] | null> {
 }
 
 /** Reemplaza todas las zonas del metraje. Solo lo admite la base para administradores. */
-export async function savePlanZones(unitId: string, zones: PlanZone[]): Promise<string> {
+export async function savePlanZones(unit: { id: string; plan_path: string | null }, zones: PlanZone[]): Promise<string> {
   const client = getSupabase();
   if (!client) return "unavailable";
   const { data, error } = await client.rpc("save_plan_zones", {
-    p_unit_id: unitId,
+    p_unit_id: unit.id,
+    // Si otra persona cambió el plano mientras tanto, estas zonas quedarían corridas.
+    p_plan_path: unit.plan_path,
     p_zones: zones.map(({ space, label, points }) => ({ space, label, points })),
   });
   if (error) return "unavailable";
   return typeof data?.status === "string" ? data.status : "unavailable";
+}
+
+/** Se creó, cambió o publicó un metraje en este equipo: la próxima lectura va a la base. */
+export function refreshBuilders() {
+  catalog = undefined;
+  planViews.clear();
 }

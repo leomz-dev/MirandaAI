@@ -548,7 +548,7 @@ const chapters: GuideChapter[] = [
   },
   {
     id: "administrar", group: "administracion", title: "Catálogo, planos y equipo", go: ["catalog", "settings"],
-    summary: "Precios, referencias, áreas de los planos y accesos.",
+    summary: "Precios, referencias, proyectos de obra gris y accesos.",
     sections: [
       {
         id: "precios", title: "Poner y cambiar precios", image: guideImages.precios,
@@ -589,14 +589,44 @@ const chapters: GuideChapter[] = [
         ],
       },
       {
+        id: "obra-gris", title: "Crear un proyecto de obra gris",
+        words: "constructora apartamento nuevo metraje plano pdf foto subir cargar publicar",
+        steps: [
+          "En Catálogo, pulsa «Revisar y editar» y después «Proyectos de obra gris».",
+          "Pulsa «Nuevo proyecto» y escribe la constructora, el proyecto y el metraje. En «Subir plano», elige una foto, una captura o un PDF.",
+          "Pulsa «Guardar y seguir». Queda en revisión: solo lo ven los administradores.",
+          "Marca las áreas del plano y, si ese metraje aún no tiene precios, pulsa «Poner precios».",
+          "Pulsa «Publicar». Desde ese momento, todo el equipo puede elegirlo al crear un proyecto.",
+        ],
+        points: [
+          "Si la constructora o el proyecto ya existen, se usan los mismos. Para otro metraje, crea otro con el mismo nombre de proyecto.",
+          "Para publicar hacen falta el plano y sus áreas. Sin precios se puede publicar, pero no cotizar.",
+          "En estos apartamentos, el render necesita una foto del espacio.",
+        ],
+      },
+      {
         id: "planos", title: "Marcar las áreas de un plano",
         steps: [
-          "Abre un proyecto de Obra gris con ese metraje.",
-          "Debajo del plano, pulsa «Marcar zonas del plano» o «Editar zonas del plano».",
+          "En «Proyectos de obra gris», abre el metraje y pulsa «Marcar zonas» o «Editar zonas». También puedes hacerlo debajo del plano, dentro de un proyecto.",
           "Elige el área, toca sus esquinas sobre el plano y pulsa «Cerrar zona».",
           "Cuando estén todas, pulsa «Guardar zonas».",
         ],
         note: "Las áreas sirven para todos los proyectos de ese metraje.",
+      },
+      {
+        id: "corregir-obra-gris", title: "Corregir o retirar un proyecto de obra gris",
+        words: "constructora cambiar plano nombre metraje eliminar borrador quitar",
+        steps: [
+          "En «Proyectos de obra gris», busca el proyecto y abre el metraje.",
+          "Pulsa «Editar datos y plano», haz el cambio y pulsa «Guardar».",
+        ],
+        points: [
+          "El nombre de la constructora o del proyecto cambia en todos sus metrajes.",
+          "Si cambias el plano, tienes que marcar las áreas de nuevo, y el render pasa a necesitar una foto del espacio.",
+          "El metraje no se puede cambiar cuando ya lo usan proyectos de clientes.",
+          "«Retirar de la lista» deja de ofrecerlo. Los proyectos que ya lo tienen siguen igual, y puedes volver a publicarlo.",
+          "«Eliminar borrador» borra uno que nunca se publicó. No se puede deshacer.",
+        ],
       },
       {
         id: "equipo", title: "Dar, cambiar y quitar accesos",

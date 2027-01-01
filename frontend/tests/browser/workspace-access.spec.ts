@@ -672,8 +672,8 @@ test("project form keeps input and focuses linked errors on narrow screens", asy
   await missing.getByRole("button", { name: "Constructora", exact: true }).click();
   await expect(builder).toBeFocused();
   await expect(builder).toHaveAccessibleDescription("Selecciona la constructora.");
-  await builder.selectOption({ label: "Constructora Dos" });
-  await expect(builderProject.locator("option")).toHaveText(["Sin proyectos cargados para esta constructora"]);
+  // Una constructora sin metrajes publicados no se ofrece.
+  await expect(builder.locator("option:not([disabled])")).toHaveText(["Constructora Uno"]);
   await builder.selectOption({ label: "Constructora Uno" });
   await expect(builderProject.locator("option:not([disabled])")).toHaveText(["Torre Norte · Cali", "Parque Sur"]);
   // Un solo metraje: se elige solo; sin plano cargado se avisa.

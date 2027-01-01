@@ -43,10 +43,10 @@ export type Project = {
 export type View = "Inicio" | "Proyectos" | "Catálogo" | "Cotizaciones" | "Usuarios" | "Ajustes";
 
 export const STORAGE_KEY = "miranda-ai-projects-v1";
-export { roomHeadings as spaces, roomSelection } from "../../../backend/src/catalog-taxonomy";
+export { roomHeadings as spaces, roomSelection } from "../../../backend/src/catalog-taxonomy.ts";
 // Ciudades con tarifas y precios publicados en el motor comercial.
 export const cities = ["Barranquilla", "Bogotá", "Cali", "Medellín"];
 export const emptyVisit = (index: number): Visit => ({ id: crypto.randomUUID(), name: `Ambiente ${index}`, space: "", width: "", length: "", wallHeight: "", plumbing: "", floor: "", lighting: "", photoName: "" });
-export { roomTitle, roomTitles } from "../../../backend/src/project-scope";
-export { dateLabel } from "../../../backend/src/quotation-format";
+export { roomTitle, roomTitles } from "../../../backend/src/project-scope.ts";
+export { dateLabel } from "../../../backend/src/quotation-format.ts";
 export const isVisitComplete = (visit?: Visit) => Boolean(visit?.space && visit.width && visit.length && visit.wallHeight && visit.plumbing && visit.floor && visit.lighting && visit.photoName);

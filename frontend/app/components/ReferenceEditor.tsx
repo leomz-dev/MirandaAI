@@ -11,7 +11,7 @@ import { detailFields, ErrorSummary, PriceFields, ReferencePhoto, useCatalogForm
 import { DeleteReference } from "./DeleteReference";
 import { Dialog } from "./Dialog";
 import { FormHeading, PhotoInput } from "./FormUI";
-import { errorCode, errorText, integrationRequest, outcomeText } from "../lib/integration";
+import { errorCode, errorText, integrationRequest, outcomeText, sendFile } from "../lib/integration";
 import { knownCategory, nextCode, referenceIssues, sameDetails, toggleSpace, type CatalogReference, type CodeEntry, type ReferenceDetails } from "../lib/catalog-reference";
 import { priceIssues, samePrices, type Price } from "../lib/price-form";
 import { cities } from "../lib/types";
@@ -114,14 +114,9 @@ export function ReferenceEditor({ id, client, onClose, onSaved, onDeleted }: {
 
   async function send(current: NonNullable<typeof photo>) {
     if (current.key) return current.key;
-    const intent = await integrationRequest<{ photo_key: string; upload_url: string }>(client, `${path}/photo`,
-      { mime_type: current.file.type, size_bytes: current.file.size });
-    const sent = await fetch(intent.upload_url, {
-      method: "PUT", headers: { "Content-Type": current.file.type }, body: current.file, signal: AbortSignal.timeout(60000),
-    }).catch(() => null);
-    if (!sent?.ok) throw new Error("La foto no se pudo subir. Vuelve a pulsar «Guardar».");
-    setPhoto((p) => (p === current ? { ...p, key: intent.photo_key } : p));
-    return intent.photo_key;
+    const key = await sendFile(client, `${path}/photo`, current.file, "La foto no se pudo subir. Vuelve a pulsar «Guardar».");
+    setPhoto((p) => (p === current ? { ...p, key } : p));
+    return key;
   }
 
   async function submit() {

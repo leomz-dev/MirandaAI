@@ -86,7 +86,7 @@ export function ProjectDetailPage({
   useEffect(() => {
     if (visit && !quoteOpen) rememberVisitPosition(`visit-room:${userId}:${project.id}`, visit.id);
   }, [project.id, visit?.id, userId, quoteOpen]);
-  const { catalog: builderCatalog } = useBuilders(project.projectType === "obra_gris");
+  const { catalog: builderCatalog, failed: builderFailed } = useBuilders(project.projectType === "obra_gris");
   const builderName = builderCatalog?.builders.find(b => b.id === project.builderId)?.name;
   const builderProjectName = builderCatalog?.projects.find(p => p.id === project.builderProjectId)?.name;
   const builderUnit = builderCatalog?.units.find(u => u.id === project.builderUnitId);
@@ -186,7 +186,7 @@ export function ProjectDetailPage({
         {planned && <section id="project-plan" tabIndex={-1} aria-labelledby="builder-plan-heading" className="builder-plan-section mb-4">
           <h2 id="builder-plan-heading" className="text-xl font-bold">Plano del apartamento</h2>
           <p className="text-sm text-slate-700">Toca un área del plano para elegir sus acabados. Piso, muros, pintura y cielo raso ya están en el precio por metraje{builderUnit ? " de " + areaLabel(builderUnit.area_m2) : ""}; muebles, griferías, luminarias y mesones se cotizan aparte.</p>
-          {!builderUnit ? <p className="builder-plan-empty" aria-live="polite">Cargando plano…</p> : editingZones && zones ? (
+          {!builderUnit ? <p className="builder-plan-empty" aria-live="polite">{builderCatalog || builderFailed ? "No se pudo cargar el plano. Recarga la página para intentarlo de nuevo." : "Cargando plano…"}</p> : editingZones && zones ? (
             <PlanZoneEditor unit={builderUnit} projectName={builderProjectName} zones={zones}
               onCancel={() => setEditingZones(false)} onSaved={() => { setEditingZones(false); reloadZones(); }} />
           ) : (

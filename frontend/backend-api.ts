@@ -9,6 +9,7 @@ export { quotationService } from '../backend/src/quotations';
 export { teamWorkspaceService } from '../backend/src/team-workspace';
 export { adminService } from '../backend/src/admin';
 export { catalogReferenceService } from '../backend/src/catalog-references';
+export { builderUnitService } from '../backend/src/builder-units';
 export { rateLimitService } from '../backend/src/rate-limit';
 export { renderQueueService } from '../backend/src/render-queue';
 export { roomRenderService, roomRenderSettings } from '../backend/src/room-renders';

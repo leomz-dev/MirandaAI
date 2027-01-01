@@ -22,3 +22,14 @@ export async function catalogPhoto(bytes: Uint8Array) {
     .jpeg({ quality: 88, mozjpeg: true })
     .toBuffer();
 }
+
+/** Plano de un apartamento: WebP con fondo blanco y líneas nítidas, sin datos de la cámara. */
+export async function planImage(bytes: Uint8Array) {
+  if (bytes.length < 1 || bytes.length > 12582912) throw new Error('INVALID_IMAGE_SIZE');
+  return sharp(bytes, { limitInputPixels: 40_000_000, failOn: 'error' })
+    .rotate()
+    .resize(2400, 2400, { fit: 'inside', withoutEnlargement: true })
+    .flatten({ background: '#ffffff' })
+    .webp({ quality: 90 })
+    .toBuffer();
+}

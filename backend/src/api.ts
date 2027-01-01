@@ -61,6 +61,12 @@ export type ApiDependencies = {
     setArchived: (actor: string, id: unknown, archived: unknown) => Promise<unknown>;
     upload: (actor: string, input: unknown) => Promise<unknown>;
   };
+  builderUnits?: {
+    list: (actor: string) => Promise<unknown>;
+    save: (actor: string, input: unknown) => Promise<unknown>;
+    setState: (actor: string, id: unknown, action: unknown) => Promise<unknown>;
+    upload: (actor: string, input: unknown) => Promise<unknown>;
+  };
   admin?: {
     inviteUser: (actor: string, input: {email: string; role: string; delivery: string; resend?: string}) => Promise<unknown>;
     listUsers: (actor: string) => Promise<unknown>;
@@ -383,6 +389,27 @@ export async function handleApi(
           return reply(await (action === 'POST' ? service.save(user.id, input)
             : action === 'POST photo' ? service.upload(user.id, input)
             : service.setArchived(user.id, input?.id, input?.archived)), 200, requestId);
+        }
+      } catch (e) {
+        const error = e as { status?: number; code?: string };
+        if (!(e instanceof ApiError) && error.status && [400, 403, 404, 409, 503].includes(error.status)) {
+          throw new ApiError(error.status, error.code ?? 'ADMIN_BACKEND_UNAVAILABLE');
+        }
+        throw e;
+      }
+    }
+
+    if (name.startsWith('admin/catalog/builder-units')) {
+      const service = deps.builderUnits;
+      if (!service) throw new ApiError(503, 'ADMIN_NOT_CONFIGURED');
+      const action = `${request.method} ${path.slice(3).join('/')}`.trim();
+      try {
+        if (action === 'GET') return reply(await service.list(user.id), 200, requestId);
+        if (['POST', 'POST plan', 'POST state'].includes(action)) {
+          const input = await readBody(request);
+          return reply(await (action === 'POST' ? service.save(user.id, input)
+            : action === 'POST plan' ? service.upload(user.id, input)
+            : service.setState(user.id, input?.id, input?.action)), 200, requestId);
         }
       } catch (e) {
         const error = e as { status?: number; code?: string };

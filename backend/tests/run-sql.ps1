@@ -27,6 +27,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'plan zone tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'plan-views.sql')
   if ($LASTEXITCODE -ne 0) { throw 'plan view tests failed' }
+  & $psql @arguments -f (Join-Path $PSScriptRoot 'builder-units.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'builder unit tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'price-contract.sql')
   if ($LASTEXITCODE -ne 0) { throw 'price tests failed' }
   & $psql @arguments -f (Join-Path $PSScriptRoot 'room-configuration.sql')

@@ -62,6 +62,14 @@ export const integrationMessages: Record<string,string> = {
  CATALOG_PRICES_CONFLICT:'Otra persona cambió estos precios mientras los editabas. Revisa los de abajo y vuelve a guardar.',
  INVALID_BASE_FINISH_PRICES:'Revisa los precios: pesos enteros, fechas válidas y sin repetir fechas para un mismo acabado.',
  AREA_NOT_FOUND:'Ese metraje ya no está disponible. Elige otro.',
+ INVALID_BUILDER_UNIT:'Revisa los datos: constructora, proyecto y un metraje entre 1 y 999,99 m².',
+ INVALID_PLAN_IMAGE:'No se pudo leer el plano. Sube una foto, una captura o un PDF.',
+ BUILDER_UNIT_NOT_FOUND:'Este metraje ya no está en la lista. Vuelve a abrirla.',
+ BUILDER_UNIT_CONFLICT:'Otra persona cambió estos datos mientras los editabas. Elige con cuáles seguir.',
+ BUILDER_UNIT_EXISTS:'Ese metraje ya existe en el proyecto. Búscalo en la lista.',
+ BUILDER_NAME_EXISTS:'Ya hay otra constructora u otro proyecto con ese nombre.',
+ BUILDER_AREA_IN_USE:'El metraje no se puede cambiar: ya lo usan proyectos de clientes y cambiaría su precio. Crea uno nuevo.',
+ BUILDER_UNIT_NOT_READY:'Falta el plano o marcar sus zonas. Complétalo y vuelve a publicar.',
  REFERENCE_NOT_FOUND:'Esta referencia ya no está en el catálogo. Vuelve a buscarla.',
  REFERENCE_CONFLICT:'Otra persona cambió esta referencia mientras la editabas. Elige con cuál versión seguir.',
  REFERENCE_CODE_CONFLICT:'Ese código ya existe en el catálogo o en las eliminadas. Usa otro.',
@@ -108,6 +116,13 @@ export const integrationMessages: Record<string,string> = {
  IDEMPOTENCY_KEY_REQUIRED:'No se pudo emitir la cotización. Intenta de nuevo.',
  IDEMPOTENCY_CONFLICT:'Esta cotización ya se emitió con otros datos. Búscala en las cotizaciones emitidas.',
 };
+/** Sube un archivo con un permiso de un solo uso y devuelve su clave. `failed` es el aviso si no llega. */
+export async function sendFile(client: SupabaseClient, path: string, file: File, failed: string) {
+ const intent = await integrationRequest<{ photo_key: string; upload_url: string }>(client, path, { mime_type: file.type, size_bytes: file.size });
+ const sent = await fetch(intent.upload_url, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file, signal: AbortSignal.timeout(60000) }).catch(() => null);
+ if (!sent?.ok) throw new Error(failed);
+ return intent.photo_key;
+}
 export async function integrationRequest<T>(client: SupabaseClient, path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string,string>): Promise<T> {
  const {data} = await client.auth.getSession();
  if (!data.session) throw new IntegrationError('UNAUTHENTICATED', integrationMessages.UNAUTHENTICATED);

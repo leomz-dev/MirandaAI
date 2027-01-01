@@ -10,6 +10,7 @@ import {
   quotationService,
   adminService,
   catalogReferenceService,
+  builderUnitService,
   teamWorkspaceService,
   rateLimitService,
   renderQueueService,
@@ -151,6 +152,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
         : undefined,
       admin,
       references,
+      builderUnits: hasSecret ? builderUnitService(cfg.url, cfg.secretKey, cfg.allowedOrigin) : undefined,
       workspace: hasSecret ? teamWorkspaceService(cfg.url, cfg.secretKey, cfg.allowedOrigin, {
         rooms: !!rooms, quotations: !!quotations,
       }) : undefined,

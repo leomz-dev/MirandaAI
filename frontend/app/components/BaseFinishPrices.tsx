@@ -27,12 +27,17 @@ const periodLabel = ({ valid_from, valid_until }: Period) =>
   valid_from && valid_until ? `${dateLabel(valid_from)} al ${dateLabel(shiftDate(valid_until, -1))}` : "Nueva, sin fechas";
 
 /** Precios de los acabados que no son una referencia: por m² en Remodelación y por metraje en Obra gris. Son de todo el equipo. */
-export function BaseFinishPrices({ client, onClose }: { client: SupabaseClient; onClose: () => void }) {
+export function BaseFinishPrices({ client, area: startArea, onClose }: {
+  client: SupabaseClient;
+  /** Abre en Obra gris con este metraje. */
+  area?: number;
+  onClose: () => void;
+}) {
   const { catalog, failed } = useBuilders(true);
-  const areas = useMemo(() => [...new Set((catalog?.units ?? []).map((unit) => unit.area_m2))].sort((a, b) => a - b), [catalog]);
-  const [type, setType] = useState<ProjectType>("remodelacion");
+  const areas = useMemo(() => [...new Set([...(startArea ? [startArea] : []), ...(catalog?.units ?? []).map((unit) => unit.area_m2)])].sort((a, b) => a - b), [catalog, startArea]);
+  const [type, setType] = useState<ProjectType>(startArea ? "obra_gris" : "remodelacion");
   const [city, setCity] = useState(cities[0]);
-  const [chosenArea, setChosenArea] = useState<number | null>(null);
+  const [chosenArea, setChosenArea] = useState<number | null>(startArea ?? null);
   const byArea = type === "obra_gris";
   const area = byArea ? chosenArea ?? areas[0] ?? null : null;
   const ready = !byArea || area !== null;

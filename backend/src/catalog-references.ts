@@ -6,6 +6,7 @@ import { publishablePrices, type CatalogPriceDraft } from './catalog-editor.ts';
 import { roomHeadings } from './catalog-taxonomy.ts';
 import { surfaceOf } from './general-prices.ts';
 import { catalogPhoto } from './image-processing.ts';
+import { stagedUploads } from './staged-upload.ts';
 
 export type ReferenceDetails = {
   sku: string; name: string; category: string; material: string; finish: string; dimensions: string;
@@ -20,7 +21,7 @@ export type CatalogReference = {
   details: ReferenceDetails; prices: CatalogPriceDraft[]; images: { url: string | null }[];
 };
 
-const UPLOADS = 'room-draft-photos', CATALOG = 'catalog-reference-staging', MAX_PHOTO = 12582912;
+const CATALOG = 'catalog-reference-staging';
 const texts = ['sku', 'name', 'category', 'material', 'finish', 'dimensions'] as const;
 
 /** Deja la ficha como se guarda, o nulo si no vale. */
@@ -54,6 +55,7 @@ export function catalogReferenceService(origin: string, secret: string, allowedO
   }
   const invalid = () => new AdminError(400, 'INVALID_CATALOG_EDIT');
   const badPhoto = () => new AdminError(400, 'INVALID_REFERENCE_PHOTO');
+  const uploads = stagedUploads(origin, 'catalog', send, badPhoto, () => new AdminError(503, 'ADMIN_BACKEND_UNAVAILABLE'));
 
   function rowOf(actor: string, id: unknown) {
     const [, batch, row] = /^([0-9a-f-]{36}):([1-9]\d{0,3})$/i.exec(typeof id === 'string' ? id : '') ?? [];
@@ -72,17 +74,13 @@ export function catalogReferenceService(origin: string, secret: string, allowedO
 
   /** Pasa la foto subida al catálogo, limpia y en JPG. */
   async function keepPhoto(actor: string, key: unknown) {
-    const [, id, type] = new RegExp(`^catalog/${actor}/([0-9a-f-]{36})\\.(jpg|png)$`).exec(typeof key === 'string' ? key : '') ?? [];
-    if (!id) throw badPhoto();
+    const id = uploads.idOf(actor, key);
     const filename = `${id}.jpg`, storage_key = `app/${filename}`;
     // Si la primera respuesta se perdió, la foto ya está en el catálogo y la subida pudo borrarse.
     const [known] = await api('/rest/v1/catalog_image_import_staging?' + new URLSearchParams({ storage_key: `eq.${storage_key}`, select: 'sha256,size_bytes', limit: '1' }));
     if (known) return { filename, storage_key, ...known };
-    const r = await send(`/storage/v1/object/authenticated/${UPLOADS}/${key}`);
-    if (!r.ok || Number(r.headers.get('content-length')) > MAX_PHOTO) throw badPhoto();
-    const bytes = new Uint8Array(await r.arrayBuffer());
-    const signature = type === 'png' ? [137, 80, 78, 71, 13, 10, 26, 10] : [255, 216, 255];
-    if (!signature.every((v, i) => bytes[i] === v)) throw badPhoto();
+    const bytes = await uploads.read(actor, key);
+    if (!bytes) throw badPhoto();
     const image = await catalogPhoto(bytes).catch(() => { throw badPhoto(); });
     const stored = await send(`/storage/v1/object/${CATALOG}/${storage_key}`, {
       method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'x-upsert': 'true' }, body: new Uint8Array(image),
@@ -103,14 +101,7 @@ export function catalogReferenceService(origin: string, secret: string, allowedO
       }
     },
     get: async (actor: string, id: unknown) => call('get_catalog_reference', rowOf(actor, id)),
-    async upload(actor: string, input: unknown) {
-      const { mime_type, size_bytes } = (input ?? {}) as { mime_type?: unknown; size_bytes?: unknown };
-      if (!uuid(actor) || !['image/jpeg', 'image/png'].includes(String(mime_type)) || !Number.isInteger(size_bytes) ||
-          (size_bytes as number) < 1 || (size_bytes as number) > MAX_PHOTO) throw badPhoto();
-      const key = `catalog/${actor}/${crypto.randomUUID()}.${mime_type === 'image/png' ? 'png' : 'jpg'}`;
-      const signed = await api(`/storage/v1/object/upload/sign/${UPLOADS}/${key}`, {});
-      return { photo_key: key, upload_url: `${origin}/storage/v1${signed.url}` };
-    },
+    upload: (actor: string, input: unknown) => uploads.prepare(actor, input),
     /** Con `id` corrige una creada en la aplicación; sin él crea una. `request_id` evita crearla dos veces al reintentar. */
     async save(actor: string, input: unknown) {
       const { id, request_id, expected_version, details: raw, prices, photo_key } = (input ?? {}) as Record<string, unknown>;
@@ -123,7 +114,7 @@ export function catalogReferenceService(origin: string, secret: string, allowedO
         // El render cambia una superficie de otra forma que un mueble.
         p_details: { ...details, surface: surfaceOf(details.category, { name: details.name, target: '' }) !== null },
         p_photo: photo, p_prices: prices });
-      if (photo) await send(`/storage/v1/object/${UPLOADS}/${photo_key}`, { method: 'DELETE' }).catch(() => {});
+      if (photo) await uploads.discard(photo_key);
       return saved;
     },
     /** Eliminar no borra: deja de ofrecerse y se puede recuperar. */

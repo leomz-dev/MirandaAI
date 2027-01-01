@@ -9,6 +9,7 @@ import {
 } from "../components/CatalogEditor";
 import { ReferenceEditor } from "../components/ReferenceEditor";
 import { BaseFinishPrices } from "../components/BaseFinishPrices";
+import { BuilderUnits } from "../components/BuilderUnits";
 import { SearchField } from "../components/FormUI";
 import { Icon } from "../components/Icon";
 import { Button } from "../components/Button";
@@ -65,6 +66,8 @@ export function CatalogPage({
   const [editing, setEditing] = useState<Product | null>(null);
   const [creating, setCreating] = useState(false);
   const [pricing, setPricing] = useState(false);
+  /** Proyectos de constructora: ocupan la pantalla en lugar del catálogo. */
+  const [builderUnits, setBuilderUnits] = useState(false);
   /** Lista de eliminadas, desde donde se recuperan. */
   const [archived, setArchived] = useState(false);
   /** Hasta cuándo pedir el catálogo sin la copia en memoria del servidor: acaba de cambiar. */
@@ -238,6 +241,9 @@ export function CatalogPage({
   const patch = (key: keyof typeof defaults, value: string) =>
     setFilters((f) => ({ ...f, [key]: value }));
   const detailRates = detail ? ratesOf(detail) : [];
+  if (isAdmin && mode === "manage" && builderUnits) return (
+    <div className="p-5 lg:p-8"><BuilderUnits client={client} onClose={() => setBuilderUnits(false)} /></div>
+  );
   return (
     <section className="p-5 lg:p-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -289,6 +295,7 @@ export function CatalogPage({
             <Icon name="plus" size={18} /> Nueva referencia
           </Button>}
           <Button onClick={() => setPricing(true)}>Precios de acabados base</Button>
+          <Button onClick={() => setBuilderUnits(true)}>Proyectos de obra gris</Button>
           {managing && <Button onClick={() => show(true)}>Ver eliminadas</Button>}
         </>}
       </div>}

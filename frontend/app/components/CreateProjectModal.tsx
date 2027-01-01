@@ -51,9 +51,12 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
     ? { ...values, projectType: "obra_gris", builderId: pending.builderId, builderProjectId: pending.builderProjectId, builderUnitId: "" }
     : values;
   const type = shown.projectType || DEFAULT_PROJECT_TYPE;
-  const builders = catalog?.builders ?? [];
-  const builderProjects = (catalog?.projects ?? []).filter(p => p.builder_id === shown.builderId);
-  const unitsOf = (projectId?: string) => (catalog?.units ?? []).filter(u => u.builder_project_id === projectId);
+  // Solo lo publicado, y el metraje que este proyecto ya tenía aunque se haya retirado.
+  const offered = (catalog?.units ?? []).filter(u => u.active !== false || u.id === values.builderUnitId);
+  const projects = (catalog?.projects ?? []).filter(p => offered.some(u => u.builder_project_id === p.id));
+  const builders = (catalog?.builders ?? []).filter(b => projects.some(p => p.builder_id === b.id));
+  const builderProjects = projects.filter(p => p.builder_id === shown.builderId);
+  const unitsOf = (projectId?: string) => offered.filter(u => u.builder_project_id === projectId);
   const units = unitsOf(shown.builderProjectId);
   const unit = units.find(u => u.id === shown.builderUnitId);
   const obraGrisReady = builders.length > 0;
@@ -152,13 +155,13 @@ export function ProjectFields({ values, onChange, creating = false, submitted = 
           </select>
         ) : key === "builderProjectId" ? (
           <select {...attrs} disabled={!shown.builderId}>
-            <option value="" disabled>{!shown.builderId ? "Elige primero la constructora" : builderProjects.length ? "Selecciona el proyecto" : "Sin proyectos cargados para esta constructora"}</option>
+            <option value="" disabled>{!shown.builderId ? "Elige primero la constructora" : "Selecciona el proyecto"}</option>
             {builderProjects.map(p => <option key={p.id} value={p.id}>{p.name}{p.city ? ` · ${p.city}` : ""}</option>)}
           </select>
         ) : key === "builderUnitId" ? (
           <select {...attrs} disabled={!shown.builderProjectId}>
-            <option value="" disabled>{!shown.builderProjectId ? "Elige primero el proyecto" : units.length ? "Selecciona el metraje" : "Sin metrajes cargados para este proyecto"}</option>
-            {units.map(u => <option key={u.id} value={u.id}>{areaLabel(u.area_m2)}{u.plan_path ? "" : " · sin plano"}</option>)}
+            <option value="" disabled>{!shown.builderProjectId ? "Elige primero el proyecto" : "Selecciona el metraje"}</option>
+            {units.map(u => <option key={u.id} value={u.id}>{areaLabel(u.area_m2)}{u.plan_path ? "" : " · sin plano"}{u.active === false ? " · ya no se ofrece" : ""}</option>)}
           </select>
         ) : key === "city" ? (
           <select {...attrs}>
