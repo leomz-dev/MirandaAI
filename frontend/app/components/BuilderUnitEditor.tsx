@@ -19,6 +19,8 @@ import styles from "./BuilderUnits.module.css";
 
 export const unitsPath = "admin/catalog/builder-units";
 type Plan = { source: PlanSource; page: number; file: File; url: string; key?: string };
+/** Opción de la lista para escribir una que no está. */
+const NEW_BUILDER = "+";
 /** El servidor guarda el plano con el nombre de la subida. */
 const keptAs = (key?: string) => key && `${key.split("/").at(-1)!.split(".")[0]}.webp`;
 
@@ -55,6 +57,9 @@ export function BuilderUnitEditor({ client, units, unit, onClose, onSaved }: {
   const ofBuilder = saved ? siblings((u) => sameName(u.builder, saved.builder)) : 0;
   const ofProject = saved ? siblings((u) => u.project_id === saved.project_id) : 0;
   const locked = !!saved?.projects;
+  /** Los proyectos de clientes guardan su constructora: el proyecto ya no puede pasar a otra. */
+  const builderLocked = !!saved && units.some((u) => u.project_id === saved.project_id && u.projects > 0);
+  const moving = !!saved && draft.builder_as !== "renamed" && !!draft.builder.trim() && !sameName(draft.builder, saved.builder);
 
   useEffect(() => {
     current.current = plan;
@@ -122,11 +127,11 @@ export function BuilderUnitEditor({ client, units, unit, onClose, onSaved }: {
     setError("");
     const mine = { builder: draft.builder, project: draft.project, area_m2: Number(draft.area), plan_label: draft.plan_label };
     let key = plan?.key;
-    /** Quedó guardado lo que hay en pantalla. Al crear, un nombre que ya existía se conserva como estaba escrito. */
-    const isMine = (latest: ManagedUnit) => sameDraft(draftOf(latest), saved ? draft : {
+    /** Quedó guardado lo que hay en pantalla. Al crear, o al elegir otra constructora, un nombre que ya existía se conserva como estaba escrito. */
+    const isMine = (latest: ManagedUnit) => sameDraft(draftOf(latest), {
       ...draft,
-      builder: sameName(latest.builder, draft.builder) ? latest.builder : draft.builder,
-      project: sameName(latest.project, draft.project) ? latest.project : draft.project,
+      builder: draft.builder_as !== "renamed" && sameName(latest.builder, draft.builder) ? latest.builder : draft.builder,
+      project: !saved && sameName(latest.project, draft.project) ? latest.project : draft.project,
     }) && (!key || latest.plan_path === keptAs(key));
     const save = async (target: object) => (await integrationRequest<{ unit: ManagedUnit }>(client, unitsPath,
       { ...target, ...mine, ...(key ? { plan_key: key } : {}) }, AbortSignal.timeout(60000))).unit;
@@ -135,7 +140,7 @@ export function BuilderUnitEditor({ client, units, unit, onClose, onSaved }: {
         key = await sendFile(client, `${unitsPath}/plan`, plan.file, "El plano no se pudo subir. Vuelve a pulsar «Guardar».");
         setPlan((p) => (p?.file === plan.file ? { ...p, key } : p));
       }
-      let result = await save(saved ? { id: saved.id, expected_version: saved.version } : { request_id: request.current });
+      let result = await save(saved ? { id: saved.id, expected_version: saved.version, change_builder: draft.builder_as !== "renamed" } : { request_id: request.current });
       // Un intento anterior sí se guardó, sin que llegara la respuesta, y después se corrigió algo aquí. Se crea de nuevo:
       // corregir ese borrador cambiaría el nombre de la constructora o del proyecto en sus otros metrajes.
       if (!saved && !isMine(result)) {
@@ -170,11 +175,13 @@ export function BuilderUnitEditor({ client, units, unit, onClose, onSaved }: {
     : saved && saved.state !== "review" ? "Al guardar, el cambio lo ve todo el equipo."
     : "Queda en revisión: el equipo no lo ve hasta que lo publiques.";
   const preview = plan?.url ?? savedPlan;
-  const builder = form.field("builder", "Constructora");
+  const builder = form.field("builder", draft.builder_as === "renamed" ? "Nombre de la constructora" : "Constructora");
+  const newBuilder = form.field("newBuilder", "Nombre de la nueva constructora");
   const project = form.field("project", "Proyecto");
   const area = form.field("area", "Metraje");
   const label = form.field("label", "Referencia del plano", false);
   const names = (list: string[]) => [...new Set(list)];
+  const movesTo = saved && `Al guardar, ${saved.project} pasa a ${known.builder ?? draft.builder.trim()}${ofProject > 1 ? ` con sus ${ofProject} metrajes` : ""}.`;
 
   return (
     <Dialog className="form-dialog form-dialog-catalog" titleId="unit-title" onClose={close}>
@@ -189,18 +196,35 @@ export function BuilderUnitEditor({ client, units, unit, onClose, onSaved }: {
             <div className={styles.data}>
               <div className="form-field">
                 {builder.label}
-                <input {...builder.attrs} maxLength={160} autoComplete="off" list="unit-builders" placeholder="Elige una o escribe una nueva"
-                  value={draft.builder} onChange={(e) => patch({ builder: e.target.value })} />
-                {builder.hint || <span className="form-help">{saved
-                  ? ofBuilder > 1 && `El nombre cambia en sus ${ofBuilder} metrajes.`
-                  : known.builder && `Se agrega a ${known.builder}, que ya existe.`}</span>}
+                {draft.builder_as === "renamed"
+                  ? <input {...builder.attrs} maxLength={160} autoComplete="off" value={draft.builder} onChange={(e) => patch({ builder: e.target.value })} />
+                  : <select {...builder.attrs} disabled={builderLocked} value={draft.builder_as === "new" ? NEW_BUILDER : draft.builder}
+                    onChange={({ target: { value } }) => patch(value === NEW_BUILDER ? { builder: "", builder_as: "new" } : { builder: value, builder_as: "listed" })}>
+                    <option value="" disabled>Elige la constructora</option>
+                    {names([...units.map((u) => u.builder), ...(saved ? [saved.builder] : [])]).map((name) => <option key={name}>{name}</option>)}
+                    <option value={NEW_BUILDER}>Nueva constructora…</option>
+                  </select>}
+                {builder.hint || <span className="form-help">{draft.builder_as === "renamed"
+                  ? ofBuilder > 1 && `Se corrige en los ${ofBuilder} metrajes de esta constructora.`
+                  : builderLocked ? "No puede pasar a otra constructora: este proyecto ya lo usan clientes."
+                  : moving && draft.builder_as === "listed" && movesTo}</span>}
+                {saved && !moving && draft.builder_as !== "new" && <button type="button" className={formStyles.link} onClick={() => {
+                  patch({ builder: saved.builder, builder_as: draft.builder_as === "renamed" ? "listed" : "renamed" });
+                  form.focus("builder");
+                }}>{draft.builder_as === "renamed" ? "Dejar el nombre como estaba" : "Corregir el nombre"}</button>}
               </div>
+              {draft.builder_as === "new" && <div className="form-field">
+                {newBuilder.label}
+                <input {...newBuilder.attrs} maxLength={160} autoComplete="off" value={draft.builder} onChange={(e) => patch({ builder: e.target.value })} />
+                {newBuilder.hint || <span className="form-help">{saved ? moving && movesTo
+                  : known.builder && `Se agrega a ${known.builder}, que ya existe.`}</span>}
+              </div>}
               <div className="form-field">
                 {project.label}
                 <input {...project.attrs} maxLength={160} autoComplete="off" list="unit-projects" placeholder="Nombre del conjunto o la torre"
                   value={draft.project} onChange={(e) => patch({ project: e.target.value })} />
                 {project.hint || <span className="form-help">{saved
-                  ? ofProject > 1 && `El nombre cambia en sus ${ofProject} metrajes.`
+                  ? ofProject > 1 && draft.project !== saved.project && `El nombre cambia en los ${ofProject} metrajes de este proyecto.`
                   : known.project && `Se agrega otro metraje a ${known.project}.`}</span>}
               </div>
               <div className="form-field">
@@ -218,7 +242,6 @@ export function BuilderUnitEditor({ client, units, unit, onClose, onSaved }: {
                 <input {...label.attrs} maxLength={160} autoComplete="off" placeholder="Ej. Apartamento tipo A"
                   value={draft.plan_label} onChange={(e) => patch({ plan_label: e.target.value })} />
               </div>
-              <datalist id="unit-builders">{names(units.map((u) => u.builder)).map((name) => <option key={name} value={name} />)}</datalist>
               <datalist id="unit-projects">{names(units.filter((u) => sameName(u.builder, draft.builder)).map((u) => u.project)).map((name) => <option key={name} value={name} />)}</datalist>
             </div>
             <div className={styles.planField}>
@@ -247,7 +270,11 @@ export function BuilderUnitEditor({ client, units, unit, onClose, onSaved }: {
             <strong>Hay dos versiones de estos datos</strong>
             <p>Otra persona los cambió mientras los editabas: {other.builder} · {other.project} · {areaLabel(other.area_m2)}. Elige con cuáles seguir.</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button type="button" onClick={() => { setSaved(other); setOther(null); form.focus("builder"); }}>Dejar lo de esta pantalla</Button>
+              <Button type="button" onClick={() => {
+                // Si aquí no se tocó la constructora, vale la que puso la otra persona: la de antes ya no existe con ese nombre.
+                if (draft.builder === saved?.builder) patch({ builder: other.builder });
+                setSaved(other); setOther(null); form.focus("builder");
+              }}>Dejar lo de esta pantalla</Button>
               <Button type="button" onClick={() => { setSaved(other); setDraft(draftOf(other)); replacePlan(null); setOther(null); form.focus("builder"); }}>Usar lo guardado</Button>
             </div>
           </div>}

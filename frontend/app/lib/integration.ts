@@ -68,6 +68,7 @@ export const integrationMessages: Record<string,string> = {
  BUILDER_UNIT_CONFLICT:'Otra persona cambió estos datos mientras los editabas. Elige con cuáles seguir.',
  BUILDER_UNIT_EXISTS:'Ese metraje ya existe en el proyecto. Búscalo en la lista.',
  BUILDER_NAME_EXISTS:'Ya hay otra constructora u otro proyecto con ese nombre.',
+ BUILDER_IN_USE:'Este proyecto ya lo usan clientes y no puede pasar a otra constructora. Sí puedes corregir su nombre.',
  BUILDER_AREA_IN_USE:'El metraje no se puede cambiar: ya lo usan proyectos de clientes y cambiaría su precio. Crea uno nuevo.',
  BUILDER_UNIT_NOT_READY:'Falta el plano o marcar sus zonas. Complétalo y vuelve a publicar.',
  REFERENCE_NOT_FOUND:'Esta referencia ya no está en el catálogo. Vuelve a buscarla.',

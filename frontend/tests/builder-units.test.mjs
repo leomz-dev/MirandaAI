@@ -5,7 +5,7 @@ import { canPublish, draftOf, groupUnits, inWords, knownNames, sameDraft, stateL
 const all = ['Barranquilla', 'Bogotá', 'Cali', 'Medellín'];
 const unit = (more = {}) => ({ id: 'u1', version: 'v', state: 'published', builder: 'Constructora Álamo', project: 'Torre Peñón', project_id: 'p1',
   area_m2: 56, plan_path: 'a.webp', plan_label: null, zones: 6, projects: 0, priced_cities: all, ...more });
-const draft = (more = {}) => ({ builder: 'Constructora Álamo', project: 'Torre Peñón', area: '60', plan_label: '', ...more });
+const draft = (more = {}) => ({ builder: 'Constructora Álamo', builder_as: 'listed', project: 'Torre Peñón', area: '60', plan_label: '', ...more });
 const units = [unit(), unit({ id: 'u2', area_m2: 63.5 }), unit({ id: 'u3', project: 'Alba', project_id: 'p2' }), unit({ id: 'u4', builder: 'Amaral', project: 'Faro', project_id: 'p3' })];
 
 test('a name written another way uses the builder and project that already exist', () => {
@@ -27,13 +27,25 @@ test('the form says what is missing or repeated before sending anything', () => 
 test('correcting a unit does not collide with itself, only with others', () => {
   const [current] = units;
   assert.deepEqual(unitIssues(draftOf(current), units, current), {});
-  assert.deepEqual(unitIssues({ ...draftOf(current), builder: 'Álamo', project: 'Torre Peñón II' }, units, current), {});
-  assert.ok(unitIssues({ ...draftOf(current), builder: 'amaral' }, units, current).builder);
+  const renamed = (builder) => ({ ...draftOf(current), builder, builder_as: 'renamed' });
+  assert.deepEqual(unitIssues({ ...renamed('Álamo'), project: 'Torre Peñón II' }, units, current), {});
+  assert.match(unitIssues(renamed('amaral'), units, current).builder, /Ya hay otra/);
   assert.ok(unitIssues({ ...draftOf(current), project: 'ALBA' }, units, current).project);
   // Aunque cambie el nombre del proyecto, sigue siendo el mismo.
   assert.ok(unitIssues({ ...draftOf(current), project: 'Otro', area: '63.5' }, units, current).area);
   assert.ok(sameDraft(draftOf(current), { ...draftOf(current), area: '56.00', builder: 'Constructora Álamo ' }));
   assert.ok(!sameDraft(draftOf(current), { ...draftOf(current), builder: 'constructora álamo' }));
+});
+
+test('choosing another builder moves the project there, and never collides with the name of the builder', () => {
+  const [current] = units, moved = (more) => ({ ...draftOf(current), ...more });
+  assert.deepEqual(unitIssues(moved({ builder: 'Amaral' }), units, current), {});
+  assert.match(unitIssues(moved({ builder: 'Amaral', project: 'FARO' }), units, current).project, /otro proyecto con ese nombre/);
+  // «Alba» está en la constructora de la que sale: allí deja de estorbar.
+  assert.deepEqual(unitIssues(moved({ builder: 'Nueva', builder_as: 'new', project: 'Alba' }), units, current), {});
+  assert.deepEqual(unitIssues(moved({ builder: ' ', builder_as: 'new' }), units, current), { newBuilder: 'Escribe el nombre de la constructora.' });
+  assert.match(unitIssues(moved({ builder: '', builder_as: 'renamed' }), units, current).builder, /Escribe el nombre/);
+  assert.equal(unitIssues(draftOf(), units).builder, 'Elige la constructora.');
 });
 
 test('the list tells the state and what is still missing', () => {

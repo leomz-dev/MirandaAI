@@ -31,6 +31,10 @@ test('a new unit is created in review, and a correction sends the version that w
   assert.deepEqual(sent(calls, 'create_builder_unit'), { p_actor_id: actor, p_request_id: request_id, ...data });
   await service.save(actor, { id, expected_version: 'v1', ...details, plan_label: ' ' });
   assert.deepEqual(sent(calls, 'update_builder_unit'), { p_actor_id: actor, p_unit_id: id, p_expected_version: 'v1', ...data, p_plan_label: null });
+  // Pasar el proyecto a otra constructora se pide aparte: el nombre solo, sin más, es una corrección.
+  calls.length = 0;
+  await service.save(actor, { id, expected_version: 'v1', ...details, builder: 'Constructora Dos', change_builder: true });
+  assert.deepEqual(sent(calls, 'update_builder_unit'), { p_actor_id: actor, p_unit_id: id, p_expected_version: 'v1', ...data, p_builder: 'Constructora Dos', p_change_builder: true });
   await service.setState(actor, id, 'publish');
   assert.deepEqual(sent(calls, 'set_builder_unit_state'), { p_actor_id: actor, p_unit_id: id, p_action: 'publish' });
 });
@@ -95,7 +99,7 @@ test('each refusal of the database reaches the screen with its reason', async t 
   let status = '';
   server(t, { 'rpc/': () => status === 'caída' ? Response.json({}, { status: 500 }) : Response.json({ status }) });
   for (const [answer, http, code] of [['forbidden', 403, 'ADMIN_REQUIRED'], ['not_found', 404, 'BUILDER_UNIT_NOT_FOUND'], ['version_conflict', 409, 'BUILDER_UNIT_CONFLICT'],
-    ['unit_exists', 409, 'BUILDER_UNIT_EXISTS'], ['name_exists', 409, 'BUILDER_NAME_EXISTS'], ['area_in_use', 409, 'BUILDER_AREA_IN_USE'],
+    ['unit_exists', 409, 'BUILDER_UNIT_EXISTS'], ['name_exists', 409, 'BUILDER_NAME_EXISTS'], ['area_in_use', 409, 'BUILDER_AREA_IN_USE'], ['builder_in_use', 409, 'BUILDER_IN_USE'],
     ['not_ready', 409, 'BUILDER_UNIT_NOT_READY'], ['invalid_unit', 400, 'INVALID_BUILDER_UNIT'], ['caída', 503, 'ADMIN_BACKEND_UNAVAILABLE'], ['otra', 503, 'ADMIN_BACKEND_UNAVAILABLE']]) {
     status = answer;
     await assert.rejects(service.setState(actor, id, 'publish'), { status: http, code });

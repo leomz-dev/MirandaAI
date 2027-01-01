@@ -88,15 +88,16 @@ async function open(page: Page, role = "administrador") {
     // Un nombre que ya existe, escrito de otra forma, es el mismo.
     const plain = (name: string) => name.normalize("NFD").replace(/[^a-z ]/gi, "").toLowerCase();
     const existing = (name: string, names: string[]) => names.find(other => plain(other) === plain(name)) ?? name;
-    const builder = body.id ? body.builder : existing(body.builder, server.units.map(u => u.builder));
+    const builder = body.id && !body.change_builder ? body.builder : existing(body.builder, server.units.map(u => u.builder));
     const project = body.id ? body.project : existing(body.project, server.units.filter(u => u.builder === builder).map(u => u.project));
     const data = { builder, project, area_m2: body.area_m2, plan_label: body.plan_label.trim() || null, ...plan };
     if (body.id) {
       const target = server.units.find(u => u.id === body.id);
       if (target.version !== body.expected_version) return refuse("BUILDER_UNIT_CONFLICT");
-      // El nombre cambia en todos los metrajes de la constructora.
-      const before = target.builder;
-      for (const u of server.units) if (u.builder === before) u.builder = builder;
+      // Otra constructora se lleva el proyecto entero; una corrección cambia el nombre en todos los metrajes de la suya.
+      const { builder: before, project_id } = target;
+      if (body.change_builder && builder !== before && server.units.some(u => u.project_id === project_id && u.projects)) return refuse("BUILDER_IN_USE");
+      for (const u of server.units) if (body.change_builder ? u.project_id === project_id : u.builder === before) u.builder = builder;
       Object.assign(target, data, { version: target.version + "+" });
       if (body.plan_key) server.zones[target.id] = [];
       return answer(target);
@@ -141,8 +142,15 @@ test("an administrator creates a project from a PDF, marks its zones and publish
   await dialog.getByRole("button", { name: "Guardar y seguir" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Revisa 3 campos");
   await dialog.getByRole("textbox", { name: /^Metraje/ }).fill("56,5");
-  await dialog.getByRole("combobox", { name: /^Constructora/ }).fill("constructora uno");
+  const builder = dialog.getByRole("combobox", { name: /^Constructora/ });
+  await expect(builder.locator("option")).toHaveText(["Elige la constructora", "Constructora Uno", "Edificar Álamo", "Nueva constructora…"]);
+  await expect(dialog.getByText("Elige la constructora.").first()).toBeVisible();
+  // Una que ya está, escrita como nueva, es la misma.
+  await builder.selectOption("Nueva constructora…");
+  await dialog.getByRole("textbox", { name: /^Nombre de la nueva constructora/ }).fill("constructora uno");
   await expect(dialog.getByText("Se agrega a Constructora Uno, que ya existe.")).toBeVisible();
+  await builder.selectOption("Constructora Uno");
+  await expect(dialog.getByRole("textbox", { name: /^Nombre de la nueva constructora/ })).toHaveCount(0);
   await dialog.getByRole("combobox", { name: /^Proyecto/ }).fill("torre norte");
   await expect(dialog.getByText("Ese metraje ya está en este proyecto. Búscalo en la lista.").first()).toBeVisible();
   await dialog.getByRole("combobox", { name: /^Proyecto/ }).fill("Brisas del Lago");
@@ -215,7 +223,9 @@ test("a published unit is corrected, retired and offered again without touching 
   const dialog = page.getByRole("dialog", { name: "Editar datos y plano" });
   await expect(dialog.getByRole("button", { name: "Guardar", exact: true })).toBeDisabled();
   await expect(dialog.getByRole("textbox", { name: /^Metraje/ })).toBeDisabled();
-  await expect(dialog.getByText("El nombre cambia en sus 2 metrajes.")).toBeVisible();
+  // Lo usan clientes: no pasa a otra constructora.
+  await expect(dialog.getByRole("combobox", { name: /^Constructora/ })).toBeDisabled();
+  await expect(dialog.getByText("No puede pasar a otra constructora: este proyecto ya lo usan clientes.")).toBeVisible();
   await dialog.getByLabel("Cambiar plano").setInputFiles({ name: "plano.svg.png", mimeType: "image/png",
     buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
   await expect(dialog.getByText(/Con otro plano, las zonas ya marcadas dejan de valer/)).toBeVisible();
@@ -247,13 +257,15 @@ test("a lost answer never creates the project twice, even after correcting it", 
   const server = await openUnits(page);
   await page.getByRole("button", { name: "Nuevo proyecto", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Nuevo proyecto de obra gris" });
-  await dialog.getByRole("combobox", { name: /^Constructora/ }).fill("Edificar Alamo");
+  await dialog.getByRole("combobox", { name: /^Constructora/ }).selectOption("Nueva constructora…");
+  const name = dialog.getByRole("textbox", { name: /^Nombre de la nueva constructora/ });
+  await name.fill("Edificar Alamo");
   await dialog.getByRole("combobox", { name: /^Proyecto/ }).fill("Robles");
   await dialog.getByRole("textbox", { name: /^Metraje/ }).fill("45");
   server.next = "lost";
   await dialog.getByRole("button", { name: "Guardar y seguir" }).click();
   await expect(dialog.getByRole("alert")).toContainText("no se repite");
-  await dialog.getByRole("combobox", { name: /^Constructora/ }).fill("Nueva Constructora");
+  await name.fill("Nueva Constructora");
   await dialog.getByRole("textbox", { name: /^Metraje/ }).fill("46");
   await dialog.getByRole("button", { name: "Guardar y seguir" }).click();
   await expect(page.getByRole("heading", { name: "Robles · 46 m²" })).toBeVisible();
@@ -266,6 +278,63 @@ test("a lost answer never creates the project twice, even after correcting it", 
   await page.getByRole("button", { name: "Sí, eliminar" }).click();
   await expect(page.getByText("Robles · 46 m² se eliminó.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Nueva Constructora" })).toHaveCount(0);
+});
+
+test("choosing another builder moves the project, and correcting a name is a separate step", async ({ page }, info) => {
+  const server = await openUnits(page);
+  await page.getByRole("button", { name: /Alba · 60 m²/ }).click();
+  const edit = page.getByRole("button", { name: "Editar datos y plano" });
+  await edit.click();
+  const dialog = page.getByRole("dialog", { name: "Editar datos y plano" }), save = dialog.getByRole("button", { name: "Guardar", exact: true });
+  const builder = dialog.getByRole("combobox", { name: /^Constructora/ });
+  await expect(builder).toHaveValue("Constructora Uno");
+  await expect(builder.locator("option")).toHaveText(["Elige la constructora", "Constructora Uno", "Edificar Álamo", "Nueva constructora…"]);
+  await builder.selectOption("Edificar Álamo");
+  await expect(dialog.getByText("Al guardar, Alba pasa a Edificar Álamo.")).toBeVisible();
+  // Con otra elegida no se ofrece corregir un nombre: no se sabría el de cuál.
+  await expect(dialog.getByRole("button", { name: "Corregir el nombre" })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("elegir.png") });
+  // Se guardó sin que llegara la respuesta: no es un error.
+  server.next = "lost";
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Edificar Álamo · Publicado")).toBeVisible();
+  expect(server.units.map(u => u.builder)).toEqual(["Constructora Uno", "Constructora Uno", "Edificar Álamo", "Edificar Álamo"]);
+
+  // Una que no está en la lista.
+  await edit.click();
+  await builder.selectOption("Nueva constructora…");
+  await expect(save).toBeEnabled();
+  await save.click();
+  const name = dialog.getByRole("textbox", { name: /^Nombre de la nueva constructora/ });
+  await expect(name).toBeFocused();
+  await expect(dialog.getByText("Escribe el nombre de la constructora.")).toBeVisible();
+  await name.fill("Obras del Sur");
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(server.units.map(u => u.builder)).toEqual(["Constructora Uno", "Constructora Uno", "Obras del Sur", "Edificar Álamo"]);
+
+  // Corregir el nombre se pide aparte y se puede dejar como estaba.
+  await page.getByRole("button", { name: "Todos los proyectos" }).click();
+  await page.getByRole("button", { name: /Torre Norte · 56,5 m²/ }).click();
+  await edit.click();
+  await expect(builder).toBeDisabled();
+  await dialog.getByRole("button", { name: "Corregir el nombre" }).click();
+  const fixed = dialog.getByRole("textbox", { name: /^Nombre de la constructora/ });
+  await expect(fixed).toBeFocused();
+  await expect(dialog.getByText("Se corrige en los 2 metrajes de esta constructora.")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("corregir.png") });
+  await fixed.fill("edificar alamo");
+  await save.click();
+  await expect(dialog.getByText("Ya hay otra constructora con ese nombre.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Dejar el nombre como estaba" }).click();
+  await expect(builder).toHaveValue("Constructora Uno");
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("button", { name: "Corregir el nombre" }).click();
+  await fixed.fill("Constructora Primera");
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(server.units.map(u => u.builder)).toEqual(["Constructora Primera", "Constructora Primera", "Obras del Sur", "Edificar Álamo"]);
 });
 
 test("changes of another administrator are never overwritten in silence", async ({ page }) => {
@@ -288,6 +357,17 @@ test("changes of another administrator are never overwritten in silence", async 
   await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(server.units[3]).toMatchObject({ project: "Faro del Sur", plan_label: "Tipo B" });
+
+  // Otra persona corrigió el nombre de la constructora: seguir con lo de esta pantalla no trae de vuelta el de antes.
+  await page.getByRole("button", { name: "Editar datos y plano" }).click();
+  Object.assign(server.units[3], { version: "v3", builder: "Edificar Roble" });
+  await dialog.getByLabel(/^Referencia del plano/).fill("Tipo C");
+  await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
+  await dialog.getByRole("button", { name: "Dejar lo de esta pantalla" }).click();
+  await expect(dialog.getByRole("combobox", { name: /^Constructora/ })).toHaveValue("Edificar Roble");
+  await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(server.units[3]).toMatchObject({ builder: "Edificar Roble", plan_label: "Tipo C" });
 
   // Zonas sobre un plano que otra persona cambió mientras tanto.
   await page.getByRole("button", { name: "Editar zonas" }).click();

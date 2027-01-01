@@ -35,6 +35,7 @@ export function unitDetails(value: unknown): UnitDetails | null {
 const refusals: Record<string, [number, string]> = {
   forbidden: [403, 'ADMIN_REQUIRED'], not_found: [404, 'BUILDER_UNIT_NOT_FOUND'], version_conflict: [409, 'BUILDER_UNIT_CONFLICT'],
   unit_exists: [409, 'BUILDER_UNIT_EXISTS'], name_exists: [409, 'BUILDER_NAME_EXISTS'], area_in_use: [409, 'BUILDER_AREA_IN_USE'],
+  builder_in_use: [409, 'BUILDER_IN_USE'],
   not_ready: [409, 'BUILDER_UNIT_NOT_READY'], invalid_unit: [400, 'INVALID_BUILDER_UNIT'],
 };
 
@@ -79,9 +80,12 @@ export function builderUnitService(origin: string, secret: string, allowedOrigin
       return call('get_builder_units', { p_actor_id: actor });
     },
     upload: (actor: string, input: unknown) => uploads.prepare(actor, input),
-    /** Con `id` corrige la ficha; sin él crea un metraje en revisión. `request_id` evita crearlo dos veces al reintentar. */
+    /**
+     * Con `id` corrige la ficha; sin él crea un metraje en revisión. `request_id` evita crearlo dos veces al reintentar.
+     * Al corregir, `change_builder` pasa el proyecto a esa constructora; sin él, lo que cambia es el nombre de la suya.
+     */
     async save(actor: string, input: unknown): Promise<{ unit: ManagedUnit }> {
-      const { id, request_id, expected_version, plan_key, ...rest } = (input ?? {}) as Record<string, unknown>;
+      const { id, request_id, expected_version, plan_key, change_builder, ...rest } = (input ?? {}) as Record<string, unknown>;
       const details = unitDetails(rest);
       if (!uuid(actor) || !details) throw invalid();
       if (id === undefined ? !uuid(request_id) : !uuid(id) || typeof expected_version !== 'string') throw invalid();
@@ -89,6 +93,7 @@ export function builderUnitService(origin: string, secret: string, allowedOrigin
       const saved = await call(id === undefined ? 'create_builder_unit' : 'update_builder_unit', {
         p_actor_id: actor, ...(id === undefined ? { p_request_id: request_id } : { p_unit_id: id, p_expected_version: expected_version }),
         p_builder: details.builder, p_project: details.project, p_area_m2: details.area_m2, p_plan_path: plan, p_plan_label: details.plan_label,
+        ...(id !== undefined && change_builder === true ? { p_change_builder: true } : {}),
       });
       if (plan) await uploads.discard(plan_key);
       return saved;

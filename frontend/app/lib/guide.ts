@@ -593,13 +593,13 @@ const chapters: GuideChapter[] = [
         words: "constructora apartamento nuevo metraje plano pdf foto subir cargar publicar",
         steps: [
           "En Catálogo, pulsa «Revisar y editar» y después «Proyectos de obra gris».",
-          "Pulsa «Nuevo proyecto» y escribe la constructora, el proyecto y el metraje. En «Subir plano», elige una foto, una captura o un PDF.",
+          "Pulsa «Nuevo proyecto», elige la constructora y escribe el proyecto y el metraje. En «Subir plano», elige una foto, una captura o un PDF.",
           "Pulsa «Guardar y seguir». Queda en revisión: solo lo ven los administradores.",
           "Marca las áreas del plano y, si ese metraje aún no tiene precios, pulsa «Poner precios».",
           "Pulsa «Publicar». Desde ese momento, todo el equipo puede elegirlo al crear un proyecto.",
         ],
         points: [
-          "Si la constructora o el proyecto ya existen, se usan los mismos. Para otro metraje, crea otro con el mismo nombre de proyecto.",
+          "Si la constructora no está en la lista, elige «Nueva constructora…» y escribe su nombre. Para otro metraje de un proyecto que ya existe, usa el mismo nombre de proyecto.",
           "Para publicar hacen falta el plano y sus áreas. Sin precios se puede publicar, pero no cotizar.",
           "En estos apartamentos, el render necesita una foto del espacio.",
         ],
@@ -621,7 +621,8 @@ const chapters: GuideChapter[] = [
           "Pulsa «Editar datos y plano», haz el cambio y pulsa «Guardar».",
         ],
         points: [
-          "El nombre de la constructora o del proyecto cambia en todos sus metrajes.",
+          "Si eliges otra constructora, el proyecto pasa a ella con todos sus metrajes. No se puede cuando ya lo usan proyectos de clientes.",
+          "Para arreglar un nombre mal escrito, pulsa «Corregir el nombre». Cambia en todos los metrajes de esa constructora.",
           "Si cambias el plano, tienes que marcar las áreas de nuevo, y el render pasa a necesitar una foto del espacio.",
           "El metraje no se puede cambiar cuando ya lo usan proyectos de clientes.",
           "«Retirar de la lista» deja de ofrecerlo. Los proyectos que ya lo tienen siguen igual, y puedes volver a publicarlo.",

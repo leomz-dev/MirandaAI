@@ -115,6 +115,46 @@ begin
 end $$;
 reset role;
 
+-- Pasar un proyecto a otra constructora no le cambia el nombre a ninguna.
+set local role service_role;
+do $$
+declare
+  admin constant uuid := '19000000-0000-4000-8000-000000000301';
+  r jsonb; v text; unit uuid; sibling uuid; moved uuid; marea uuid; sol uuid; names text[];
+begin
+  select u.id, p.id, p.builder_id into unit, moved, marea from public.builder_project_units u join public.builder_projects p on p.id = u.builder_project_id where u.area_m2 = 63.5;
+  r := public.create_builder_unit(admin,gen_random_uuid(),'Constructora Marea','Faro Norte',71,null,null);
+  sibling := (r->'unit'->>'id')::uuid;
+  perform public.create_builder_unit(admin,gen_random_uuid(),'Constructora Marea','Brisa',50,null,null);
+  perform public.create_builder_unit(admin,gen_random_uuid(),'Constructora Sol','Alba',50,null,null);
+  select id into sol from public.builders where name = 'Constructora Sol';
+  select d->>'version' into v from public.builder_unit_data(unit) d;
+  if public.update_builder_unit(admin,unit,v,'Constructora Sol','ALBA',63.5,null,null,true)->>'status' <> 'name_exists' then raise exception 'project name taken in the other builder'; end if;
+  if public.update_builder_unit(admin,unit,v,'Constructora Sol','Faro Norte',63.5,null,null,null)->>'status' <> 'invalid_unit' then raise exception 'unclear change accepted'; end if;
+  -- Elegir la suya, escrita de otra forma, no cambia nada.
+  r := public.update_builder_unit(admin,unit,v,'constructora  marea','Faro Norte',63.5,null,null,true);
+  if r->>'status' <> 'ok' or r->'unit'->>'builder' <> 'Constructora Marea' then raise exception 'choosing renamed the builder: %',r; end if;
+
+  -- Ya existe: el proyecto entero pasa a ella, y como el equipo lo veía, la constructora también se ve.
+  r := public.update_builder_unit(admin,unit,r->'unit'->>'version','constructora sol','Faro Norte',63.5,null,null,true);
+  select array_agg(name order by name) into names from public.builders where id in (marea, sol);
+  if r->>'status' <> 'ok' or r->'unit'->>'builder' <> 'Constructora Sol' or r->'unit'->>'state' <> 'published' then raise exception 'move: %',r; end if;
+  if (r->'unit'->>'project_id')::uuid <> moved or (select d->>'builder' from public.builder_unit_data(sibling) d) <> 'Constructora Sol' then raise exception 'the project was split'; end if;
+  if names <> array['Constructora Marea','Constructora Sol'] then raise exception 'moving changed a name: %',names; end if;
+  if not (select active from public.builders where id = sol) then raise exception 'a published project ended in a hidden builder'; end if;
+
+  -- No existe: se crea. Y la que se queda sin proyectos se va.
+  r := public.update_builder_unit(admin,unit,r->'unit'->>'version','Constructora Luna','Faro Norte',63.5,null,null,true);
+  if r->'unit'->>'builder' <> 'Constructora Luna' or not (select active from public.builders where name = 'Constructora Luna') or not exists(select 1 from public.builders where id = sol) then raise exception 'move to a new builder: %',r; end if;
+  r := public.update_builder_unit(admin,unit,r->'unit'->>'version','Constructora Marea','Faro Norte',63.5,null,null,true);
+  if r->'unit'->>'builder' <> 'Constructora Marea' or exists(select 1 from public.builders where name = 'Constructora Luna') then raise exception 'empty builder kept: %',r; end if;
+  -- Un borrador que se mueve no enseña la constructora nueva al equipo.
+  select u.id into sibling from public.builder_project_units u join public.builder_projects p on p.id = u.builder_project_id where p.name = 'Brisa';
+  r := public.update_builder_unit(admin,sibling,(select d->>'version' from public.builder_unit_data(sibling) d),'Constructora Nube','Brisa',50,null,null,true);
+  if r->>'status' <> 'ok' or (select active from public.builders where name = 'Constructora Nube') then raise exception 'a draft showed its builder: %',r; end if;
+end $$;
+reset role;
+
 -- Un proyecto de cliente conserva su metraje aunque se retire.
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
@@ -132,6 +172,12 @@ begin
   if r->>'status' <> 'ok' or r->'unit'->>'state' <> 'retired' or (r->'unit'->>'projects')::int <> 1 then raise exception 'retire: %',r; end if;
   -- El precio del cliente sale del metraje: ya no se puede cambiar.
   if public.update_builder_unit(admin,unit,r->'unit'->>'version','Constructora Marea','Faro Norte',64,null,null)->>'status' <> 'area_in_use' then raise exception 'area changed under a client project'; end if;
+  -- Tampoco su constructora, que está guardada en el proyecto del cliente. El nombre sí se corrige.
+  if public.update_builder_unit(admin,unit,r->'unit'->>'version','Constructora Sol','Faro Norte',63.5,null,null,true)->>'status' <> 'builder_in_use' then raise exception 'builder changed under a client project'; end if;
+  if public.update_builder_unit(admin,(select id from public.builder_project_units where area_m2 = 71),(select d->>'version' from public.builder_project_units u, public.builder_unit_data(u.id) d where u.area_m2 = 71),'Constructora Sol','Faro Norte',71,null,null,true)->>'status' <> 'builder_in_use' then raise exception 'builder changed from a sibling unit'; end if;
+  if public.update_builder_unit(admin,unit,r->'unit'->>'version','Constructora Marea','Faro Norte',63.5,null,null,true)->>'status' <> 'ok' then raise exception 'the same builder was refused'; end if;
+  r := public.update_builder_unit(admin,unit,r->'unit'->>'version','Constructora Marea Alta','Faro Norte',63.5,null,null);
+  if r->'unit'->>'builder' <> 'Constructora Marea Alta' then raise exception 'name correction refused: %',r; end if;
 end $$;
 reset role;
 set local role authenticated;
@@ -159,7 +205,7 @@ reset role;
 do $$ begin
   if has_function_privilege('authenticated','public.get_builder_units(uuid)','EXECUTE')
     or has_function_privilege('authenticated','public.create_builder_unit(uuid,uuid,text,text,numeric,text,text)','EXECUTE')
-    or has_function_privilege('authenticated','public.update_builder_unit(uuid,uuid,text,text,text,numeric,text,text)','EXECUTE')
+    or has_function_privilege('authenticated','public.update_builder_unit(uuid,uuid,text,text,text,numeric,text,text,boolean)','EXECUTE')
     or has_function_privilege('anon','public.set_builder_unit_state(uuid,uuid,text)','EXECUTE')
     or has_function_privilege('anon','public.save_plan_zones(uuid,jsonb,text)','EXECUTE') then raise exception 'builder unit editor exposed to users'; end if;
   if has_table_privilege('authenticated','public.builder_project_units','insert') or has_table_privilege('authenticated','public.builders','update') then raise exception 'builder tables writable by users'; end if;

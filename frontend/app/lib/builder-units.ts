@@ -2,8 +2,11 @@ import type { BuilderUnitState, ManagedUnit } from "../../../backend/src/builder
 import { cities } from "./types.ts";
 export type { BuilderUnitState, ManagedUnit };
 
-/** Lo que se escribe en la ficha. El metraje, como texto con punto decimal. */
-export type UnitDraft = { builder: string; project: string; area: string; plan_label: string };
+/**
+ * Lo que se escribe en la ficha. El metraje, como texto con punto decimal.
+ * La constructora se elige de la lista, se escribe nueva o, al corregir, se le cambia el nombre a la que tiene.
+ */
+export type UnitDraft = { builder: string; builder_as: "listed" | "new" | "renamed"; project: string; area: string; plan_label: string };
 
 const clean = (text: string) => text.trim().replace(/\s+/g, " ");
 /** Igual sin importar tildes, mayúsculas ni espacios de más. */
@@ -11,8 +14,8 @@ const key = (text: string) => clean(text).normalize("NFD").replace(/[\u0300\u030
 export const sameName = (a: string, b: string) => key(a) === key(b);
 
 export const draftOf = (unit?: ManagedUnit): UnitDraft => unit
-  ? { builder: unit.builder, project: unit.project, area: String(unit.area_m2), plan_label: unit.plan_label ?? "" }
-  : { builder: "", project: "", area: "", plan_label: "" };
+  ? { builder: unit.builder, builder_as: "listed", project: unit.project, area: String(unit.area_m2), plan_label: unit.plan_label ?? "" }
+  : { builder: "", builder_as: "listed", project: "", area: "", plan_label: "" };
 export const sameDraft = (a: UnitDraft, b: UnitDraft) =>
   clean(a.builder) === clean(b.builder) && clean(a.project) === clean(b.project) && clean(a.plan_label) === clean(b.plan_label) && Number(a.area) === Number(b.area);
 
@@ -27,12 +30,16 @@ export function unitIssues(draft: UnitDraft, units: readonly ManagedUnit[], curr
   const issues: Record<string, string> = {};
   const others = units.filter((unit) => unit.id !== current?.id);
   const area = Number(draft.area);
-  if (!clean(draft.builder)) issues.builder = "Escribe la constructora.";
-  else if (current && !sameName(draft.builder, current.builder) && others.some((unit) => sameName(unit.builder, draft.builder)))
+  const renamed = !!current && draft.builder_as === "renamed";
+  /** La constructora en la que queda el proyecto, con el nombre que tiene hoy. */
+  const owner = renamed ? current.builder : draft.builder;
+  if (!clean(draft.builder)) {
+    if (draft.builder_as === "new") issues.newBuilder = "Escribe el nombre de la constructora.";
+    else issues.builder = renamed ? "Escribe el nombre de la constructora." : "Elige la constructora.";
+  } else if (renamed && !sameName(draft.builder, current.builder) && others.some((unit) => sameName(unit.builder, draft.builder)))
     issues.builder = "Ya hay otra constructora con ese nombre.";
   if (!clean(draft.project)) issues.project = "Escribe el proyecto.";
-  else if (current && !sameName(draft.project, current.project)
-    && others.some((unit) => sameName(unit.builder, current.builder) && sameName(unit.project, draft.project)))
+  else if (current && others.some((unit) => unit.project_id !== current.project_id && sameName(unit.builder, owner) && sameName(unit.project, draft.project)))
     issues.project = "Esta constructora ya tiene otro proyecto con ese nombre.";
   if (!draft.area) issues.area = "Escribe el metraje.";
   else if (!(area > 0 && area < 1000)) issues.area = "Escribe un metraje entre 1 y 999 m².";
