@@ -174,6 +174,10 @@ test("an administrator creates a project from a PDF, marks its zones and publish
   await expect(publish).toBeDisabled();
   await expect(page.getByText("Para publicarlo falta: marcar las zonas.")).toBeVisible();
   await page.getByRole("button", { name: "Marcar zonas" }).click();
+  // El editor no queda pegado al borde de su recuadro.
+  const gap = await page.getByRole("heading", { name: "Marcar zonas del plano" }).evaluate(el => el.getBoundingClientRect().left - el.parentElement!.getBoundingClientRect().left);
+  expect(gap).toBeGreaterThanOrEqual(16);
+  await page.screenshot({ path: info.outputPath("zonas.png"), fullPage: true });
   await drawZone(page, [[0.1, 0.1], [0.4, 0.1], [0.4, 0.4], [0.1, 0.4]]);
   await drawZone(page, [[0.6, 0.1], [0.9, 0.1], [0.9, 0.9]]);
   await page.getByRole("button", { name: "Guardar zonas" }).click();

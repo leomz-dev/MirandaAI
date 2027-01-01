@@ -669,7 +669,7 @@ button.form-search-action:hover { background: #1c3b53; border-color: #1c3b53; }
 .plan-zone-list button[aria-pressed="true"] { border-color: #b45309; background: #fff7ed; }
 .plan-zone-list li { display: inline-flex; align-items: center; gap: .5rem; padding: .3rem .6rem; border: 1px solid #d9dee5; border-radius: 6px; font-size: .9rem; }
 .plan-zone-list li button { min-height: 2.25rem; padding: .2rem .6rem; }
-.plan-zone-editor { display: grid; gap: .75rem; }
+.plan-zone-editor { display: grid; gap: .75rem; padding: clamp(1rem, 2vw, 1.5rem); }
 .plan-zone-editor-tools { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
 
 /* Cotización. La barra lateral cambia el ancho disponible en las tabletas. */

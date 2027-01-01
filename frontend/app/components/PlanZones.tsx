@@ -111,7 +111,7 @@ export function PlanPreview({ unit, projectName, zones }: { unit: PlanUnit; proj
   return (
     <figure className="builder-plan" aria-label={title}>
       <PlanImage unit={unit} title={title} labels={zones}>
-        {zones.map(zone => <g key={zone.label} className="plan-zone"><polygon points={toPoints(zone.points)} vectorEffect="non-scaling-stroke" style={{ cursor: "default" }} /></g>)}
+        {zones.map(zone => <g key={zone.label} className="plan-zone"><polygon points={toPoints(zone.points)} vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} /></g>)}
       </PlanImage>
     </figure>
   );
